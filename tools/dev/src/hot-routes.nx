@@ -64,7 +64,9 @@ class HotRoutes {
     if (from == page.version()) { response = "="; }
     if (from == page.version() - 1) {
       if (state.changes() != "") {
-        response = '{"from":' + this.numbers.decimal(from) + ',"to":' + version + ',"changes":' + state.changes() + "}";
+        let css = "";
+        if (page.stylesheet() != "") { css = ',"stylesheet":true'; }
+        response = '{"from":' + this.numbers.decimal(from) + ',"to":' + version + ',"changes":' + state.changes() + css + "}";
       }
     }
     this.http.reply("200 OK", "text/plain", response, "");

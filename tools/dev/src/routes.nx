@@ -23,6 +23,9 @@ class Routes {
     let version = this.numbers.decimal(page.version());
     let mapUrl = "/__naxus/" + version + "/main.mjs.map";
     if (target == "/index.html") { target = "/"; }
+    if (target == "/styles.css") {
+      if (page.stylesheet() != "") { this.http.reply("200 OK", "text/css", page.styles(), ""); return 0; }
+    }
     let htmlStatus = "";
     if (target == "/") { htmlStatus = "200 OK"; }
     if (htmlStatus == "") {

@@ -57,12 +57,14 @@ object NativeSignature {
     if (name == "nx_sys_entries_missing") { return this.define("string", "int"); }
     if (name == "nx_sys_entries_tree") { return this.define("string/string/int", "int"); }
     if (name == "nx_sys_entries_protect") { return this.define("string", "int"); }
+    if (name == "nx_sys_entries_executable") { return this.define("string", "int"); }
     if (name == "nx_sys_entries_move") { return this.define("string/string/int", "int"); }
     if (name == "nx_sys_child_command") { return this.define("string/string", "int"); }
     if (name == "nx_sys_lines_lf") { return this.define("", "string"); }
     if (name == "nx_sys_lines_crlf") { return this.define("", "string"); }
     if (name == "nx_sys_temporary_directory") { return this.define("string/string", "string"); }
     if (name == "nx_sys_transfer_get") { return this.define("string/string/i64", "int"); }
+    if (name == "nx_sys_transfer_https") { return this.define("string/string/i64", "int"); }
     if (name == "nx_sys_transfer_put") { return this.define("string/string/i64/string/string/int", "int"); }
     if (name == "nx_sys_words_write") { return this.define("i64/int", "int"); }
     if (name == "nx_sys_words_read") { return this.define("string/int/int", "i64"); }

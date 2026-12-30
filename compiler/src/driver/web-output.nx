@@ -102,6 +102,10 @@ class WebOutput {
         for (let j = 0; j < bundle.screenSize(); j = j + 2) {
           console.log("screen", root + "/" + dir + "/.naxus-web/public/screen-" + bundle.screenPart(j) + ".mjs", bundle.screenPart(j));
         }
+        if (this.config.get(options, "tools/tailwindcss", "") != "") {
+          let styles = root + "/" + dir + "/.naxus-web/public/styles.css";
+          console.log("stylesheet", styles, this.sha.file(styles), this.config.get(options, "/root", "") + "/styles.css");
+        }
         console.log("artifact", root + "/" + dir + "/main.mjs", hash);
       } else { console.log(dir + "/main.mjs"); }
     }

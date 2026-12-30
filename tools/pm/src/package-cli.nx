@@ -1,5 +1,6 @@
 import { FileInfo } from '@naxus/io/file-info';
 import { LineEnding } from '@naxus/io/line-ending';
+import { ToolSetup } from './features/install/tool-setup.nx';
 import { Registry } from './features/registry/registry.nx';
 import { Workspace } from 'tooling';
 import { Path } from '@naxus/path/path';
@@ -11,7 +12,7 @@ import { ReleaseProof } from './features/release/release-proof.nx';
 import { ReleaseWorkflow } from './features/release/release-workflow.nx';
 
 class PackageCli {
-  constructor(private registry: Registry, private workspace: Workspace, private paths: Path, private files: Files, private info: FileInfo, private ending: LineEnding, private config: Manifest, private resolver: PackageResolver,
+  constructor(private setup: ToolSetup, private registry: Registry, private workspace: Workspace, private paths: Path, private files: Files, private info: FileInfo, private ending: LineEnding, private config: Manifest, private resolver: PackageResolver,
               private trust: ReleaseTrust, private workflow: ReleaseWorkflow) {}
 
   trial(root: string, args: List<string>, at: int, options: List<string>): boolean {
@@ -64,7 +65,15 @@ class PackageCli {
       }
     }
     if (cmd == "publish") { return this.registry.publish(root, args); }
-    if (cmd == "add") { return this.edit(root, args, true); }
+    if (cmd == "add") {
+      if (args.length() == 3) {
+        if (args[1] == "--tool") {
+          if (args[2] != "tailwindcss") { console.log("unknown build tool", args[2]); return 1; }
+          return this.setup.add(root);
+        }
+      }
+      return this.edit(root, args, true);
+    }
     if (cmd == "remove") { return this.edit(root, args, false); }
     if (args.length() == 5) {
       if (this.trial(root, args, 1, options) == false) { return 1; }

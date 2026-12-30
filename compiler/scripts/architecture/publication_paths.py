@@ -149,9 +149,12 @@ def routes(files):
     require("compiler/src/driver/front-end.nx", "analyze", "this.inputs.lookup(", "this.analysis.load(",
             "this.modules.check(", "this.inputs.save(")
     require("compiler/src/analysis/analysis.nx", "load", "this.loader.load(graph, entry,")
-    require(LOADER, "load", "return this.resolve(graph, id,", "this.parser.parse(", "return this.resolve(graph, id,")
+    require(LOADER, "load", "return this.read(graph, input,", "this.plainInputs(options)")
+    require(LOADER, "read", "return this.resolve(graph, id,", "if (plain)",
+            "this.parser.parse(path, sourcePath, source, suite, empty,",
+            "this.parser.parse(path, sourcePath, source, suite, options,", "return this.resolve(graph, id,")
     require(LOADER, "resolve", "if (names < 0)", "this.files.list(file)", "if (entry.isFile)",
-            "if (this.allowed(entry.name))", "this.load(graph, childPath,")
+            "if (this.allowed(entry.name))", "this.read(graph, childPath,", "this.read(graph, file,")
     require(GRAPH, "directInputs", "== NodeKind.Import", "if (this.readNode(j).left < 0) { return false; }")
     require(DIRECT, "save", "if (graph.directInputs() == false) { return false; }")
     require(CHECK, "check", "this.imports.localSources(graph, options)", "this.package(graph, options, packages, local,")
@@ -299,6 +302,8 @@ def check_publication_paths(root, sources):
         (REGISTRY, 'if (this.child.command(build, "") != 0) { return 1; }', 'this.child.command(build, "");'),
         (REGISTRY, 'stage + "/result"', 'root + "/custom/release"'),
         (BUILD, 'stage + "/build/"', 'root + "/custom/debug/"'),
+        (LOADER, "this.plainInputs(options)", "true"),
+        (LOADER, "source, suite, options, syntax,", "source, suite, empty, syntax,"),
         (LOADER, "this.allowed(entry.name)", "true"),
         (GRAPH, "this.readNode(j).left < 0", "false"),
         (DIRECT, "graph.directInputs()", "true"),

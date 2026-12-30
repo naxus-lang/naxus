@@ -146,6 +146,16 @@ class Rebuild {
         known = true;
       }
       if (tag == "prefix") { data.prepend(this.number()); known = true; }
+      if (tag == "stylesheet") {
+        let path = this.line();
+        let hash = this.line();
+        let source = this.line();
+        if (this.sha.file(path) != hash) { return false; }
+        let css = this.files.readText(path);
+        if (this.sha.text(css) != hash) { return false; }
+        next.setStyles(source, css);
+        known = true;
+      }
       if (tag == "screen") {
         let path = this.line();
         let hash = this.line();
@@ -183,6 +193,7 @@ class Rebuild {
     for (let message = this.line(); message != ""; message = this.line()) {
       let skip = 0;
       if (records) {
+        if (message == "stylesheet") { skip = 3; }
         if (message == "screen") { skip = 2; }
         if (message == "route") { skip = 1; }
         if (message == "template") { skip = 2; }

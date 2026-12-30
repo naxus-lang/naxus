@@ -18,11 +18,12 @@ import { Errors } from './diagnostic/errors.nx';
 import { SyntaxError } from './diagnostic/syntax-error.nx';
 import { Numbers } from './text/numbers.nx';
 import { JsLiteral } from './text/js-literal.nx';
+import { TailwindTool } from './project/tailwind-tool.nx';
 import { JsonFields } from './text/json-fields.nx';
 
 @Module({
   exports: [
-    Manifest, PackageGraph, PackageStore, PackageFiles, Publication, NativeAttachment, DefinitionFormat, Workspace, Versions,
+    Manifest, TailwindTool, PackageGraph, PackageStore, PackageFiles, Publication, NativeAttachment, DefinitionFormat, Workspace, Versions,
     ResolvedDependency, DependencySnapshot, ResolvedEdge,
     Errors, SyntaxError,
     Numbers, JsLiteral, JsonFields, SourceMap, Positions, Symbol

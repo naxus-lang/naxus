@@ -1,0 +1,25 @@
+import { FileEntries } from '@naxus/io/file-entries';
+import { FileMetadata } from '@naxus/io/file-metadata';
+import { VerifiedFile } from '@naxus/io/verified-file';
+
+// The SDK owns the allowlist. Neither a manifest nor a lock file supplies
+// a URL, a program, a command line, or a digest to trust.
+class TailwindTool {
+  constructor(private entries: FileEntries, private meta: FileMetadata, private verified: VerifiedFile) {}
+
+  version(): string { return "4.3.5"; }
+  target(): string { return "tailwindcss-macos-arm64"; }
+  hash(): string { return "f3f4f5d1727e2b693b8f1c9a1492b5dd87008c86ea286bee1589cb458e6235fc"; }
+  key(): string { return "/tools/tailwindcss"; }
+  pin(): string { return this.version() + " " + this.hash() + " " + this.target(); }
+  url(): string { return "https://github.com/tailwindlabs/tailwindcss/releases/download/v" + this.version() + "/" + this.target(); }
+  folder(): string { return ".naxus/tools/tailwindcss/" + this.version(); }
+  path(root: string): string { return root + "/" + this.folder() + "/" + this.target(); }
+
+  ready(root: string): boolean {
+    if (this.entries.checkTree(root, this.folder()) == false) { return false; }
+    let file = this.path(root);
+    if (this.verified.exact(file, 1) != this.hash()) { return false; }
+    return this.meta.executable(file) == 1;
+  }
+}

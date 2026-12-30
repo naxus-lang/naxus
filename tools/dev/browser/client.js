@@ -18,6 +18,21 @@ async function read(version) {
   return response.ok ? response.text() : "reload";
 }
 
+async function updateStyles(version) {
+  const link = [...document.querySelectorAll('link[rel="stylesheet"]')].find(
+    item => new URL(item.href).origin === location.origin &&
+      new URL(item.href).pathname === "/styles.css");
+  if (!link) throw new Error("Missing generated stylesheet");
+  const replacement = link.cloneNode();
+  replacement.href = "/styles.css?v=" + version;
+  await new Promise((resolve, reject) => {
+    replacement.onload = resolve;
+    replacement.onerror = reject;
+    link.after(replacement);
+  });
+  link.remove();
+}
+
 async function poll() {
   let payload;
   try {
@@ -33,10 +48,11 @@ async function poll() {
   if (payload === "reload") return location.reload();
   if (payload !== "=") {
     try {
-      const {from, to, changes} = JSON.parse(payload);
+      const {from, to, changes, stylesheet} = JSON.parse(payload);
       if (!loaded || from !== applied || to !== applied + 1 || to - running >= 128) {
         return location.reload();
       }
+      if (stylesheet) await updateStyles(to);
       table.apply(changes);
       applied = to;
       state.applied = String(to);

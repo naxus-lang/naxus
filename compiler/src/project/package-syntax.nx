@@ -1,4 +1,4 @@
-import { OutputFiles } from '../driver/output-files.nx';
+import { OutputReceipt } from './output-receipt.nx';
 import { FileInfo } from '@naxus/io/file-info';
 import { FileEntries } from '@naxus/io/file-entries';
 import { Files } from '@naxus/io/files';
@@ -9,7 +9,7 @@ import { SyntaxImage } from './syntax-image.nx';
 // Only load images from the SDK itself or a resolved workspace member.
 // Installed dependencies never supply parser records.
 class PackageSyntax {
-  constructor(private outputs: OutputFiles, private files: Files, private paths: Path, private info: FileInfo, private entries: FileEntries, private config: Manifest) {}
+  constructor(private receipt: OutputReceipt, private files: Files, private paths: Path, private info: FileInfo, private entries: FileEntries, private config: Manifest) {}
 
   attach(image: SyntaxImage, packages: string, path: string, owner: string, options: List<string>): boolean {
     let file = "";
@@ -25,7 +25,7 @@ class PackageSyntax {
       file = root + "/" + dir + "/syntax";
     }
     if (this.info.pointsToFile(file) == false) { return false; }
-    if (this.outputs.check(file) == false) { return false; }
+    if (this.receipt.check(file) == false) { return false; }
     return image.append(this.files.readText(file));
   }
 }

@@ -1,0 +1,19 @@
+import { VerifiedFile } from '@naxus/io/verified-file';
+
+// Readers can validate a generated file without depending on the driver.
+class OutputReceipt {
+  constructor(private pairs: VerifiedFile) {}
+
+  path(file: string): string {
+    for (let i = file.length() - 2; i >= 0; i = i - 1) {
+      if (file.codePointAt(i) == 47) {
+        return file.substring(0, i + 1) + "." + file.substring(i + 1, file.length()) + ".naxus-sha256";
+      }
+    }
+    return "";
+  }
+
+  check(file: string): boolean {
+    return this.pairs.check(file, this.path(file)) == 0;
+  }
+}

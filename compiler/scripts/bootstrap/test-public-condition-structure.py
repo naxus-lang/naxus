@@ -78,6 +78,7 @@ if __name__ == "__main__":
     print("loader closure", check(files), "files")
     for name, old, new, reason in [
         ("source/availability-text.nx", "class AvailabilityText", "import { Checker } from '../semantic/checker.nx';", "reverse dependency"),
+        ("project/package-syntax.nx", "./output-receipt.nx", "../driver/output-files.nx", "reverse dependency"),
         (LOADER, "class Loader", "import { PublicDefinition } from './public-definition.nx';", "early verification"),
         (LOADER, "this.modules.expose(", "this.definitions.verify(", "loader inference"),
         (GRAPH, "this.directLimits = 1;", "this.constrainMethod(file, caller, 8);", "premature direct limit"),

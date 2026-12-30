@@ -1,10 +1,11 @@
 """Compile the private LP64 text storage with only the shared byte primitives."""
+import argparse
 from pathlib import Path
 import os
 import re
+import runpy
 import shutil
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 
 from list_member import CC, ROOT, SOURCE as MEMORY, bridge, lowering
@@ -186,7 +187,7 @@ def build(sdk, work, *, tracked=True):
     return result
 
 
-def checked_views(sdk, work):
+def checked_views(sdk, work, *, development=False, packaged=False):
     """Verify archive selection, empty programs and operation-specific callers."""
     from prefix import DYNAMIC, MODES, run
     from prefix_member import ABI, installed
@@ -206,20 +207,28 @@ def checked_views(sdk, work):
         "unused-different": "diff(s: string, t: string): boolean { if (s != t) { return true; } return false; }"
     }
     compiler = sdk / "bin/naxus-compiler"
-    selected_names = {"naxus_string_bytes"}
-    if "--development" in sys.argv:
+    selected_names = set() if packaged else {"naxus_string_bytes"}
+    if packaged:
+        assert not installed(sdk)
+    if development:
         assert installed(sdk)
         selected_names.add(ABI)
     for mode, _, flags in MODES:
         suffix = "_debug" if mode == "debug" else ""
         archive = sdk / "lib" / f"libnaxus_core{suffix}.a"
         table = run(work, "/usr/bin/ar", "t", archive).splitlines()
-        if not any(name + ".o" in table for name in selected_names):
-            assert "--development" not in sys.argv
+        if packaged:
+            assert all(name + ".o" not in table for name in VIEWS)
+        elif not any(name + ".o" in table for name in selected_names):
+            assert not development
             continue
         assert table.count("rt_native.o") == 1
         assert all(table.count(name + ".o") == 1 for name in selected_names)
         run(work, "/usr/bin/ar", "x", archive, "rt_native.o", *(name + ".o" for name in selected_names))
+        if packaged:
+            for name in VIEWS:
+                assert symbols("rt_native.o").count("_" + name) == 1
+                assert symbols(archive).count("_" + name) == 1
         for name in selected_names:
             assert "_" + name not in symbols("rt_native.o")
             assert symbols(archive).count("_" + name) == 1
@@ -249,11 +258,22 @@ def checked_views(sdk, work):
             for a, b in (("", ""), ("日𐐀", "日𐐀"), ("日𐐀", "日𐐁"), ("é", "é")):
                 expected = {"bytes": len(a.encode()) == 7, "same": a == b, "different": a != b}
                 assert not run(work, exe, a, b, status=int(not expected[label]))
-        print(mode, "independent byte length, four unused and three dynamic callers passed")
+        label = "packaged" if packaged else "development"
+        print(mode, label, "text members, four unused and three dynamic callers passed")
 
 
-def check(sdk, work):
-    checked_views(sdk, work)
+def check(sdk, work, *, development=False, from_package=False):
+    if from_package:
+        # CI starts with the exact distribution candidate. Check that
+        # archive first, then build checked members only in a private copy.
+        package = work / "packaged"
+        package.mkdir()
+        checked_views(sdk, package, packaged=True)
+        sdk = shutil.copytree(sdk, work / "development")
+        tools = runpy.run_path(str(Path(__file__).with_name("test-sdk.py")))
+        tools["build_archives"](sdk, sdk / "bin/naxus-compiler")
+        tools["checksums"](sdk)
+    checked_views(sdk, work, development=development or from_package)
     unit = build(sdk, work)
     for opt in ("-O0", "-O2"):
         exe = work / ("ownership" + opt)
@@ -333,11 +353,18 @@ def storage_sdk(sdk, work):
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable assertions")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sdk", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--development", action="store_true")
+    mode.add_argument("--from-package", action="store_true")
+    mode.add_argument("--self-build", action="store_true")
+    args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        sdk, work = Path(sys.argv[1]).resolve(), Path(tmp).resolve()
-        if "--self-build" in sys.argv:
+        sdk, work = args.sdk.resolve(), Path(tmp).resolve()
+        if args.self_build:
             from prefix import generations
             generations(sdk, storage_sdk(sdk, work), work, "Naxus text storage",
                         ("text_create", "text_duplicate", "text_join", "text_release", "text_ascii"))
         else:
-            check(sdk, work)
+            check(sdk, work, development=args.development, from_package=args.from_package)

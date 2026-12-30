@@ -196,6 +196,13 @@ class Compatibility(unittest.TestCase):
         with self.assertRaises(AssertionError):
             probe("15")
 
+    def test_public_get_requires_generated_ir_and_exact_rust_rejection(self):
+        name = "fixtures/public-get"
+        entry = compat.ROOT / "scripts/bootstrap" / name / "main.nx"
+        self.assert_checked_example(name, entry, [
+            "$DIR/public-reads.nx", "21", "30", "struct リテラルには少なくとも 1 フィールドが必要です",
+        ])
+
     def test_incomplete_integer_survey(self):
         probes = {"numeric/overflow", "numeric/overflow-magnitude", "numeric/overflow-u64",
                   "spec/primitives/4", "spec/primitives/4-explicit"}

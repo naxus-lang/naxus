@@ -631,6 +631,23 @@ class Application {
     return false;
   }
 
+  // All dispatch paths share the statement location recorded by ServiceBody.
+  providerError(g: SourceGraph, out: List<CheckedValue>): int {
+    if (g.errorCount() > 0) { return -1; }
+    for (let j = 0; j < out.length(); j = j + 1) {
+      if (out[j].op == "invalid") {
+        let f = out[j].left;
+        let index = out[j].right;
+        let message = "unsupported provider statement " + g.wordAt(f, index);
+        let site = g.nodeAt(f, index).token;
+        if (site < 0) { return this.diagnostics.error(g, f, 0, message); }
+        let token = g.tokenAt(f, site);
+        return this.diagnostics.range(g, f, token.start, token.end, message);
+      }
+    }
+    return this.diagnostics.error(g, 0, 0, "unsupported provider configuration");
+  }
+
   check(g: SourceGraph, out: List<CheckedValue>): int {
     let root = this.decl.root(g, 0);
     if (g.nodeAt(0, this.decl.inner(g, 0, root)).kind != NodeKind.Class) { return -2; }
@@ -651,17 +668,16 @@ class Application {
         let literal = this.literalListener(g, run);
         if (literal != "") {
           g.setEntry(method);
-          return this.lower(g, run, method, "web", literal, -1, out);
+          let direct = this.lower(g, run, method, "web", literal, -1, out);
+          if (direct < 0) { return this.providerError(g, out); }
+          return direct;
         }
         if (this.injected(g, "HttpsOptions") == false) {
           if (this.injected(g, "PgPoolSettings") == false) {
             if (this.injected(g, "HttpServer")) {
               g.setEntry(method);
               let dispatch = this.lower(g, run, method, "web", "0", -2, out);
-              if (dispatch < 0) {
-                if (g.errorCount() > 0) { return -1; }
-                return this.diagnostics.error(g, 0, 0, "unsupported provider configuration");
-              }
+              if (dispatch < 0) { return this.providerError(g, out); }
               return -3;
             }
           }
@@ -741,21 +757,7 @@ class Application {
       if (port == "") { return this.diagnostics.error(g, 0, 0, "expected literal listen port"); }
     }
     let result = this.lower(g, run, method, op, port, serve, out);
-    if (result < 0) {
-      if (g.errorCount() > 0) { return -1; }
-      for (let j = 0; j < out.length(); j = j + 1) {
-        if (out[j].op == "invalid") {
-          let f = out[j].left;
-          let index = out[j].right;
-          let message = "unsupported provider statement " + g.wordAt(f, index);
-          let site = g.nodeAt(f, index).token;
-          if (site < 0) { return this.diagnostics.error(g, f, 0, message); }
-          let token = g.tokenAt(f, site);
-          return this.diagnostics.range(g, f, token.start, token.end, message);
-        }
-      }
-      return this.diagnostics.error(g, 0, 0, "unsupported provider configuration");
-    }
+    if (result < 0) { return this.providerError(g, out); }
     return result;
   }
 }

@@ -148,6 +148,24 @@ def exercise(sdk, app, mode, listen):
     build()
     if listen:
         live(binary, port)
+    # A renamed DTO field must keep the same file, line and reason for a
+    # literal listener and the general startup path. Check warm recovery too.
+    dto = items.with_name("failure.nx")
+    write(dto, "struct Failure { code: string; }")
+    broken = ("import { Failure } from './failure.nx';\n" +
+              ITEMS.replace('return Http.ok("items");',
+                            'let error = new Failure { removed: "lost" }; return Http.ok("items");'))
+    write(items, broken)
+    row, line = next((n, text) for n, text in enumerate(broken.splitlines(), 1) if "let error" in text)
+    reason = "unsupported provider statement error"
+    for entry in (main.read_text(), plain):
+        write(main, entry)
+        message = run(sdk, app, "check", error=reason)
+        assert f"{items}\n{row}\n{line.index('error') + 1}\n{reason}" in message, message
+        assert run(sdk, app, "build", *flags, error=reason) == message
+    write(items, ITEMS)
+    dto.unlink()
+    assert build() == both
     write(main, plain)
     write(extra, "import { DesktopHost } from '@naxus/desktop/desktop-host';\n" +
           EXTRA.replace("class Extra {", "class Extra { constructor(private ui: DesktopHost) {}"))

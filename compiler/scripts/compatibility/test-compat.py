@@ -208,6 +208,38 @@ class Compatibility(unittest.TestCase):
                     compat.main()
                 error.assert_called_once_with("missing integer probe: " + missing)
 
+    def test_pg_queries_requires_generated_ir_and_exact_rust_rejection(self):
+        name = "fixtures/pg-queries"
+        entry = compat.ROOT / "scripts/bootstrap" / name / "main.nx"
+        self.assertTrue(entry.is_file())
+        path = str(compat.ROOT / "packages/@naxus/orm/pg-data.nx")
+        diag = [path, "19", "43", ";"]
+        legacy = {"accepted": False, "diagnostics": diag}
+        ok = {"accepted": True}
+
+        def probe(rust, stage1=ok, debug=ok, release=ok):
+            with patch.object(compat, "measure", side_effect=[rust, stage1, debug, release]) as compile_case:
+                row = compat.survey(name, entry, Path("out"), Path("stages"))
+            self.assertEqual([call.args[:2] for call in compile_case.call_args_list],
+                             [(entry, p) for p in ("rust", "stage1", "debug", "release")])
+            return row
+
+        row = probe(legacy)
+        self.assertEqual(row["reference"], "stage1")
+        self.assertEqual(row["status"], {"debug": "compile-match", "release": "compile-match"})
+        self.assertFalse(regression(name, "compile-match"))
+        failures = probe(legacy, debug=legacy, release={"error": "invalid-ir"})
+        self.assertEqual(failures["status"], {"debug": "over-reject", "release": "invalid-ir"})
+        for status in ("over-reject", "invalid-ir", "reject-match", "false-accept"):
+            self.assertTrue(regression(name, status))
+        for bad in (ok, dict(legacy, diagnostics=[path, "19", "44", ";"]),
+                    dict(legacy, diagnostics=diag + ["extra"]), dict(legacy, diagnostics=diag[:-1] + ["}"])):
+            with self.assertRaises(AssertionError):
+                probe(bad)
+        with patch.object(compat, "measure", side_effect=[legacy, ok, ok]):
+            raw = compat.survey(name, entry, Path("out"))
+        self.assertEqual(raw["status"], {"debug": "false-accept", "release": "false-accept"})
+
     def test_regressions(self):
         self.assertTrue(regression("arrays/negative", "compile-match"))
         self.assertTrue(regression("arrays/negative", "diagnostic-diff"))

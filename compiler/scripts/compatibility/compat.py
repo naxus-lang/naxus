@@ -361,6 +361,11 @@ WORKSPACE = {
     "fixtures/http-response": "Http.ok は未対応",
     "fixtures/instance-server": "@Available",
     "fixtures/pg-migration": "List の借用",
+    # PgSql imports PgData. Rust expects ';' before the field initializer (ADR 0033).
+    "fixtures/pg-queries": {
+        "accepted": False,
+        "diagnostics": [str(ROOT / "packages/@naxus/orm/pg-data.nx"), "19", "43", ";"],
+    },
     "fixtures/component-instances": "board.nx\n10\n10\n(",
     "fixtures/nested-routing": "search.nx\n9\n7\n(",
 }
@@ -415,7 +420,12 @@ def survey(name, entry, folder, stages=None):
                 "rust_status": status, "status": checked}
     if ref == "stage1":
         rust = results["rust"]
-        if WORKSPACE[name] not in "\n".join(rust.get("diagnostics", [])):
+        expected = WORKSPACE[name]
+        if isinstance(expected, str):
+            matches = expected in "\n".join(rust.get("diagnostics", []))
+        else:
+            matches = rust == expected
+        if not matches:
             raise AssertionError((name, "unexpected Rust result", rust))
         for profile in PROFILES[1:]:
             if results[profile].get("js") != results[ref].get("js"):

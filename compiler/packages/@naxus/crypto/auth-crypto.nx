@@ -1,0 +1,85 @@
+import { Base64Url } from './base64-url.nx';
+import { CryptoError } from './crypto-error.nx';
+import { RAND_bytes, OPENSSL_cleanse, EVP_EncodeBlock, EVP_Q_digest, EVP_Q_mac, CRYPTO_memcmp } from './openssl-ffi.nx';
+
+object AuthCrypto {
+  private maxRandomBytes: int = 4095;
+
+  randomUrl(count: int): string {
+    if (count < 1) { throw new CryptoError { phase: "size", offset: 0 }; }
+    if (count > this.maxRandomBytes) { throw new CryptoError { phase: "size", offset: 0 }; }
+    if (count > 4095) { throw new CryptoError { phase: "size", offset: 0 }; }
+    let bytes = new Array<u8, 4095> {};
+    let chars = new Array<u8, 5461> {};
+    let size = 0;
+    unsafe {
+      if (int(RAND_bytes(addressOf(&mut bytes), CInt(count))) != 1) {
+        OPENSSL_cleanse(addressOf(&mut bytes), CSize(count));
+        throw new CryptoError { phase: "random", offset: 0 };
+      }
+      // Erase the raw buffer before converting the ASCII representation
+      // to an owned string, including when text conversion later fails.
+      size = int(EVP_EncodeBlock(addressOf(&mut chars), bytes.slice(0, count), CInt(count)));
+      OPENSSL_cleanse(addressOf(&mut bytes), CSize(count));
+    }
+    if (size != (count + 2) / 3 * 4) {
+      unsafe { OPENSSL_cleanse(addressOf(&mut chars), CSize(chars.length())); }
+      throw new CryptoError { phase: "encode", offset: 0 };
+    }
+    let codec = new Base64Url {};
+    let token = codec.url(chars.slice(0, chars.length()), size);
+    unsafe { OPENSSL_cleanse(addressOf(&mut chars), CSize(chars.length())); }
+    return token;
+  }
+
+  hex(bytes: Slice<u8>): string {
+    let digits = "0123456789abcdef";
+    let result = "";
+    for (let i = 0; i < bytes.length(); i = i + 1) {
+      let n = int(bytes[i]);
+      result = result + digits.charAt(n / 16) + digits.charAt(n % 16);
+    }
+    return result;
+  }
+
+  digest(text: string): Array<u8, 32> {
+    let data = new Array<u8, 32> {};
+    let size: u64 = 0;
+    unsafe {
+      if (int(EVP_Q_digest(null, "SHA256", null, text, CSize(text.byteLength()), addressOf(&mut data), &mut size)) != 1) {
+        throw new CryptoError { phase: "sha256", offset: 0 };
+      }
+    }
+    if (size != u64(32)) { throw new CryptoError { phase: "sha256", offset: 0 }; }
+    return data;
+  }
+
+  sha256(text: string): string {
+    let bytes = this.digest(text);
+    return this.hex(bytes.slice(0, 32));
+  }
+
+  sha256Url(text: string): string {
+    let bytes = this.digest(text);
+    let codec = new Base64Url {};
+    return codec.encode(bytes.slice(0, 32));
+  }
+
+  hmacSha256(key: Slice<u8>, text: string): string {
+    if (key.length() == 0) { throw new CryptoError { phase: "key", offset: 0 }; }
+    let data = new Array<u8, 32> {};
+    let size: u64 = 0;
+    unsafe {
+      let result = EVP_Q_mac(null, "HMAC", null, "SHA256", null, key, CSize(key.length()), text,
+                             CSize(text.byteLength()), addressOf(&mut data), CSize(32), &mut size);
+      if (result == null) { throw new CryptoError { phase: "hmac", offset: 0 }; }
+    }
+    if (size != u64(32)) { throw new CryptoError { phase: "hmac", offset: 0 }; }
+    return this.hex(data.slice(0, 32));
+  }
+
+  verifyHmacSha256(key: Slice<u8>, text: string, tag: string): boolean {
+    if (tag.byteLength() != 64) { return false; }
+    return int(CRYPTO_memcmp(this.hmacSha256(key, text), tag, CSize(64))) == 0;
+  }
+}

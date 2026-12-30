@@ -1,0 +1,13 @@
+import { Controller, Get } from '@naxus/http';
+import { Check } from './check.nx';
+
+@Controller("/api")
+class ApiController {
+  constructor(private probe: Check) {}
+
+  @Get("/probe")
+  probeCrypto() {
+    if (this.probe.valid()) { return Http.ok("ok"); }
+    return Http.badRequest("failed");
+  }
+}

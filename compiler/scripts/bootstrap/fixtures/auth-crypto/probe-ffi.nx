@@ -1,0 +1,13 @@
+import { NativeResource } from '@naxus/io/native-resource';
+
+@NativeResource("fixture_release")
+extern type TestPair;
+
+extern "C" function fixture_start(): CInt;
+extern "C" function fixture_pair(bits: CInt): NativeHandle<TestPair>?;
+extern "C" function fixture_release(pair: NativeHandle<TestPair>): void;
+@BorrowedFrom("pair")
+extern "C" function fixture_private(pair: NativeHandle<TestPair>): CStr;
+@BorrowedFrom("pair")
+extern "C" function fixture_public(pair: NativeHandle<TestPair>): CStr;
+extern "C" function fixture_case(): CInt;

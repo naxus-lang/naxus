@@ -86,6 +86,7 @@ runs:
         mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-abi.py "$sdk"
         mise exec -- python3 -B compiler/scripts/bootstrap/test-map.py "$sdk" "$comparison" --from-package
         mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-cli.py "$sdk"
+        bash compiler/scripts/bootstrap/test-auth-crypto.sh "$sdk"
         mise exec -- python3 -B compiler/scripts/bootstrap/test-list-storage.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-array-results.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-public-condition-structure.py

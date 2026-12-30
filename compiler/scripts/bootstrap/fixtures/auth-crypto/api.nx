@@ -1,0 +1,8 @@
+import { ApiApplication } from '@naxus/app';
+import { HttpServer } from '@naxus/http';
+
+@ApiApplication()
+class App {
+  constructor(private server: HttpServer) {}
+  run() { return this.server.listen(PORT); }
+}

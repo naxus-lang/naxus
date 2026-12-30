@@ -1,0 +1,19 @@
+import { AuthCrypto, Base64Url, Rs256, RsaJwk } from '@naxus/crypto';
+
+class Check {
+  valid(): boolean {
+    let auth = new AuthCrypto {};
+    let codec = new Base64Url {};
+    let token = auth.randomUrl(32);
+    let bytes = codec.decode(token);
+    if (bytes.size != 32) { return false; }
+    let data = bytes.data;
+    let key = data.slice(0, 32);
+    let tag = auth.hmacSha256(key, "challenge");
+    if (auth.verifyHmacSha256(key, "challenge", tag) == false) { return false; }
+    let rsa = new Rs256 { text: "fixture" };
+    let jwk = new RsaJwk { kty: "RSA", n: "AA", e: "AQAB" };
+    if (rsa.verifyJwk(jwk, tag)) { return false; }
+    return auth.sha256Url(token).length() == 43;
+  }
+}

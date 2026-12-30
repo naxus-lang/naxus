@@ -1,0 +1,2 @@
+// Success with zero bytes is distinct from a rejected encoding.
+struct DecodedBytes { valid: boolean; data: Array<u8, 4096>; size: int; }

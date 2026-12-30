@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+ulimit -c 0
+export PATH=/bin
+busybox mount -t proc proc /proc
+busybox mount -t devtmpfs devtmpfs /dev
+busybox --install -s /bin
+uname -smr
+for level in 0 2; do
+    /lib/ld-linux-aarch64.so.1 --list "/normal$level" | grep 'libcrypto.so.3'
+    "/normal$level" > /tmp/out 2> /tmp/err || { cat /tmp/out /tmp/err; exit 1; }
+    test ! -s /tmp/out
+    grep '^OpenSSL 3\.' /tmp/err
+    grep -x 'OpenSSL live=0' /tmp/err
+    for test in 1 2 3 4 5 6 7 8 9; do
+        binary=normal
+        if test "$test" -le 2; then binary=failure; fi
+        code=0
+        NX_CRYPTO_CASE=$test "/$binary$level" >/tmp/out 2>/tmp/err || code=$?
+        test "$code" -eq 1
+        test ! -s /tmp/out
+        grep -q 'unhandled error' /tmp/err
+        grep -qx 'OpenSSL live=0' /tmp/err
+        if test "$test" -le 2; then grep -qx 'failure injected' /tmp/err; fi
+    done
+    echo "Linux -O$level passed"
+done
+echo "Linux crypto OK"
+poweroff -f

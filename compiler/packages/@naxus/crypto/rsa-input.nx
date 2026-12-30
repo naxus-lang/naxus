@@ -1,0 +1,108 @@
+import { KeyBuffer, BIO_write } from './openssl-ffi.nx';
+import { Base64Url } from './base64-url.nx';
+import { RsaJwk } from './rsa-jwk.nx';
+
+// Frame one key for the OpenSSL decoder. Never retain a pointer to a
+// caller's string or slice in a BIO. BIO_write copies into an owned BIO.
+object RsaInput {
+  private maxPemBytes: int;
+
+  pem(bio: NativeHandle<KeyBuffer>, text: string, label: string): boolean {
+    let n = text.byteLength();
+    if (n > this.maxPemBytes) { return false; }
+    let start = "-----BEGIN " + label + "-----";
+    let end = "-----END " + label + "-----";
+    if (text.startsWith(start) == false) { return false; }
+    let stop = text.indexOf(end);
+    if (stop <= start.length()) { return false; }
+    let tail = stop + end.length();
+    if (tail < text.length()) {
+      if (text.codePointAt(tail) == 13) { tail = tail + 1; }
+      if (tail + 1 != text.length()) { return false; }
+      if (text.codePointAt(tail) != 10) { return false; }
+    }
+    // Reject extra blocks, NULs and traditional encrypted headers before
+    // invoking the reader. The only accepted payload is wrapped base64.
+    let i = start.length();
+    if (text.codePointAt(i) == 13) { i = i + 1; }
+    if (text.codePointAt(i) != 10) { return false; }
+    if (text.codePointAt(stop - 1) != 10) { return false; }
+    let length = 0;
+    let padding = 0;
+    i = i + 1;
+    for (; i < stop; i = i + 1) {
+      let c = text.codePointAt(i);
+      if (c == 13) { if (text.codePointAt(i + 1) != 10) { return false; } }
+      if (c != 13) {
+        if (c != 10) {
+          length = length + 1;
+          if (c == 61) {
+            padding = padding + 1;
+            if (padding > 2) { return false; }
+          } else {
+            if (padding > 0) { return false; }
+            if (this.base64(c) == false) { return false; }
+          }
+        }
+      }
+    }
+    if (length == 0) { return false; }
+    if (length % 4 != 0) { return false; }
+    return int(BIO_write(bio, text, CInt(n))) == n;
+  }
+
+  base64(c: int): boolean {
+    if (c == 43) { return true; }
+    if (c == 47) { return true; }
+    if (c >= 48) { if (c <= 57) { return true; } }
+    if (c >= 65) { if (c <= 90) { return true; } }
+    if (c >= 97) { if (c <= 122) { return true; } }
+    return false;
+  }
+
+  jwk(bio: NativeHandle<KeyBuffer>, key: RsaJwk): boolean {
+    if (key.kty != "RSA") { return false; }
+    if (key.n.byteLength() > 1366) { return false; }
+    if (key.e.byteLength() > 11) { return false; }
+    let codec = new Base64Url {};
+    let modulus = codec.decode(key.n);
+    if (modulus.valid == false) { return false; }
+    if (modulus.size < 256) { return false; }
+    if (modulus.size > 1024) { return false; }
+    let exponent = codec.decode(key.e);
+    if (exponent.valid == false) { return false; }
+    if (exponent.size == 0) { return false; }
+    if (exponent.size > 8) { return false; }
+    return this.spki(bio, modulus.data.slice(0, modulus.size), exponent.data.slice(0, exponent.size));
+  }
+
+  // SubjectPublicKeyInfo with rsaEncryption and two positive DER INTEGERs.
+  // n is 256..1024 octets, e is 1..8. Their JWK form has no sign octet.
+  // All enclosing lengths require exactly two octets except the one for e.
+  spki(bio: NativeHandle<KeyBuffer>, n: Slice<u8>, e: Slice<u8>): boolean {
+    if (int(n[0]) == 0) { return false; }
+    if (int(e[0]) == 0) { return false; }
+    let ns = n.length();
+    if (int(n[0]) >= 128) { ns = ns + 1; }
+    let es = e.length();
+    if (int(e[0]) >= 128) { es = es + 1; }
+    let pair = 4 + ns + 2 + es;
+    let bits = 1 + 4 + pair;
+    let outer = 15 + 4 + bits;
+    let header = [
+      u8(48), u8(130), u8(outer / 256), u8(outer % 256),
+      u8(48), u8(13), u8(6), u8(9), u8(42), u8(134), u8(72), u8(134),
+      u8(247), u8(13), u8(1), u8(1), u8(1), u8(5), u8(0),
+      u8(3), u8(130), u8(bits / 256), u8(bits % 256), u8(0),
+      u8(48), u8(130), u8(pair / 256), u8(pair % 256),
+      u8(2), u8(130), u8(ns / 256), u8(ns % 256), u8(0)
+    ];
+    let prefix = header.length() - 1 + (ns - n.length());
+    if (int(BIO_write(bio, header.slice(0, prefix), CInt(prefix))) != prefix) { return false; }
+    if (int(BIO_write(bio, n, CInt(n.length()))) != n.length()) { return false; }
+    let integer = [u8(2), u8(es), u8(0)];
+    let tag = 2 + (es - e.length());
+    if (int(BIO_write(bio, integer.slice(0, tag), CInt(tag))) != tag) { return false; }
+    return int(BIO_write(bio, e, CInt(e.length()))) == e.length();
+  }
+}

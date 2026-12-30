@@ -1,0 +1,48 @@
+import { NativeResource } from '@naxus/io/native-resource';
+
+@NativeResource("BIO_free_all")
+extern type KeyBuffer;
+@NativeResource("EVP_PKEY_free")
+extern type RsaKey;
+@NativeResource("EVP_PKEY_CTX_free")
+extern type KeyCheck;
+@NativeResource("EVP_MD_CTX_free")
+extern type Signature;
+
+// OpenSSL 3, LP64. The only writable byte pointers point to local arrays.
+// No provider retains the caller's data or writes to a shared output buffer.
+extern "C" function RAND_bytes(buf: Ptr<u8>, n: CInt): CInt;
+extern "C" function OPENSSL_cleanse(buf: Ptr<u8>, n: CSize): void;
+extern "C" function EVP_Q_digest(lib: Ptr<void>, name: CStr, props: CStr?, data: CBytes, n: CSize, digest: Ptr<u8>, length: MutRef<u64>): CInt;
+extern "C" function EVP_Q_mac(lib: Ptr<void>, name: CStr, props: CStr?, algorithm: CStr, params: Ptr<void>, key: CBytes, keySize: CSize, data: CBytes, size: CSize, mac: Ptr<u8>, capacity: CSize, length: MutRef<u64>): Ptr<u8>;
+extern "C" function CRYPTO_memcmp(a: CBytes, b: CBytes, size: CSize): CInt;
+extern "C" function EVP_EncodeBlock(output: Ptr<u8>, data: CBytes, n: CInt): CInt;
+extern "C" function EVP_DecodeBlock(output: Ptr<u8>, data: CBytes, n: CInt): CInt;
+
+extern "C" function BIO_s_mem(): Ptr<void>;
+extern "C" function BIO_s_secmem(): Ptr<void>;
+extern "C" function BIO_new(method: Ptr<void>): NativeHandle<KeyBuffer>?;
+extern "C" function BIO_free_all(bio: NativeHandle<KeyBuffer>): void;
+extern "C" function BIO_write(bio: NativeHandle<KeyBuffer>, data: CBytes, size: CInt): CInt;
+extern "C" function BIO_ctrl_pending(bio: NativeHandle<KeyBuffer>): CSize;
+extern "C" function PEM_read_bio_PrivateKey(bio: NativeHandle<KeyBuffer>, dest: Ptr<void>, callback: Ptr<void>, password: CStr): NativeHandle<RsaKey>?;
+extern "C" function PEM_read_bio_PUBKEY(bio: NativeHandle<KeyBuffer>, dest: Ptr<void>, callback: Ptr<void>, password: CStr): NativeHandle<RsaKey>?;
+extern "C" function d2i_PUBKEY_bio(bio: NativeHandle<KeyBuffer>, dest: Ptr<void>): NativeHandle<RsaKey>?;
+extern "C" function EVP_PKEY_free(key: NativeHandle<RsaKey>): void;
+extern "C" function EVP_PKEY_is_a(key: NativeHandle<RsaKey>, name: CStr): CInt;
+extern "C" function EVP_PKEY_get_bits(key: NativeHandle<RsaKey>): CInt;
+extern "C" function EVP_PKEY_get_size(key: NativeHandle<RsaKey>): CInt;
+extern "C" function EVP_PKEY_CTX_new_from_pkey(lib: Ptr<void>, key: NativeHandle<RsaKey>, props: CStr?): NativeHandle<KeyCheck>?;
+extern "C" function EVP_PKEY_CTX_free(ctx: NativeHandle<KeyCheck>): void;
+extern "C" function EVP_PKEY_public_check(ctx: NativeHandle<KeyCheck>): CInt;
+extern "C" function EVP_PKEY_private_check(ctx: NativeHandle<KeyCheck>): CInt;
+extern "C" function EVP_MD_CTX_new(): NativeHandle<Signature>?;
+extern "C" function EVP_MD_CTX_free(ctx: NativeHandle<Signature>): void;
+extern "C" function EVP_DigestSignInit_ex(ctx: NativeHandle<Signature>, pctx: Ptr<void>, name: CStr, lib: Ptr<void>, props: CStr?, key: NativeHandle<RsaKey>, params: Ptr<void>): CInt;
+extern "C" function EVP_DigestVerifyInit_ex(ctx: NativeHandle<Signature>, pctx: Ptr<void>, name: CStr, lib: Ptr<void>, props: CStr?, key: NativeHandle<RsaKey>, params: Ptr<void>): CInt;
+// The padding setter borrows the MD context's current key context synchronously.
+extern "C" function EVP_MD_CTX_get_pkey_ctx(ctx: NativeHandle<Signature>): Ptr<void>;
+extern "C" function EVP_PKEY_CTX_set_rsa_padding(ctx: Ptr<void>, padding: CInt): CInt;
+extern "C" function EVP_DigestSign(ctx: NativeHandle<Signature>, signature: Ptr<u8>, size: MutRef<u64>, data: CBytes, n: CSize): CInt;
+extern "C" function EVP_DigestVerify(ctx: NativeHandle<Signature>, signature: CBytes, size: CSize, data: CBytes, n: CSize): CInt;
+extern "C" function ERR_clear_error(): void;

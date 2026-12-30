@@ -1,0 +1,10 @@
+import { nx_sys_streams_input, nx_sys_streams_status, nx_sys_streams_write, nx_sys_streams_flush, nx_sys_streams_ascii, nx_sys_streams_size } from './io-ffi.nx';
+
+class StandardStreams {
+  input(delimiter: int, limit: int): string { return nx_sys_streams_input(delimiter, limit); }
+  status(): int { return nx_sys_streams_status(); }
+  write(data: string, channel: int): int { return nx_sys_streams_write(data, channel); }
+  flush(channel: int): int { return nx_sys_streams_flush(channel); }
+  ascii(code: int): string { return nx_sys_streams_ascii(code); }
+  size(): int { return nx_sys_streams_size(); }
+}

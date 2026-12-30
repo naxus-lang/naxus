@@ -1,0 +1,12 @@
+import { nx_sys_words_write, nx_sys_words_read, nx_sys_words_append, nx_sys_words_take, nx_sys_words_clear } from './io-ffi.nx';
+
+// Low six bits first. The 64 consecutive digits start at this printable byte.
+object Words {
+  private first: int;
+
+  write(value: i64): int { return nx_sys_words_write(value, this.first); }
+  read(text: string, offset: int): i64 { return nx_sys_words_read(text, offset, this.first); }
+  append(text: string): int { return nx_sys_words_append(text); }
+  take(): string { return nx_sys_words_take(); }
+  clear(): int { return nx_sys_words_clear(); }
+}

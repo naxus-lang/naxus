@@ -714,6 +714,10 @@ class BodyEmitter {
           }
         }
         if (op == "native:nx_uart_write") { uart = true; }
+        if (op.startsWith("native:nx_llvm_")) {
+          let foreign = this.preamble.systemCall(values, value, rows);
+          if (systemCalls.contains(foreign) == false) { systemCalls = systemCalls + foreign; }
+        }
         if (op.startsWith("native:nx_sys_")) {
           let declaration = this.preamble.systemCall(values, value, rows);
           if (systemCalls.contains(declaration) == false) { systemCalls = systemCalls + declaration; }

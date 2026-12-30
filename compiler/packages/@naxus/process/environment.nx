@@ -1,7 +1,11 @@
-import { nx_sys_environment_executable, nx_sys_environment_value, nx_sys_environment_nonempty } from './process-ffi.nx';
+import { nx_sys_environment_defined, nx_sys_environment_prefix, nx_sys_environment_release, nx_sys_environment_machine, nx_sys_environment_executable, nx_sys_environment_value, nx_sys_environment_nonempty } from './process-ffi.nx';
 
 class Environment {
   executable(): string { return nx_sys_environment_executable(); }
   value(name: string): string { return nx_sys_environment_value(name); }
   nonempty(name: string): boolean { return nx_sys_environment_nonempty(name) == 1; }
+  defined(key: string): int { return nx_sys_environment_defined(key); }
+  prefix(key: string): int { return nx_sys_environment_prefix(key); }
+  release(): string { return nx_sys_environment_release(); }
+  machine(): string { return nx_sys_environment_machine(); }
 }

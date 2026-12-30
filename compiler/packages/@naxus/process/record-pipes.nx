@@ -1,0 +1,8 @@
+import { nx_sys_pipes_open, nx_sys_pipes_write, nx_sys_pipes_poll, nx_sys_pipes_message } from './process-ffi.nx';
+
+class RecordPipes {
+  open(channel: int, data: string, toChild: int, fromChild: int, delimiter: int): int { return nx_sys_pipes_open(channel, data, toChild, fromChild, delimiter); }
+  write(channel: int, data: string): int { return nx_sys_pipes_write(channel, data); }
+  poll(first: int, timeout: int): int { return nx_sys_pipes_poll(first, timeout); }
+  message(): string { return nx_sys_pipes_message(); }
+}

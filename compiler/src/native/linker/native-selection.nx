@@ -82,8 +82,21 @@ class NativeSelection {
       if (op.startsWith("native:nx_sys_lines_")) { usage.require(NativeFeature.LineEnding); }
       if (op.startsWith("native:nx_sys_temporary_")) { usage.require(NativeFeature.TemporaryDirectory); }
       if (op.startsWith("native:nx_sys_transfer_")) { usage.require(NativeFeature.FileTransfer); }
+      if (op.startsWith("native:nx_sys_words_")) { usage.require(NativeFeature.Words); }
+      if (op.startsWith("native:nx_sys_batch_")) { usage.require(NativeFeature.TextBatch); }
+      if (op.startsWith("native:nx_sys_verified_")) { usage.require(NativeFeature.VerifiedFile); }
+      if (op.startsWith("native:nx_sys_jobs_")) { usage.require(NativeFeature.Jobs); }
+      if (op.startsWith("native:nx_sys_clock_")) { usage.require(NativeFeature.MonotonicClock); }
+      if (op.startsWith("native:nx_sys_metadata_")) { usage.require(NativeFeature.FileMetadata); }
+      if (op.startsWith("native:nx_sys_streams_")) { usage.require(NativeFeature.StandardStreams); }
+      if (op.startsWith("native:nx_sys_scratch_")) { usage.require(NativeFeature.TextScratch); }
+      if (op.startsWith("native:nx_sys_pipes_")) { usage.require(NativeFeature.RecordPipes); usage.require(NativeFeature.Interrupt); }
+      if (op.startsWith("native:nx_sys_loopback_")) { usage.require(NativeFeature.LoopbackSocket); usage.require(NativeFeature.Interrupt); }
+      if (op.startsWith("native:nx_sys_capture_")) { usage.require(NativeFeature.CapturedLines); usage.require(NativeFeature.Interrupt); }
+      if (op.startsWith("native:nx_sys_interrupt_")) { usage.require(NativeFeature.Interrupt); }
       if (op.startsWith("native:nx_sha256_")) { usage.require(NativeFeature.Sha256); }
       if (op == "native:nx_path_canonical") { usage.require(NativeFeature.Path); }
+      if (op.startsWith("native:nx_llvm_")) { usage.require(NativeFeature.Llvm); }
       if (op.startsWith("native:nx_bootstrap_")) { usage.require(NativeFeature.Bootstrap); }
       if (op == "file field") { usage.require(NativeFeature.Io); }
       if (op.startsWith("c:call:nx_desktop_")) { usage.require(NativeFeature.Desktop); }

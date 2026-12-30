@@ -1,0 +1,6 @@
+import { nx_sys_clock_now, nx_sys_clock_sleep } from './process-ffi.nx';
+
+class MonotonicClock {
+  now(): i64 { return nx_sys_clock_now(); }
+  sleep(millis: int): int { return nx_sys_clock_sleep(millis); }
+}

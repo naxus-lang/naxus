@@ -1,0 +1,5 @@
+import { nx_sys_scratch_open } from './io-ffi.nx';
+
+class TextScratch {
+  open(): int { return nx_sys_scratch_open(); }
+}

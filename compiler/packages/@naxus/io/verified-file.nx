@@ -1,0 +1,8 @@
+import { nx_sys_verified_exact, nx_sys_verified_check, nx_sys_verified_remove, nx_sys_verified_publish } from './io-ffi.nx';
+
+class VerifiedFile {
+  exact(path: string, single: int): string { return nx_sys_verified_exact(path, single); }
+  check(path: string, receipt: string): int { return nx_sys_verified_check(path, receipt); }
+  remove(path: string, receipt: string): int { return nx_sys_verified_remove(path, receipt); }
+  publish(path: string, receipt: string, source: string, temporary: string, backup: string): string { return nx_sys_verified_publish(path, receipt, source, temporary, backup); }
+}

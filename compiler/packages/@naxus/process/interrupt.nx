@@ -1,0 +1,5 @@
+import { nx_sys_interrupt_watch } from './process-ffi.nx';
+
+class Interrupt {
+  watch(): int { return nx_sys_interrupt_watch(); }
+}

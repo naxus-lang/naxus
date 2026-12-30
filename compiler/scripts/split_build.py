@@ -72,6 +72,23 @@ def runtime_links(parts):
         if name.startswith("naxus_threads_"):
             required.add("threads")
             continue
+        if name.startswith("nx_sys_"):
+            unit = name.split("_", 3)[2]
+            if unit not in ("child", "entries", "environment", "temporary", "lines", "transfer", "words",
+                            "batch", "verified", "jobs", "clock", "metadata", "streams", "scratch",
+                            "pipes", "loopback", "capture", "interrupt"):
+                raise ValueError(f"unrecognized standard call: {name}")
+            required.add(unit)
+            if unit in ("pipes", "loopback", "capture"):
+                required.add("interrupt")
+            required.add("rt" if unit == "scratch" else "core")
+        if name.startswith("nx_llvm_"):
+            required.add("llvm")
+        if name.startswith("nx_sha256_"):
+            required.update(("sha256", "core"))
+        if name == "nx_path_kind":
+            required.update(("file_kind", "core"))
+            continue
         if name.startswith("nx_bootstrap_"):
             required.add("bootstrap")
         if name.startswith("nx_path_"):

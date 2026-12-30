@@ -1,0 +1,9 @@
+import { nx_sys_loopback_listen, nx_sys_loopback_receive, nx_sys_loopback_message, nx_sys_loopback_send, nx_sys_loopback_exchange } from './io-ffi.nx';
+
+class LoopbackSocket {
+  listen(port: int): int { return nx_sys_loopback_listen(port); }
+  receive(timeout: int, delimiter: string): int { return nx_sys_loopback_receive(timeout, delimiter); }
+  message(): string { return nx_sys_loopback_message(); }
+  send(first: string, second: string): int { return nx_sys_loopback_send(first, second); }
+  exchange(request: string, port: int): string { return nx_sys_loopback_exchange(request, port); }
+}

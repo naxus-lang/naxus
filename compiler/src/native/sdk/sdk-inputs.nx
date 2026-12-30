@@ -81,12 +81,25 @@ class SdkInputs {
         if (backend) { plan.add(NativeInputKind.Source, runtime + "bootstrap.c"); }
       }
     }
+    if (use.has(NativeFeature.Llvm)) { plan.add(NativeInputKind.Source, runtime + "llvm.c"); }
     if (use.has(NativeFeature.ChildProcess)) { this.component(root, "child", level, plan); }
     if (use.has(NativeFeature.Environment)) { this.component(root, "environment", level, plan); }
     if (use.has(NativeFeature.Entries)) { this.component(root, "entries", level, plan); }
     if (use.has(NativeFeature.LineEnding)) { this.component(root, "lines", level, plan); }
     if (use.has(NativeFeature.TemporaryDirectory)) { this.component(root, "temporary", level, plan); }
     if (use.has(NativeFeature.FileTransfer)) { this.component(root, "transfer", level, plan); }
+    if (use.has(NativeFeature.Words)) { this.component(root, "words", level, plan); }
+    if (use.has(NativeFeature.TextBatch)) { this.component(root, "batch", level, plan); }
+    if (use.has(NativeFeature.VerifiedFile)) { this.component(root, "verified", level, plan); }
+    if (use.has(NativeFeature.Jobs)) { this.component(root, "jobs", level, plan); }
+    if (use.has(NativeFeature.MonotonicClock)) { this.component(root, "clock", level, plan); }
+    if (use.has(NativeFeature.FileMetadata)) { this.component(root, "metadata", level, plan); }
+    if (use.has(NativeFeature.StandardStreams)) { this.component(root, "streams", level, plan); }
+    if (use.has(NativeFeature.TextScratch)) { this.component(root, "scratch", level, plan); }
+    if (use.has(NativeFeature.RecordPipes)) { this.component(root, "pipes", level, plan); }
+    if (use.has(NativeFeature.LoopbackSocket)) { this.component(root, "loopback", level, plan); }
+    if (use.has(NativeFeature.CapturedLines)) { this.component(root, "capture", level, plan); }
+    if (use.has(NativeFeature.Interrupt)) { this.component(root, "interrupt", level, plan); }
     if (use.has(NativeFeature.Sha256)) { this.component(root, "sha256", level, plan); }
     if (use.has(NativeFeature.Kv)) { plan.add(NativeInputKind.Source, runtime + "kv.c"); }
     if (core == "") {

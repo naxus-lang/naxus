@@ -90,6 +90,39 @@ pub(super) fn select(ir: &str, test: bool) -> Result<Vec<Input>, String> {
             units.extend(deps.iter().copied());
         } else if name.starts_with("nx_async_") {
             units.extend(["async", "core"]);
+        } else if let Some(symbol) = name.strip_prefix("nx_sys_") {
+            let unit = match symbol.split('_').next().unwrap_or_default() {
+                "child" => "child",
+                "entries" => "entries",
+                "environment" => "environment",
+                "temporary" => "temporary",
+                "lines" => "lines",
+                "transfer" => "transfer",
+                "words" => "words",
+                "batch" => "batch",
+                "verified" => "verified",
+                "jobs" => "jobs",
+                "clock" => "clock",
+                "metadata" => "metadata",
+                "streams" => "streams",
+                "scratch" => "scratch",
+                "pipes" => "pipes",
+                "loopback" => "loopback",
+                "capture" => "capture",
+                "interrupt" => "interrupt",
+                _ => return Err(format!("unrecognized standard call: {name}")),
+            };
+            if matches!(unit, "pipes" | "loopback" | "capture") {
+                units.insert("interrupt");
+            }
+            units.insert(if unit == "scratch" { "rt" } else { "core" });
+            units.insert(unit);
+        } else if name.starts_with("nx_llvm_") {
+            units.insert("llvm");
+        } else if name.starts_with("nx_sha256_") {
+            units.extend(["sha256", "core"]);
+        } else if *name == "nx_path_kind" {
+            units.extend(["file_kind", "core"]);
         } else if name.starts_with("nx_bootstrap_") {
             units.insert("bootstrap");
         } else if name.starts_with("nx_path_") {

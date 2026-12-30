@@ -67,7 +67,9 @@ class App { constructor(private f: Files) {} run() { console.log(this.f.readText
             assert not (app / '.naxus/cache/self' / ('native-' + mode)).exists(), initial
         previous = exe.stat().st_ino
         for file in (bridge, archive, *(copy / f'lib/libnaxus_{unit}{suffix}.a'
-                                      for unit in ('entries', 'environment', 'child', 'lines', 'temporary', 'transfer'))):
+                                      for unit in ('entries', 'environment', 'child', 'lines', 'temporary', 'transfer',
+                                                   'words', 'batch', 'streams', 'scratch', 'metadata', 'verified',
+                                                   'jobs', 'pipes', 'interrupt', 'capture', 'clock', 'loopback'))):
             saved = file.with_suffix('.saved')
             file.rename(saved)
             try:

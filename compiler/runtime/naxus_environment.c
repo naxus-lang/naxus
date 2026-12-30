@@ -30,3 +30,29 @@ const NaxusString *nx_sys_environment_executable(void) {
     if (_NSGetExecutablePath(path, &size)) return &empty;
     return view(realpath(path, resolved));
 }
+
+#include <crt_externs.h>
+#include <sys/utsname.h>
+
+int64_t nx_sys_environment_defined(const NaxusString *key) {
+    char name[PATH_MAX];
+    return nx_copy_path(name, key) && !strchr(name, '=') && getenv(name) != NULL;
+}
+
+int64_t nx_sys_environment_prefix(const NaxusString *key) {
+    char prefix[PATH_MAX];
+    if (!nx_copy_path(prefix, key) || strchr(prefix, '=')) return 0;
+    for (char **e = *_NSGetEnviron(); *e; ++e)
+        if (!strncmp(*e, prefix, key->len)) return 1;
+    return 0;
+}
+
+const NaxusString *nx_sys_environment_release(void) {
+    static _Thread_local struct utsname host;
+    return uname(&host) ? &empty : view(host.release);
+}
+
+const NaxusString *nx_sys_environment_machine(void) {
+    static _Thread_local struct utsname host;
+    return uname(&host) ? &empty : view(host.machine);
+}

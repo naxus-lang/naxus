@@ -34,6 +34,18 @@ def build_archives(sdk):
               "lines": ("lines.c",),
               "temporary": ("temporary.c",),
               "transfer": ("transfer.c",),
+              "words": ("words.c",),
+              "batch": ("batch.c",),
+              "verified": ("verified.c",),
+              "jobs": ("jobs.c",),
+              "clock": ("clock.c",),
+              "metadata": ("metadata.c",),
+              "streams": ("streams.c",),
+              "scratch": ("scratch.c",),
+              "pipes": ("pipes.c",),
+              "loopback": ("loopback.c",),
+              "capture": ("capture.c",),
+              "interrupt": ("interrupt.c",),
               "sha256": ("sha256.c",),
               "tasks": ("tasks.c", "switch.S", "reactive.c", "observers.c")}
     with TemporaryDirectory(prefix="naxus-archives-") as d:

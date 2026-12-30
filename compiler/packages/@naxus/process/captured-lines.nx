@@ -1,0 +1,6 @@
+import { nx_sys_capture_run, nx_sys_capture_line } from './process-ffi.nx';
+
+class CapturedLines {
+  run(data: string): int { return nx_sys_capture_run(data); }
+  line(): string { return nx_sys_capture_line(); }
+}

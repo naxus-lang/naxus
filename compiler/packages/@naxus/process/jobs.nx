@@ -1,0 +1,26 @@
+import { nx_sys_jobs_separator, nx_sys_jobs_start, nx_sys_jobs_poll, nx_sys_jobs_stop, nx_sys_jobs_wait, nx_sys_jobs_output } from './process-ffi.nx';
+
+class Jobs {
+  arguments(args: List<string>): string {
+    let data = "";
+    let zero = this.separator();
+    for (let i = 0; i < args.length(); i = i + 1) {
+      if (args[i].contains(zero)) { return ""; }
+      data = data + args[i] + zero;
+    }
+    return data;
+  }
+
+  execute(args: List<string>, directory: string): int {
+    let child = this.start(this.arguments(args), directory, "", "", 0);
+    if (child == 0) { return 1; }
+    return this.wait(child, -1);
+  }
+
+  separator(): string { return nx_sys_jobs_separator(); }
+  start(data: string, directory: string, setting: string, destination: string, mode: int): int { return nx_sys_jobs_start(data, directory, setting, destination, mode); }
+  poll(job: int): int { return nx_sys_jobs_poll(job); }
+  stop(job: int): int { return nx_sys_jobs_stop(job); }
+  wait(job: int, timeout: int): int { return nx_sys_jobs_wait(job, timeout); }
+  output(data: string): string { return nx_sys_jobs_output(data); }
+}

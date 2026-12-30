@@ -102,7 +102,12 @@ def main():
                         "-o", probe], check=True)
         for names in ("", "naxus_json_decode naxus_print_int naxus_string_length",
                       "naxus_http_send nx_io_read", "naxus_arena_alloc naxus_threads_start",
-                      "nx_path_canonical", "nx_process_arg", "nx_bootstrap_emit nx_bootstrap_link", "nx_rx_step nx_rx_reset", "nx_rx_new", "nx_web_serve nx_web_tls",
+                      "nx_path_canonical", "nx_process_arg", "nx_path_kind nx_sha256_file",
+                      "nx_llvm_emit nx_llvm_check", "nx_sys_jobs_start nx_sys_child_run nx_sys_streams_write",
+                      "nx_sys_words_read nx_sys_verified_check nx_sys_metadata_identity nx_sys_batch_group",
+                      "nx_sys_clock_now nx_sys_lines_lf nx_sys_environment_value nx_sys_temporary_directory",
+                      "nx_sys_entries_tree nx_sys_transfer_put nx_sys_loopback_exchange nx_sys_capture_line",
+                      "nx_sys_pipes_message nx_sys_scratch_open", "nx_bootstrap_emit nx_bootstrap_link", "nx_rx_step nx_rx_reset", "nx_rx_new", "nx_web_serve nx_web_tls",
                       "nx_web_serve nx_ws_bytes nx_sse_send", "nx_web_serve nxpq_start",
                       "naxus_list_get naxus_map_get naxus_kv_set", "nx_async_net nx_async_tls"):
             check(probe, work, names)

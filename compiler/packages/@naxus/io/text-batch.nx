@@ -1,0 +1,12 @@
+import { nx_sys_batch_open, nx_sys_batch_group, nx_sys_batch_put, nx_sys_batch_render, nx_sys_batch_next, nx_sys_batch_clear } from './io-ffi.nx';
+
+object TextBatch {
+  private workers: int;
+
+  open(separator: string, terminator: string): int { return nx_sys_batch_open(separator, terminator); }
+  group(): int { return nx_sys_batch_group(); }
+  put(left: string, right: string, formatted: int): int { return nx_sys_batch_put(left, right, formatted); }
+  render(): int { return nx_sys_batch_render(this.workers); }
+  next(): string { return nx_sys_batch_next(); }
+  clear(): int { return nx_sys_batch_clear(); }
+}

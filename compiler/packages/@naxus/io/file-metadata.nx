@@ -1,0 +1,12 @@
+import { nx_sys_metadata_unlink, nx_sys_metadata_remove, nx_sys_metadata_rmdir, nx_sys_metadata_identity, nx_sys_metadata_executable, nx_sys_metadata_readable, nx_sys_metadata_compare, nx_sys_metadata_link } from './io-ffi.nx';
+
+class FileMetadata {
+  identity(path: string, expand: int): string { return nx_sys_metadata_identity(path, expand); }
+  executable(path: string): int { return nx_sys_metadata_executable(path); }
+  readable(path: string): int { return nx_sys_metadata_readable(path); }
+  compare(path: string, contents: string): int { return nx_sys_metadata_compare(path, contents); }
+  dropLink(file: string, retained: string): int { return nx_sys_metadata_unlink(file, retained); }
+  removeMatching(file: string, digest: string): int { return nx_sys_metadata_remove(file, digest); }
+  removeEmpty(directory: string): int { return nx_sys_metadata_rmdir(directory); }
+  link(file: string, target: string): int { return nx_sys_metadata_link(file, target); }
+}

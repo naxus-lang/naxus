@@ -18,8 +18,8 @@ def run(root, *args, status=0):
 def verify(sdk, root, target):
     cli = sdk / "bin/naxus"
     shutil.copytree(FIXTURE, root)
-    (root / "naxus.toml").write_text('name="receivers"\nversion="1"\ntype="application"\n'
-                                     f'entry="main.nx"\ntarget="{target}"\n')
+    (root / "naxus.toml").write_text('name="receivers"\nversion="1"\n'
+                                     f'target="{target}"\n')
     page = root / "security.nx"
     source = page.read_text()
     inspector = root / "inspector.nx"

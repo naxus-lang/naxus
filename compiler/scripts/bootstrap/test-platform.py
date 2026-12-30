@@ -21,7 +21,7 @@ def predicates(sdk, app):
     app.mkdir()
     entry = app / 'main.nx'
     manifest = app / 'naxus.toml'
-    config = 'name="probe"\nversion="1"\ntype="application"\nentry="main.nx"\ntarget="{}"\n'
+    config = 'name="probe"\nversion="1"\ntarget="{}"\n'
     program = PLATFORM + '''class App {
   run() {
     if (Platform.isServer()) {
@@ -116,7 +116,7 @@ def render(sdk, root):
     native = root / 'native'
     native.mkdir()
     (native / 'server-views.nx').write_text(src)
-    (native / 'naxus.toml').write_text('name="render"\nversion="1"\ntype="application"\nentry="main.nx"\n')
+    (native / 'naxus.toml').write_text('name="render"\nversion="1"\n')
     (native / 'main.nx').write_text(PLATFORM + '''import { ServerViews } from './server-views.nx';
 import { Process } from '@naxus/process/process';
 class App {

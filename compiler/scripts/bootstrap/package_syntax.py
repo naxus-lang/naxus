@@ -67,7 +67,7 @@ def check_package_syntax(original, tmp):
     image = sdk / "lib/naxus-syntax/http"
     root = tmp / "permit"
     root.mkdir()
-    (root / "naxus.toml").write_text('name="permit"\nversion="1"\nentry="main.nx"\n')
+    (root / "naxus.toml").write_text('name="permit"\nversion="1"\n')
     main = root / "main.nx"
     cache = root / ".naxus/cache/self"
     product = root / "out/release/permit"

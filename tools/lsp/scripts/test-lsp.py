@@ -35,7 +35,7 @@ class GreetingServiceTest {
 
 
 def web_project(root, component, path, selector):
-    (root / "naxus.toml").write_text('name="page"\nversion="1"\nentry="main.nx"\n')
+    (root / "naxus.toml").write_text('name="page"\nversion="1"\n')
     (root / "index.html").write_text(f"<body><{selector}></{selector}></body>")
     (root / "main.nx").write_text(
         "import { WebApplication } from '@naxus/app';\n"

@@ -32,8 +32,8 @@ def portable(sdk, root):
     work = root / 'native'
     work.mkdir()
     shutil.copyfile(SITE / 'features/search/document-search.nx', work / 'document-search.nx')
-    (work / 'naxus.toml').write_text('name="lookup"\nversion="1"\ntype="application"\n'
-                                     'target="native"\nentry="main.nx"\n')
+    (work / 'naxus.toml').write_text('name="lookup"\nversion="1"\n'
+                                     'target="native"\n')
     calls = ''.join(f'    this.check(index, "{q}");\n' for q, _ in CASES)
     (work / 'main.nx').write_text('''import { DocumentSearch } from './document-search.nx';
 
@@ -99,7 +99,7 @@ def snippets(sdk, root, texts):
         work = root / f'snippet-{i}'
         work.mkdir()
         (work / 'main.nx').write_text(text)
-        (work / 'naxus.toml').write_text('name="sample"\nversion="1"\ntarget="native"\nentry="main.nx"\n')
+        (work / 'naxus.toml').write_text('name="sample"\nversion="1"\ntarget="native"\n')
         cli(sdk, work, 'build', '--release')
         run = subprocess.run([work / 'out/release/sample'], timeout=10, check=True, capture_output=True)
         assert (run.stdout, run.stderr) == (b'42\n', b''), run

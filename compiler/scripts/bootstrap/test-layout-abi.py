@@ -34,7 +34,7 @@ def run(work, *args, source=None):
 
 
 def program(work):
-    (work / 'naxus.toml').write_text('name="abi"\nversion="1"\nentry="main.nx"\n')
+    (work / 'naxus.toml').write_text('name="abi"\nversion="1"\n')
     imports, body = [], []
     for row, fields in ROWS.items():
         imports.append(f"import {{ {row} }} from './{row}.nx';")

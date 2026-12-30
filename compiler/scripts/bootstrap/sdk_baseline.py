@@ -42,7 +42,7 @@ def preflight(sdk, *, run_js):
         print('SDK preflight: doctor OK', flush=True)
         native = root / 'native'
         native.mkdir()
-        (native / 'naxus.toml').write_text('name="hello"\nversion="1"\nentry="main.nx"\n')
+        (native / 'naxus.toml').write_text('name="hello"\nversion="1"\n')
         (native / 'main.nx').write_text('class App { run() { return "Hello, Naxus!"; } }')
         run('Native build', native, cli, 'build', '--release')
         if run('Native execution', native, native / 'out/release/hello') != 'Hello, Naxus!':

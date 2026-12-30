@@ -132,7 +132,7 @@ def project(root, name, target):
     app = root / name
     app.mkdir()
     target_line = 'target="js"\n' if target == "js" else ""
-    (app / "naxus.toml").write_text('name="probe"\nversion="1"\nentry="main.nx"\n' + target_line)
+    (app / "naxus.toml").write_text('name="probe"\nversion="1"\n' + target_line)
     shutil.copy2(FIXTURES / "point.nx", app / "point.nx")
     return app
 

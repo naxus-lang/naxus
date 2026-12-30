@@ -27,7 +27,7 @@ def verify(sdk, work, target):
     cli = sdk / 'bin/naxus'
     work.mkdir()
     directive = 'target="js"\n' if target == 'js' else ''
-    (work/'naxus.toml').write_text('name="ints"\nversion="1"\nentry="main.nx"\n' + directive)
+    (work/'naxus.toml').write_text('name="ints"\nversion="1"\n' + directive)
     (work/'width.nx').write_text("""class Width {
       signed(n: i64): i64 { return n; }
       pick(n: int): int { return 32; }
@@ -227,7 +227,7 @@ def error_offsets(sdk, root):
                                        ('u64', 2**64-1, False, 'syntax error at')):
         work = root / ('offset-' + kind)
         work.mkdir()
-        (work / 'naxus.toml').write_text('name="position"\nversion="1"\nentry="main.nx"\n')
+        (work / 'naxus.toml').write_text('name="position"\nversion="1"\n')
         fields = 'phase: string; ' if phase else ''
         prefix = 'phase: "parse", ' if phase else ''
         (work / 'syntax-error.nx').write_text('struct SyntaxError { ' + fields + 'offset: ' + kind + '; }')
@@ -286,7 +286,7 @@ def constant_fields(sdk, work):
     cli = sdk/'bin/naxus'
     const = work/'constants'
     const.mkdir()
-    (const/'naxus.toml').write_text('name="fold"\nversion="1"\nentry="main.nx"\n')
+    (const/'naxus.toml').write_text('name="fold"\nversion="1"\n')
     (const/'main.nx').write_text("""import { Tables } from './tables.nx';
 class App { run() { console.log(Tables.users.id._brand); return 0.0; } }""")
     tables = (ROOT/'examples/pg/schema/tables.nx').read_text().replace('@naxus/orm/', './')

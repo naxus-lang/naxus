@@ -30,8 +30,8 @@ limits
 
 def verify(cli, work, target):
     shutil.copytree(FIXTURE, work)
-    (work / "naxus.toml").write_text('name="probe"\nversion="1"\ntype="application"\n'
-                                     f'entry="main.nx"\ntarget="{target}"\n')
+    (work / "naxus.toml").write_text('name="probe"\nversion="1"\n'
+                                     f'target="{target}"\n')
 
     def run(*args, status=0):
         result = subprocess.run(args, cwd=work, capture_output=True, text=True, timeout=30)

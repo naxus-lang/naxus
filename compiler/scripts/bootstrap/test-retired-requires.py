@@ -123,7 +123,7 @@ def official(sdk, root):
     api = clone / "packages/@naxus/path/path.nx"
     text = api.read_text()
     app = root / "app"
-    write(app / "naxus.toml", 'name="demo"\nversion="1"\nentry="main.nx"\n')
+    write(app / "naxus.toml", 'name="demo"\nversion="1"\n')
     write(app / "main.nx", """import { Path } from '@naxus/path/path';
 class App {
   constructor(private path: Path) {}
@@ -141,7 +141,7 @@ class App {
 def targets(sdk, root):
     main = root / "main.nx"
     cfg = root / "naxus.toml"
-    write(cfg, 'name="demo"\nversion="1"\ntype="application"\nentry="main.nx"\ntarget="js"\n')
+    write(cfg, 'name="demo"\nversion="1"\ntarget="js"\n')
     write(root / "os-ffi.nx", 'extern "C" function probe(): CInt;')
     for code, reason in [
         ('import { Process } from "@naxus/process/process"; class App { constructor(private system: Process) {} '

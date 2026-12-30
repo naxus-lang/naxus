@@ -115,7 +115,7 @@ console.log(r);'''), '-9223372036854775808\n', 0
 
 def examples(sdk, target, work):
     cli = sdk / 'bin/naxus'
-    (work / 'naxus.toml').write_text(f'name="money"\nversion="1"\ntarget="{target}"\nentry="main.nx"\n')
+    (work / 'naxus.toml').write_text(f'name="money"\nversion="1"\ntarget="{target}"\n')
     shutil.copyfile(EXAMPLE / 'errors.nx', work / 'errors.nx')
     for index, (source, expected, status) in enumerate(cases()):
         (work / 'main.nx').write_text(source)

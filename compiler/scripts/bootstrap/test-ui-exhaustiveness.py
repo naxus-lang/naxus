@@ -91,7 +91,7 @@ def verify(sdk, root):
         print(name, "explicit rejection, check/editor/build targets verified", flush=True)
     app = root / "plain"
     app.mkdir()
-    (app / "naxus.toml").write_text('name="plain"\nversion="1"\nentry="main.nx"\n')
+    (app / "naxus.toml").write_text('name="plain"\nversion="1"\n')
     (app / "main.nx").write_text("class App { run(){return 0.0;} }")
     for args in [("check",), ("editor", app / "main.nx", "diagnostics", "0"), ("build",)]:
         assert "probe-" not in run(app, cli, *args)

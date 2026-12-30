@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-CONFIG = 'name="demo"\nversion="1"\ntype="application"\n'
+CONFIG = 'name="demo"\nversion="1"\n'
 MODULE = 'name="tools"\nversion="1"\ntype="module"\n'
 TARGETS = '[target.native]\nsrc="native"\n[target.js]\nsrc="browser"\n'
 LINKS = '[target.native.links]\n'

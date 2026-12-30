@@ -15,7 +15,7 @@ IMPORT = "import { Group } from './group.nx';\n"
 
 def project(work, fields, source):
     work.mkdir()
-    (work / 'naxus.toml').write_text('name="demo"\nversion="1.0.0"\ntype="application"\nentry="main.nx"\n')
+    (work / 'naxus.toml').write_text('name="demo"\nversion="1.0.0"\n')
     (work / 'group.nx').write_text('struct Group { ' + fields + ' }\n')
     (work / 'main.nx').write_text(IMPORT + source + '\n')
 

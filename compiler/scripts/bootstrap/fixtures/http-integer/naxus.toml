@@ -1,5 +1,3 @@
 name="probe"
 version="1"
-type="application"
-entry="main.nx"
 target="js"

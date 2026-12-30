@@ -264,9 +264,8 @@ class Manifest {
     let entry = this.get(options, "/entry", "");
     let valid = true;
     if (target != "") { valid = this.target.accept(target); }
-    if (entry != "") {
-      if (entry != "main.nx") { if (entry != "src/main.nx") { valid = false; } }
-    }
+    if (entry != "") { valid = false; }
+    if (kind == "application") { valid = false; }
     if (valid) { return true; }
     if (kind != "") { console.log("naxus.toml type = " + kind + ": determine the package kind from App or @Module in main.nx"); }
     if (entry != "") {
@@ -337,7 +336,6 @@ class Manifest {
     let kind = this.get(options, "/type", "");
     if (this.application(root, options, kind) == false) { return false; }
     if (kind == "module") {
-      if (this.get(options, "/entry", "") != "") { return false; }
       if (this.get(options, "/target", "") != "") { return false; }
     }
     if (this.get(options, "table/target.native.links", "") != "") {
@@ -368,13 +366,10 @@ class Manifest {
   }
 
   entry(root: string, options: List<string>): string {
-    let path = this.get(options, "/entry", "");
-    if (path == "") {
-      path = "main.nx";
-      if (this.info.pointsToFile(root + "/src/main.nx")) {
-        if (this.info.pointsToFile(root + "/main.nx")) { return ""; }
-        path = "src/main.nx";
-      }
+    let path = "main.nx";
+    if (this.info.pointsToFile(root + "/src/main.nx")) {
+      if (this.info.pointsToFile(root + "/main.nx")) { return ""; }
+      path = "src/main.nx";
     }
     let real = this.paths.canonical(root + "/" + path);
     if (real.startsWith(root + "/") == false) { return ""; }

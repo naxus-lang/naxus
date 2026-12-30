@@ -48,8 +48,8 @@ def verify(sdk, folder):
         (src / 'title.nx').write_text(f'class Title {{ text(): string {{ return "{target}"; }} }}')
 
     def select(target, deps=''):
-        config.write_text('name="demo"\nversion="1"\ntype="application"\n'
-                          f'target="{target}"\nentry="main.nx"\n' + deps)
+        config.write_text('name="demo"\nversion="1"\n'
+                          f'target="{target}"\n' + deps)
 
     def execute(target):
         command = [native] if target == 'native' else ['node', js]
@@ -350,7 +350,7 @@ def sdk_inputs(installed, w):
         r = subprocess.run([nx, *args], cwd=w, capture_output=True, text=True, timeout=30)
         assert r.returncode == status and match in r.stdout, (args, r.returncode, r.stdout, r.stderr)
 
-    config.write_text('name="js"\nversion="1"\ntype="application"\ntarget="native"')
+    config.write_text('name="js"\nversion="1"\ntarget="native"')
     source.write_text('import { DecimalError } from "@naxus/math/decimal-error"; class App { run(){return "ok";} }')
     cmd('build')
     compile_args = ('compile', 'main.nx', '--incremental', '--explain-cache', '-o', 'proof.ll')

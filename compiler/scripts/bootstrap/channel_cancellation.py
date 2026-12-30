@@ -192,7 +192,7 @@ def check_cancellation(sdk):
         tmp = Path(folder).resolve()
         project = tmp / "native"
         project.mkdir()
-        (project / "naxus.toml").write_text('name="app"\nversion="1"\nentry="main.nx"\n')
+        (project / "naxus.toml").write_text('name="app"\nversion="1"\n')
         for path in (tmp, project):
             (path / "point.nx").write_bytes((ROOT / "examples/thread-ownership/point.nx").read_bytes())
         for opt in (0, 2):

@@ -197,7 +197,7 @@ def fixtures(work):
     for name in ("native", "js"):
         root = work / name
         root.mkdir()
-        manifest = 'name="sample"\nversion="1"\nentry="main.nx"\n'
+        manifest = 'name="sample"\nversion="1"\n'
         (root / "naxus.toml").write_text(manifest + f'target="{name}"\n')
         page = root / "main.nx"
         page.write_text('class App { run(){ let s="𠮷"; console.log(s.length()); return 0.0; } }')
@@ -212,7 +212,7 @@ def fixtures(work):
 
     root = work / "application"
     root.mkdir()
-    (root / "naxus.toml").write_text('name="probe"\nversion="1"\nentry="main.nx"\n')
+    (root / "naxus.toml").write_text('name="probe"\nversion="1"\n')
     page = root / "main.nx"
     page.write_text(APPLICATION["IMPORT"])
     yield "application", root, page, APPLICATION["CLI"], "HttpServer", (

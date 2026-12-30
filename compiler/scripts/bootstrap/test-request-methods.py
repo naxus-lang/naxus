@@ -13,7 +13,7 @@ FIXTURES = ROOT / 'scripts/bootstrap/fixtures/pg-boundary/http-methods'
 def verify(sdk, work):
     src = copytree(ROOT/'examples/web', work/'app')
     copytree(FIXTURES, src, dirs_exist_ok=True)
-    (src/'naxus.toml').write_text('name="web"\nversion="1"\ntype="application"\n')
+    (src/'naxus.toml').write_text('name="web"\nversion="1"\n')
     cli = sdk/'bin/naxus'
     controller = src/'api-controller.nx'
     store = src/'request-store.nx'

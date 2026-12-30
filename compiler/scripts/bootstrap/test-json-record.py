@@ -68,8 +68,7 @@ def run(cwd, *args, ok=True, env=None):
 
 def project(root, target):
     directive = '' if target == "native" else f'target="{target}"\n'
-    (root / "naxus.toml").write_text('name="probe"\nversion="1"\ntype="application"\n'
-                                    'entry="main.nx"\n' + directive)
+    (root / "naxus.toml").write_text('name="probe"\nversion="1"\n' + directive)
 
 
 def verify(root, sdk):

@@ -266,7 +266,7 @@ def measure(sdk, work, release):
     assert deps == (False, [], []) and output(skipped, cwd=work) == ''
     assert '@PQ' not in (work/'unused/main.ll').read_text()
     binary, (pq, calls, linked) = build('direct', direct, 1)
-    (direct/'naxus.toml').write_text('name="direct"\nversion="1"\ntype="application"\n')
+    (direct/'naxus.toml').write_text('name="direct"\nversion="1"\n')
     for attempt in range(2):
         result = subprocess.run([sdk/'bin/naxus', 'build', '--explain-cache', *flags], cwd=direct,
                                 check=True, timeout=60, env=trace, capture_output=True, text=True)

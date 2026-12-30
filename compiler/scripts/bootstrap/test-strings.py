@@ -134,7 +134,7 @@ def track(cli, work):
 
 def verify(cli, work, target):
     work.mkdir()
-    (work / "naxus.toml").write_text(f'name="probe"\nversion="1"\nentry="main.nx"\ntarget="{target}"\n')
+    (work / "naxus.toml").write_text(f'name="probe"\nversion="1"\ntarget="{target}"\n')
     main = work / "main.nx"
     editor = (cli.with_name("naxus-editor"), "editor", main, "diagnostics", "0")
     outputs = set()

@@ -21,8 +21,8 @@ def exercise(sdk, root):
         return '[dependencies]\n' + ''.join(f'{name}="workspace:{name}"\n' for name in names)
 
     def app(target, *names):
-        put('app/naxus.toml', 'name="app"\nversion="1"\ntype="application"\n'
-            f'target="{target}"\nentry="main.nx"\n' + deps(*names))
+        put('app/naxus.toml', 'name="app"\nversion="1"\n'
+            f'target="{target}"\n' + deps(*names))
 
     def module(name, extra=''):
         put(name + '/naxus.toml', f'name="{name}"\nversion="1"\ntype="module"\n' + extra)

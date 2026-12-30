@@ -31,8 +31,8 @@ def portable(sdk, work):
                                   + calls + 'return 0.0;} }')
     expected = ''.join(f'{total}\n' for _, total in CASES).encode()
     for target in ('native', 'js'):
-        (work / 'naxus.toml').write_text('name="search"\nversion="1"\ntype="application"\n'
-                                         f'target="{target}"\nentry="main.nx"\n')
+        (work / 'naxus.toml').write_text('name="search"\nversion="1"\n'
+                                         f'target="{target}"\n')
         cli(sdk, work, 'check')
         for profile, flags in PROFILES:
             cli(sdk, work, 'build', *flags)

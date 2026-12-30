@@ -30,6 +30,14 @@ def legacy_inputs(binary, tmp):
 
     reject("entry = other/main.nx", "found main.nx", "relative imports")
     base = 'name="alternate"\nversion="1"\n'
+    manifest.write_text(base + 'type="application"\n')
+    reject("type = application", "App or @Module")
+    manifest.write_text(base + 'entry="main.nx"\n')
+    reject("entry = main.nx", removable=True)
+    manifest.write_text(base + 'entry="src/main.nx"\n')
+    reject("entry = src/main.nx", "found main.nx", "relative imports")
+    manifest.write_text(base)
+    subprocess.run([binary, "check"], cwd=app, check=True, capture_output=True, timeout=30)
     for target, why in (("native", "remove target"), ("js", "@WebApplication")):
         header = base + f'target="{target}"\ntype="application"\n'
         messages = ("type = application", "unsupported application target " + target, why)
@@ -40,6 +48,12 @@ def legacy_inputs(binary, tmp):
     (app / "src").mkdir()
     (app / "src/main.nx").write_text("class App { run() { return 1.0; } }")
     reject("found main.nx", "found src/main.nx", "relative imports")
+    manifest.write_text(base + 'entry="src/main.nx"\n')
+    reject("entry = src/main.nx", "found main.nx", "found src/main.nx", "relative imports")
+    (app / "main.nx").unlink()
+    reject("entry = src/main.nx", removable=True)
+    manifest.write_text(base)
+    subprocess.run([binary, "check"], cwd=app, check=True, capture_output=True, timeout=30)
 
     subprocess.run([binary, "new", "fresh"], cwd=tmp, check=True, capture_output=True, timeout=30)
     fresh = tmp / "fresh"

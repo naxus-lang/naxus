@@ -59,7 +59,7 @@ EXPECTED = "表題\n42\n前\n後\n日本語\n2\n"
 
 def manifest(target):
     assert target in ("native", "js")
-    text = 'name="probe"\nversion="1"\ntype="application"\nentry="main.nx"\n'
+    text = 'name="probe"\nversion="1"\n'
     return text if target == "native" else text + 'target="js"\n'
 
 

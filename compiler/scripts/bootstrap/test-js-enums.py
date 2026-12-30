@@ -36,8 +36,8 @@ class App {
 
 def verify(cli, work, target):
     shutil.copytree(FIXTURE, work)
-    (work / "naxus.toml").write_text('name="probe"\nversion="1"\ntype="application"\n'
-                                     f'entry="main.nx"\ntarget="{target}"\n')
+    (work / "naxus.toml").write_text('name="probe"\nversion="1"\n'
+                                     f'target="{target}"\n')
     (work / "kind.nx").write_text("enum Kind { Good; Bad; }\n")
     entry = work / "main.nx"
 

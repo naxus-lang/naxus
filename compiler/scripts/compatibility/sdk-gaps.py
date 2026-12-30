@@ -46,7 +46,7 @@ def survey(cli, root):
     src = root / "src"
     src.mkdir(parents=True)
     config = root / "naxus.toml"
-    base = 'name="sample"\nversion="0.1.0"\nentry="src/main.nx"\n'
+    base = 'name="sample"\nversion="0.1.0"\n'
     config.write_text(base)
     (src / "main.nx").write_text('class App { run() { return "ready"; } }')
     (src / "item.nx").write_text("struct Item { value: int; }")

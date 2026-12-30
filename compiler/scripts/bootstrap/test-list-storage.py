@@ -180,6 +180,10 @@ def boundary(sdk, work, implementation):
         run(work, exe)
         run(ROOT, *common, "scripts/bootstrap/list-abi.c", archive, "-o", exe)
         assert run(work, exe).stdout == "ok\n"
+        # Exercise the linked archive before rebuilding with instrumentation.
+        # Sanitizers can change the lowering of block copies.
+        scan = run(work, exe, "scan")
+        assert not scan.stdout and not scan.stderr, scan
         run(ROOT, *common, "-DNX_ALLOC_PROFILE", "-include", "scripts/track-alloc.h",
             "scripts/track-alloc.c", "scripts/bootstrap/list-abi.c", *sources,
             runtime / "naxus_rt.c", "-o", exe)

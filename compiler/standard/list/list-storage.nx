@@ -720,13 +720,13 @@ class ListStorage {
     if (n != u64(0)) {
       let target = nx_load_word(dest);
       let source = nx_load_word(p);
-      let remaining = n * width;
-      for (; remaining > u64(4096); remaining = remaining - u64(4096)) {
-        nx_copy_bytes(target, source, u64(4096));
-        target = target + u64(4096);
-        source = source + u64(4096);
+      // A single offset keeps both addresses relative to their original buffers.
+      let bytes = n * width;
+      let offset = u64(0);
+      for (; bytes - offset > u64(4096); offset = offset + u64(4096)) {
+        nx_copy_bytes(target + offset, source + offset, u64(4096));
       }
-      nx_copy_bytes(target, source, remaining);
+      nx_copy_bytes(target + offset, source + offset, bytes - offset);
     }
     this.resize(dest, n);
     return dest;

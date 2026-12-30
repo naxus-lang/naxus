@@ -49,7 +49,9 @@ class WebListener {
     }
     if (g.webFileCount() == 0) { return 0; }
     let req = this.ir.zero(out, "HttpRequest", "request");
-    let path = this.body.handler(g, out, g.listener(), "path", req);
+    let handlers = g.importedFile(g.listener(), "WebRequestFiles");
+    if (handlers < 0) { return -1; }
+    let path = this.body.handler(g, out, handlers, "path", req);
     if (path < 0) { return -1; }
     if (out[path].typeName != "string") { return -1; }
     let empty = this.ir.text(out, "");
@@ -69,8 +71,8 @@ class WebListener {
     let args = new List<int> {};
     args.add(contentType);
     args.add(this.ir.emit(out, "string", "load", text, -1));
-    let method = this.body.method(g, g.listener(), "file", args, out);
-    let reply = this.body.invoke(g, g.listener(), method, args, out);
+    let method = this.body.method(g, handlers, "file", args, out);
+    let reply = this.body.invoke(g, handlers, method, args, out);
     if (reply < 0) { return -1; }
     if (out[reply].typeName != "HttpResponse") { return -1; }
     this.ir.emit(out, "void", "result", reply, -1);

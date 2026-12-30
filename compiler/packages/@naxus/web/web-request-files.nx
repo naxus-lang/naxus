@@ -1,0 +1,15 @@
+import { HttpRequest, HttpResponse, HttpRouter } from '@naxus/http';
+
+// These handlers operate on a request, never on the startup object.
+class WebRequestFiles {
+  path(req: HttpRequest): string {
+    if (req.method == "GET") { return req.path; }
+    if (req.method == "HEAD") { return req.path; }
+    return "";
+  }
+
+  file(body: string, mime: string): HttpResponse {
+    let response = Http.ok(body);
+    return new HttpResponse { status: response.status, body: response.body, contentType: mime };
+  }
+}

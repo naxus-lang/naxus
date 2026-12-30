@@ -110,6 +110,12 @@ class ApplicationEmitter {
     let startupFailure = "";
     let startup = -1;
     if (values[0].op == "web") { startup = values[0].left; }
+    // The checked listener passes its port in %number. Bind that operand
+    // when naming it so the literal-only path retains its original port.
+    let portArgument = -1;
+    if (startupBody) {
+      if (startup >= 0) { portArgument = values[values[startup].left].left; }
+    }
     let server = "";
     let shutdown = "";
     let failure = "";
@@ -233,16 +239,13 @@ class ApplicationEmitter {
       }
       if (op == "http") { server = "naxus_http_serve"; }
       if (op == "web") { server = "nx_web_serve"; }
+      if (n == portArgument) { name = "%number"; }
       names.add(name);
       if (n == startup) {
         // Resolve the port exactly once, before starting any workers. Only
         // scalar startup results cross this boundary. No request exists yet.
         entry = "define i32 @main(i32 %argc, ptr %argv) { entry: call void @nx_process_init(i32 %argc, ptr %argv) ";
-        if (startupBody) {
-          // The checked entry supplies the argument and failure slot. Resolve
-          // the port through the same WebDelivery as a literal-only entry.
-          names[values[v.left].left] = "%number";
-        } else {
+        if (startupBody == false) {
           setup = setup + "%failed = alloca { i1, ptr, i64, i32, i1 } store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
         }
         setup = setup + this.requests.invoke(v, id, names, values) + "%port = sitofp i64 " + name + " to double ";

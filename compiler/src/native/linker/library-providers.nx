@@ -9,18 +9,21 @@ import { NativeUsage } from './native-usage.nx';
 class LibraryProviders {
   constructor(private names: LibrarySymbols, private files: LibraryFile, private ending: LineEnding) {}
 
-  choose(root: string, inputs: List<string>, needed: List<string>, usage: NativeUsage): boolean {
+  choose(root: string, requested: List<string>, needed: List<string>, usage: NativeUsage): boolean {
     let count = 0;
-    for (let i = 0; i < inputs.length(); i = i + 1) {
-      if (inputs[i].startsWith("-l") == false) { count = count + 1; }
+    for (let i = 0; i < requested.length(); i = i + 1) {
+      if (requested[i].startsWith("-l") == false) { count = count + 1; }
     }
     let all = false;
     if (count < 2) { all = true; }
+    // Keep resolved paths aligned with their symbols without rewriting
+    // the manifest input. The bootstrap compiler only appends strings.
+    let inputs = new List<string> {};
     let exports = new List<string> {};
     let selected = new List<int> {};
     let missing = "";
-    for (let i = 0; i < inputs.length(); i = i + 1) {
-      let item = inputs[i];
+    for (let i = 0; i < requested.length(); i = i + 1) {
+      let item = requested[i];
       let names = "";
       if (item.startsWith("-l") == false) {
         let file = this.files.find(root, item, all);
@@ -33,8 +36,8 @@ class LibraryProviders {
             if (names == "") { all = true; }
           }
         }
-        inputs[i] = file;
-      }
+        inputs.add(file);
+      } else { inputs.add(item); }
       exports.add(names);
       selected.add(0);
     }

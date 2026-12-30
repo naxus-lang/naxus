@@ -118,6 +118,10 @@ def exchange(app, work, port, routes):
             for expected in (b"abc", b"ok"):
                 status, fields = WEB["headers"](replies)
                 assert status == 200 and replies.read(int(fields["Content-Length"])) == expected
+                assert fields.get_all("Set-Cookie", []) == ([
+                    "a=one; Path=/; SameSite=Lax; HttpOnly; Secure",
+                    "b=two; Path=/; SameSite=Lax; Secure",
+                ] if expected == b"abc" else [])
             if "events" in routes:
                 assert stream.readline() == b"data: tick\n"
             if "binary" in routes:
@@ -147,6 +151,8 @@ def verify(work, sdk):
                 reservation.bind(("127.0.0.1", 0))
                 port = reservation.getsockname()[1]
                 LINKS["application"](src, routes, port)
+                LINKS["PROTOCOL"]["change"](src / "api-controller.nx", '    return Http.ok(req.body);',
+                    '    Http.setCookie("a", "one", true);\n    Http.setCookie("b", "two", false);\n    return Http.ok(req.body);')
                 if case == "both":
                     # An ordinary request method and the queued SSE route
                     # both use the application failure path.

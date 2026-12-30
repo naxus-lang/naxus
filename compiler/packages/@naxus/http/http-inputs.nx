@@ -1,9 +1,57 @@
 import { HttpRequest } from './http-request.nx';
-import { nx_http_find, nx_http_byte, nx_http_range_equal, nx_http_capture, nx_http_path_begin, nx_http_path_commit, nx_http_pairs_begin, nx_http_pair } from './http-ffi.nx';
+import { nx_http_last, nx_http_parameter_int, nx_http_parameter_text, nx_http_find, nx_http_byte, nx_http_range_equal, nx_http_capture, nx_http_path_begin, nx_http_path_commit, nx_http_pairs_begin, nx_http_pair } from './http-ffi.nx';
 
 // All offsets are byte offsets into the borrowed request. Only decoded
 // captures and materialized query values need request-owned storage.
 class HttpInputs {
+  // Scalar routes use the last colon and the original (undecoded)
+  // suffix. Zero denotes a literal accepted by a custom router.
+  offset(pattern: string, path: string): int {
+    let i = nx_http_last(pattern, 58);
+    if (0 < i) {
+      if (nx_http_byte(pattern, i + -1) == 47) {
+        let size = path.byteLength();
+        if (i < size) {
+          if (nx_http_range_equal(pattern, 0, i, path, 0, i)) {
+            if (nx_http_find(path, i, size, 47) == size) { return i; }
+          }
+        }
+        return -1;
+      }
+    }
+    if (pattern == path) { return 0; }
+    return -1;
+  }
+
+  integer(pattern: string, path: string): int {
+    let start = this.offset(pattern, path);
+    if (start < 1) { return start; }
+    return nx_http_parameter_int(path, start);
+  }
+
+  integerMatch(pattern: string, path: string): double {
+    if (this.integer(pattern, path) < 0) { return 0.0; }
+    return 1.0;
+  }
+
+  textMatch(pattern: string, path: string): double {
+    if (this.offset(pattern, path) < 0) { return 0.0; }
+    return 1.0;
+  }
+
+  number(pattern: string, req: HttpRequest): int {
+    return this.integer(pattern, req.path);
+  }
+
+  text(pattern: string, req: HttpRequest): string {
+    let path = req.path;
+    let start = this.offset(pattern, path);
+    if (start < 1) { return ""; }
+    let end = path.byteLength();
+    if (start + 511 < end) { end = start + 511; }
+    return nx_http_parameter_text(path, start, end);
+  }
+
   named(req: HttpRequest, method: string, pattern: string): boolean {
     nx_http_path_begin();
     if (req.method != method) { return false; }

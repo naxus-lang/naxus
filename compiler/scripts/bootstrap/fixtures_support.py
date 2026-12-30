@@ -26,6 +26,7 @@ def copy_graph(src, dest):
     (dest / "diagnostic.nx").write_bytes((src / "diagnostic/diagnostic.nx").read_bytes())
     graph = (src / "source/source-graph.nx").read_text()
     for name in re.findall(r"from '\./([a-z0-9-]+\.nx)';", graph):
-        shutil.copyfile(src / "source" / name, dest / name)
+        item = (src / "source" / name).read_text()
+        (dest / name).write_text(item.replace("../syntax/lexer/", "./").replace("../syntax/ast/", "./"))
     (dest / "source-graph.nx").write_text(
         graph.replace("../diagnostic/", "./").replace("../syntax/lexer/", "./").replace("../syntax/ast/", "./"))

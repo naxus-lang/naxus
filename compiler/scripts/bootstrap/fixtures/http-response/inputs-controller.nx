@@ -22,6 +22,16 @@ class InputsController {
     return Http.ok(Http.param("who") + Http.param("user"));
   }
 
+  @Get("/number/:value")
+  number(value: int) {
+    return Http.ok("integer");
+  }
+
+  @Get("/word/:value")
+  word(value: string) {
+    return Http.ok(value);
+  }
+
   @Get("/query")
   query(req: HttpRequest) {
     let raw = Http.parseQuery(req.query);

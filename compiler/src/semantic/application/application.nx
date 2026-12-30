@@ -23,6 +23,22 @@ class Application {
     return g.wordAt(f, g.nodeAt(f, stmt).left);
   }
 
+  admissionText(g: SourceGraph, rules: int, name: string, out: List<CheckedValue>): int {
+    let raw = this.option(g, rules, name);
+    if (raw.length() < 2) { return -1; }
+    let quote = raw.codePointAt(0);
+    if (quote != 34) { if (quote != 39) { return -1; } }
+    return this.ir.text(out, this.decl.literal(raw));
+  }
+
+  admission(g: SourceGraph, rules: int, name: string, out: List<CheckedValue>): int {
+    let status = this.integer(this.option(g, rules, name));
+    if (status.length() != 3) { return -1; }
+    if (status.codePointAt(0) < 49) { return -1; }
+    if (status.codePointAt(0) > 53) { return -1; }
+    return this.ir.emit(out, "int", "num:" + status, -1, -1);
+  }
+
   settings(g: SourceGraph, out: List<CheckedValue>, name: string, reader: int): int {
     let f = g.named(name);
     if (f < 0) { return 0; }
@@ -320,8 +336,17 @@ class Application {
     let args = new List<int> {};
     if (kind == "HttpRequest") { args.add(request); }
     if (kind == "WebSocketConnection") { args.add(this.ir.emit(out, kind, "num:0", -1, -1)); }
-    if (kind == "int") { args.add(this.ir.one(out, kind, "parameter_int", uri)); }
-    if (kind == "string") { args.add(this.ir.one(out, kind, "parameter_text", uri)); }
+    let scalar = "";
+    if (kind == "int") { scalar = "number"; }
+    if (kind == "string") { scalar = "text"; }
+    if (scalar != "") {
+      let pair = new List<int> {};
+      pair.add(request);
+      pair.add(uri);
+      let value = this.body.inputRule(g, out, scalar, pair, kind);
+      if (value < 0) { return -1; }
+      args.add(value);
+    }
     let response = this.body.invoke(g, f, method, args, out);
     if (response < 0) { return -1; }
     if (kind == "WebSocketConnection") {
@@ -408,10 +433,27 @@ class Application {
       if (separator == "") { return -1; }
       if (names == "") { return -1; }
       if (prefix == "") { return -1; }
+      let rules = this.body.httpRules(g, "HttpResponseRules", "http-response-rules");
+      if (rules < 0) { return -1; }
+      let mime = this.decl.literal(this.option(g, rules, "defaultType"));
+      if (mime == "") { return -1; }
       let first = this.ir.text(out, this.decl.literal(separator));
       this.ir.text(out, this.decl.literal(names));
       this.ir.text(out, this.decl.literal(prefix));
-      this.ir.emit(out, "void", "header-policy", first, -1);
+      this.ir.text(out, mime);
+      if (this.admissionText(g, rules, "invalidLine", out) < 0) { return -1; }
+      if (this.admissionText(g, rules, "oversizeReason", out) < 0) { return -1; }
+      if (this.admissionText(g, rules, "invalidBody", out) < 0) { return -1; }
+      if (this.admissionText(g, rules, "oversizeBody", out) < 0) { return -1; }
+      if (this.admissionText(g, rules, "rejectedBody", out) < 0) { return -1; }
+      let codes = this.admission(g, rules, "invalidRequest", out);
+      if (codes < 0) { return -1; }
+      if (this.admission(g, rules, "tooLarge", out) < 0) { return -1; }
+      if (this.admission(g, rules, "unsupportedExpectation", out) < 0) { return -1; }
+      if (this.admission(g, rules, "headersTooLarge", out) < 0) { return -1; }
+      if (this.admission(g, rules, "dispatchFailure", out) < 0) { return -1; }
+      if (this.admission(g, rules, "unavailable", out) < 0) { return -1; }
+      this.ir.emit(out, "void", "header-policy", first, codes);
       let controllers = new List<int> {};
       if (op == "web") {
         if (site) { if (this.web.files(g, out) < 0) { return -1; } }

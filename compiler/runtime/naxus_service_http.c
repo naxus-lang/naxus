@@ -5,10 +5,6 @@
 #ifdef NX_WEB
 #include "naxus_web.h"
 #endif
-extern double naxus_http_route_param_match(const Text *, const Text *);
-extern double naxus_http_route_param_match_int(const Text *, const Text *);
-extern Text *naxus_http_route_param_string(const Text *, const Text *);
-extern int64_t naxus_http_route_param_int(const Text *, const Text *);
 extern Word nx_app_equal(Context *, Word, Word);
 extern Word nx_app_lookup(Context *, Word, Word);
 
@@ -24,26 +20,6 @@ const Response *nx_app_dispatch(void *unused, Response *out, const Request *req)
     return out;
 }
 
-Word nx_app_segment_int(Context *c, Word path, Word actual) {
-    (void)c;
-    return real(naxus_http_route_param_match_int(text(path), text(actual)));
-}
-Word nx_app_segment_i32(Context *c, Word path, Word actual) {
-    (void)c;
-    int64_t value = naxus_http_route_param_int(text(path), text(actual));
-    return real(value >= 0 && nx_int32_status(value) == NX_EXACT);
-}
-Word nx_app_segment_text(Context *c, Word path, Word actual) {
-    (void)c;
-    return real(naxus_http_route_param_match(text(path), text(actual)));
-}
-Word nx_app_parameter_int(Context *c, Word path) {
-    return naxus_http_route_param_int(text(path), c->request->path);
-}
-Word nx_app_parameter_text(Context *c, Word path) {
-    return (Word)nx_app_keep(c, naxus_http_route_param_string(text(path), c->request->path),
-                             naxus_string_free);
-}
 Word nx_app_request(Context *c) { return (Word)c->request; }
 Word nx_app_handling_failure(Context *c) { return c->request == NULL; }
 Word nx_app_byte_length(Context *c, Word value) {
@@ -73,8 +49,8 @@ static int field_bytes(const Text *t, size_t limit) {
            !memchr(t->data, '\r', t->len) && !memchr(t->data, '\n', t->len);
 }
 
-// HttpWire is borrowed until the request ends. Publish a complete response
-// only after both copies succeed, including when a handler returned a view.
+// Only request buffers survive the handler. Copy their descriptors into
+// listener storage; all other bodies must be owned through the last write.
 Word nx_app_reply(Context *c, Word wire) {
     const Word *v = (const Word *)wire;
     Response *out = c->response;
@@ -84,12 +60,31 @@ Word nx_app_reply(Context *c, Word wire) {
     if (!(status >= 100 && status < 600) || !body || body->len != v[4] ||
         !field_bytes(reason, sizeof out->frame.reason - 1) || !field_bytes(type, 1024))
         nx_app_abort(c);
-    Text *data = body->len ? naxus_string_dup(body) : NULL;
-    if (body->len && !data) nx_app_abort(c);
-    Text *mime = type->len ? naxus_string_dup(type) : NULL;
-    if (type->len && !mime) {
-        naxus_string_free(data);
-        nx_app_abort(c);
+    NxHttpStorage *store = out->frame.storage;
+    const Request *req = c->request;
+    Text *data = NULL;
+    if (body->len && !(store && store->head)) {
+        if (store && body == &store->body) {
+            data = &store->body;
+        } else if (store && req && (body == req->body || body == req->query || body == req->path || body == req->method)) {
+            store->body = *body;
+            data = &store->body;
+        } else {
+            data = naxus_string_dup(body);
+            if (!data) nx_app_abort(c);
+        }
+    }
+    Text *mime = NULL;
+    if (type->len && store && type->len <= sizeof store->media) {
+        memcpy(store->media, type->data, type->len);
+        store->type = (Text){store->media, type->len};
+        mime = &store->type;
+    } else if (type->len) {
+        mime = naxus_string_dup(type);
+        if (!mime) {
+            if (!store || data != &store->body) naxus_string_free(data);
+            nx_app_abort(c);
+        }
     }
     out->status = status;
     out->body = data;
@@ -136,6 +131,38 @@ static Text range(Context *c, Word input, Word start, Word end) {
     if (!input || start > end || end > text(input)->len) nx_app_abort(c);
     return (Text){bytes(input) + start, end - start};
 }
+Word nx_app_last(Context *c, Word input, Word byte) {
+    if (!input) nx_app_abort(c);
+    for (size_t i = text(input)->len; i; --i)
+        if ((unsigned char)bytes(input)[i - 1] == byte) return i - 1;
+    return (Word)-1;
+}
+// The listener supplies a NUL-terminated path. Retain the existing signed
+// conversion (including a leading sign); routing decides which values match.
+Word nx_app_parameter_int(Context *c, Word input, Word start) {
+    if (!input || start >= text(input)->len) nx_app_abort(c);
+    const char *p = bytes(input) + start;
+    char *end;
+    long long value = strtoll(p, &end, 10);
+    if (end == p || end != bytes(input) + text(input)->len) return (Word)-1;
+    if (nx_int32_status(value) != NX_EXACT) return (Word)-1;
+    return (Word)value;
+}
+Word nx_app_parameter_text(Context *c, Word input, Word start, Word end) {
+    Text v = range(c, input, start, end);
+    if (end != text(input)->len)
+        return (Word)nx_app_keep(c, naxus_string_dup(&v), naxus_string_free);
+    // Only the selected scalar handler asks for this suffix. Its address
+    // stays valid as long as the listener owns the original path.
+    NxHttpStorage *store = c->response->frame.storage;
+    if (store && c->request && text(input) == c->request->path) {
+        store->body = v;
+        return (Word)&store->body;
+    }
+    Text *view = nx_app_alloc(c, sizeof *view);
+    *view = v;
+    return (Word)view;
+}
 Word nx_app_byte(Context *c, Word input, Word index) {
     if (!input) nx_app_abort(c);
     return index < text(input)->len ? (unsigned char)bytes(input)[index] : (Word)-1;
@@ -165,6 +192,14 @@ Word nx_app_ascii_equal(Context *c, Word input, Word index, Word token) {
 Word nx_app_cookie(Context *c, Word input, Word start, Word end) {
     Text v = range(c, input, start, end);
     return (Word)nx_app_keep(c, naxus_string_dup(&v), naxus_string_free);
+}
+Word nx_app_encrypted(Context *c) {
+    (void)c;
+#ifdef NX_WEB
+    return nx_web_encrypted();
+#else
+    return 0;
+#endif
 }
 Word nx_app_set_cookie(Context *c, Word name, Word value, Word path, Word domain, Word seconds,
                        Word http_only, Word secure, Word same_site, Word expires) {

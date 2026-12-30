@@ -1,3 +1,7 @@
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { StoredNode } from './stored-node.nx';
+import { StoredToken } from './stored-token.nx';
 import { PublicMember } from './public-member.nx';
 import { PublicRoute } from './public-route.nx';
 import { ResolvedCall } from './resolved-call.nx';
@@ -18,6 +22,46 @@ import { Parser } from '../syntax/parser/parser.nx';
 class SourceGraphTest {
   constructor(private lexer: Lexer, private parser: Parser) {}
 
+  @Test("local positions, absent children and large syntax indices round trip")
+  positions() {
+    let graph = new SourceGraph {
+      webServer: -1, webPackages: "", webFiles: new List<WebFile> {},
+      entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
+      publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
+      methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, guards: new List<RouteGuard> {}, templateOwners: new List<int> {}, probe: -1,
+      errors: new List<Diagnostic> {},
+      allTokens: new List<StoredToken> {}, allNodes: new List<StoredNode> {},
+      wideTokens: new List<Token> {}, wideNodes: new List<Node> {},
+      tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
+      paths: new List<string> {}, sources: new List<string> {}, expandedFiles: new List<int> {}, expandedSources: new List<string> {}, complete: new List<int> {},
+      declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
+      inputs: new List<string> {}, inputIndex: new List<int> {}, inputFiles: new List<int> {},
+      pathIndex: new List<int> {}, declarationIndex: new List<int> {}, scoped: new List<int> {}, importIndex: new List<int> {},
+      firstImports: new List<int> {}, lastImports: new List<int> {}, nextImports: new List<int> {}
+    };
+    let file = graph.begin("./test.nx", "/test.nx", "");
+    let tokens = new List<Token> {};
+    tokens.add(new Token { kind: TokenKind.Eof, start: 2147483647, end: 2147483647 });
+    tokens.add(new Token { kind: TokenKind.Identifier, start: -2, end: -1 });
+    let nodes = new List<Node> {};
+    nodes.add(new Node { kind: NodeKind.Atom, token: 2097150, left: 2097150, right: 2097150 });
+    nodes.add(new Node { kind: NodeKind.File, token: 0, left: -1, right: 7 });
+    nodes.add(new Node { kind: NodeKind.Binary, token: 1, left: 2097151, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Field, token: -2, left: 0, right: 2097152 });
+    graph.remember(tokens, nodes);
+    let savedTokens = graph.tokens(file);
+    let savedNodes = graph.nodes(file);
+    for (let i = 0; i < tokens.length(); i = i + 1) {
+      Expect.equal(graph.tokenAt(file, i).start, tokens[i].start);
+      Expect.equal(savedTokens[i].end, tokens[i].end);
+    }
+    for (let j = 0; j < nodes.length(); j = j + 1) {
+      Expect.equal(graph.nodeAt(file, j).token, nodes[j].token);
+      Expect.equal(savedNodes[j].left, nodes[j].left);
+      Expect.equal(savedNodes[j].right, nodes[j].right);
+    }
+  }
+
   @Test("a matching bucket cannot resolve a different path or a still-loading file")
   paths() {
     let graph = new SourceGraph {
@@ -26,7 +70,8 @@ class SourceGraphTest {
       publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, guards: new List<RouteGuard> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
-      allTokens: new List<Token> {}, allNodes: new List<Node> {},
+      allTokens: new List<StoredToken> {}, allNodes: new List<StoredNode> {},
+      wideTokens: new List<Token> {}, wideNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
       paths: new List<string> {}, sources: new List<string> {}, expandedFiles: new List<int> {}, expandedSources: new List<string> {}, complete: new List<int> {},
       declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
@@ -54,7 +99,8 @@ class SourceGraphTest {
       publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, guards: new List<RouteGuard> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
-      allTokens: new List<Token> {}, allNodes: new List<Node> {},
+      allTokens: new List<StoredToken> {}, allNodes: new List<StoredNode> {},
+      wideTokens: new List<Token> {}, wideNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
       paths: new List<string> {}, sources: new List<string> {}, expandedFiles: new List<int> {}, expandedSources: new List<string> {}, complete: new List<int> {},
       declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
@@ -83,7 +129,8 @@ class SourceGraphTest {
       publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, guards: new List<RouteGuard> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
-      allTokens: new List<Token> {}, allNodes: new List<Node> {},
+      allTokens: new List<StoredToken> {}, allNodes: new List<StoredNode> {},
+      wideTokens: new List<Token> {}, wideNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
       paths: new List<string> {}, sources: new List<string> {}, expandedFiles: new List<int> {}, expandedSources: new List<string> {}, complete: new List<int> {},
       declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
@@ -118,7 +165,8 @@ class SourceGraphTest {
       publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, guards: new List<RouteGuard> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
-      allTokens: new List<Token> {}, allNodes: new List<Node> {},
+      allTokens: new List<StoredToken> {}, allNodes: new List<StoredNode> {},
+      wideTokens: new List<Token> {}, wideNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
       paths: new List<string> {}, sources: new List<string> {}, expandedFiles: new List<int> {}, expandedSources: new List<string> {}, complete: new List<int> {},
       declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},

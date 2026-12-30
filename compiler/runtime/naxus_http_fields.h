@@ -1,5 +1,5 @@
 #pragma once
-#include "naxus_string.h"
+#include "naxus_http_reply.h"
 #include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -8,11 +8,6 @@
 
 extern const NaxusString *naxus_map_get_string(void *, const NaxusString *);
 extern double naxus_map_set_string(void *, const NaxusString *, const NaxusString *);
-
-#ifdef NX_HTTP_PACKAGE
-// The package supplies immutable admission metadata before the first read.
-extern const NaxusString *const nx_http_fields[3];
-#endif
 
 static inline int nx_http_store_header(void *map, const NaxusString *key,
                                         const NaxusString *value, size_t limit, int web) {
@@ -28,19 +23,19 @@ static inline int nx_http_store_header(void *map, const NaxusString *key,
 #endif
   const NaxusString *prior = separator->len || names->len || prefix->len ? naxus_map_get_string(map, key) : NULL;
   if (prior) {
-    if (prefix->len && key->len >= prefix->len && !memcmp(key->data, prefix->data, prefix->len)) return 400;
+    if (prefix->len && key->len >= prefix->len && !memcmp(key->data, prefix->data, prefix->len)) return NX_INVALID_REQUEST;
     for (size_t i = 0; i < names->len;) {
       size_t j = i;
       while (j < names->len && names->data[j] != ',') ++j;
-      if (j - i == key->len && !memcmp(key->data, names->data + i, key->len)) return 400;
+      if (j - i == key->len && !memcmp(key->data, names->data + i, key->len)) return NX_INVALID_REQUEST;
       i = j + 1;
     }
     if (separator->len) {
       if (prior->len > limit || separator->len > limit - prior->len ||
-          value->len > limit - prior->len - separator->len) return 400;
+          value->len > limit - prior->len - separator->len) return NX_INVALID_REQUEST;
       size_t n = prior->len + separator->len + value->len;
       char *buf = malloc(n + 1);
-      if (!buf) return 503;
+      if (!buf) return NX_UNAVAILABLE;
       memcpy(buf, prior->data, prior->len);
       memcpy(buf + prior->len, separator->data, separator->len);
       memcpy(buf + prior->len + separator->len, value->data, value->len);
@@ -48,10 +43,10 @@ static inline int nx_http_store_header(void *map, const NaxusString *key,
       NaxusString joined = {buf, n};
       double failed = naxus_map_set_string(map, key, &joined);
       free(buf);
-      return failed ? 503 : 0;
+      return failed ? NX_UNAVAILABLE : 0;
     }
   }
-  return naxus_map_set_string(map, key, value) ? 503 : 0;
+  return naxus_map_set_string(map, key, value) ? NX_UNAVAILABLE : 0;
 }
 
 // Copy each line while the controller still owns the argument strings.

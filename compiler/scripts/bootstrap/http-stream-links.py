@@ -85,6 +85,43 @@ def exchange(port, routes):
                 # selects the dedicated frame borrow and rejects text.
                 assert stream.read(4) == b"\x82\x02\x00\xff"
                 assert stream.read(4) == (b"\x81\x02hi" if route == "echo" else b"\x88\x02\x03\xeb")
+            # A control frame can interrupt a fragmented data message. A
+            # subsequent, shorter payload must reuse only its own bytes.
+            with PROTOCOL["connect"](port) as sock, sock.makefile("rb") as stream:
+                WEB["ws"](sock, stream, b"/feed/" + route.encode())
+                frame = WEB["frame"]
+                opcode = 1 if route == "echo" else 2
+                data = "日本語".encode() if opcode == 1 else b"\xff\0\x80"
+                sock.sendall(frame(opcode, data[:1]) + frame(137, b"!") + frame(138, b"?")
+                             + frame(128, data[1:]) + frame(128 + opcode, b""))
+                assert stream.read(3) == b"\x8a\x01!"
+                assert stream.read(len(data) + 2) == bytes([128 + opcode, len(data)]) + data
+                assert stream.read(2) == bytes([128 + opcode, 0])
+                # Exercise both extended-length encodings and a later
+                # short message within the same connection.
+                for n, width, tag in ((126, 2, 126), (65536, 8, 127), (3, 0, 3)):
+                    content = b"a" * n
+                    sock.sendall(frame(128 + opcode, content))
+                    assert stream.read(2) == bytes([128 + opcode, tag])
+                    if width:
+                        assert int.from_bytes(stream.read(width), "big") == n
+                    assert stream.read(n) == content
+                sock.sendall(frame(136, b"\x03\xe8bye"))
+                assert stream.read(7) == b"\x88\x05\x03\xe8bye"
+            # Invalid control headers are rejected before any payload;
+            # oversized messages stop before allocating the advertised size.
+            for header, status in [(b"\x09\x80", 1002), (b"\x89\xfe", 1002),
+                                   (b"\x82\xff" + (1048577).to_bytes(8, "big") + b"mask", 1009)]:
+                with PROTOCOL["connect"](port) as sock, sock.makefile("rb") as stream:
+                    WEB["ws"](sock, stream, b"/feed/" + route.encode())
+                    sock.sendall(header)
+                    assert stream.read(4) == b"\x88\x02" + status.to_bytes(2, "big"), header
+            for op, payload, status in [(128, b"", 1002), (136, b"x", 1002), (136, b"\x03\xed", 1002),
+                                        (136, b"\x03\xe8\xff", 1007), (129, b"\xff", 1007)]:
+                with PROTOCOL["connect"](port) as sock, sock.makefile("rb") as stream:
+                    WEB["ws"](sock, stream, b"/feed/" + route.encode())
+                    sock.sendall(WEB["frame"](op, payload))
+                    assert stream.read(4) == b"\x88\x02" + status.to_bytes(2, "big"), (op, payload)
     assert request(port, "/api/health")[2] == b"ok"
 
 
@@ -126,7 +163,28 @@ def build(work, sdk, name, release, platform=False, shared=False, error=None):
         assert server.wait(timeout=6) == 0
 
 
+def reject_arguments(work, sdk):
+    src = work / "invalid"
+    application(src, CASES["both"], 19084)
+    feed = src / "feed-controller.nx"
+    original = feed.read_text()
+    for old, new in [
+        ("messages()", "messages(1)"), ("binaryMessages()", "binaryMessages(1)"),
+        ("send(message)", "send(1)"), ("send(message)", "send(message, message)"),
+        ("sendBytes(message.bytes)", "sendBytes(message)"),
+        ("sendBytes(message.bytes)", "send(message.bytes)"),
+        ("sendBytes(message.bytes)", 'sendBytes("text")'),
+    ]:
+        assert original.count(old) == 1
+        feed.write_text(original.replace(old, new))
+        proc = compile_app(src, sdk, src / "out", False)
+        assert proc.returncode == 1 and "link\t" not in proc.stderr, (new, proc)
+        assert not (src / "out/main.ll").exists()
+    print("invalid WebSocket arity and frame types rejected before generation")
+
+
 def verify(work, sdk):
+    reject_arguments(work, sdk)
     runtime = sdk / "runtime"
     record = runtime / "naxus_digest.txt"
     sse = runtime / "naxus_sse.txt"

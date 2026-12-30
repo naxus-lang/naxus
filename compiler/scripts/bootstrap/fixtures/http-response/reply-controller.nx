@@ -53,6 +53,16 @@ class ReplyController {
     return new HttpResponse { status: 304.0, body: "", contentType: "" };
   }
 
+  @Get("/discard")
+  discard() {
+    return new HttpResponse { status: 204.0, body: "discard", contentType: "text/example" };
+  }
+
+  @Get("/modified")
+  modified() {
+    return new HttpResponse { status: 304.0, body: "cached", contentType: "text/example" };
+  }
+
   @Post("/bytes")
   bytes(req: HttpRequest) {
     return Http.ok(req.body);

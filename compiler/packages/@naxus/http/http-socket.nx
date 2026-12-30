@@ -1,5 +1,5 @@
 import { HttpRequest } from './http-request.nx';
-import { nx_http_ascii_equal, nx_http_ws, nx_http_ws_read, nx_http_ws_close, nx_http_ws_fail, nx_http_header_token } from './http-ffi.nx';
+import { nx_http_ascii_equal, nx_http_ws, nx_http_ws_read, nx_http_ws_final, nx_http_ws_payload, nx_http_ws_code, nx_http_ws_utf8, nx_http_ws_echo, nx_http_ws_close, nx_http_ws_fail, nx_http_header_token } from './http-ffi.nx';
 
 class HttpSocket {
   origin(req: HttpRequest): boolean {
@@ -26,23 +26,72 @@ class HttpSocket {
     let connection = req.headers.get("connection");
     if (connection == null) { return false; }
     if (version != "13") { return false; }
-    if (upgrade.byteLength() != 9) { return false; }
-    if (nx_http_ascii_equal(upgrade, 0, "websocket") == false) { return false; }
-    if (nx_http_header_token(connection, "upgrade") == false) { return false; }
-    nx_http_ws(key, 101, 1048576);
+    let protocol = "websocket";
+    let mode = "Upgrade";
+    if (upgrade.byteLength() != protocol.byteLength()) { return false; }
+    if (nx_http_ascii_equal(upgrade, 0, protocol) == false) { return false; }
+    if (nx_http_header_token(connection, mode) == false) { return false; }
+    nx_http_ws(key, 101, 1048576, 1, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11",
+               "Switching Protocols", protocol, mode);
     return true;
   }
 
-  read(binary: boolean): boolean {
-    let opcode = nx_http_ws_read();
-    if (opcode == 0) { return false; }
-    if (binary) {
-      if (opcode != 2) {
-        nx_http_ws_close(1003);
-        return false;
+  // A control frame never replaces the message being assembled.
+  control(op: int): int {
+    if (op == 9) { nx_http_ws_echo(10, false); return -1; }
+    if (op == 10) { return -1; }
+    if (op != 8) { return 1002; }
+    let code = nx_http_ws_code();
+    if (code != -1) {
+      if (code < 1000) { return 1002; }
+      if (4999 < code) { return 1002; }
+      if (1014 < code) { if (code < 3000) { return 1002; } }
+      if (1003 < code) { if (code < 1007) { return 1002; } }
+      if (nx_http_ws_utf8(true) == false) { return 1007; }
+    }
+    nx_http_ws_echo(8, true);
+    return 0;
+  }
+
+  // -1 continues, 0 means the connection ended, a positive value closes it.
+  receive(binary: boolean): int {
+    let kind = 0;
+    for (let more = true; more; ) {
+      let op = nx_http_ws_read();
+      if (op == -2) { return 0; }
+      if (op < 0) { return 1002; }
+      let finalPart = nx_http_ws_final();
+      let control = 7 < op;
+      if (control) {
+        if (finalPart == false) { return 1002; }
+      }
+      if (control == false) {
+        if (2 < op) { return 1002; }
+        if (op == 0) { if (kind == 0) { return 1002; } }
+        if (op != 0) {
+          if (kind != 0) { return 1002; }
+          kind = op;
+        }
+        more = finalPart == false;
+      }
+      let result = nx_http_ws_payload(control, op != 0);
+      if (result == -1) { return 1002; }
+      if (result == -2) { return 1009; }
+      if (result == -3) { return 1011; }
+      if (control) {
+        let action = this.control(op);
+        if (action != -1) { return action; }
       }
     }
-    return true;
+    if (kind == 1) { if (nx_http_ws_utf8(false) == false) { return 1007; } }
+    if (binary) { if (kind != 2) { return 1003; } }
+    return -1;
+  }
+
+  read(binary: boolean): boolean {
+    let result = this.receive(binary);
+    if (0 < result) { nx_http_ws_close(result); }
+    return result == -1;
   }
 
   close(): void {

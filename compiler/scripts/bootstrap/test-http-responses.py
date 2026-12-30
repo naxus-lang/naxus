@@ -25,6 +25,12 @@ ROUTES = [
     ("/api/tags/red", 200, PLAIN, b"red"),
     ("/unknown", 404, PLAIN, b""),
     ("/api/users/x", 404, PLAIN, b""),
+    ("/api/users/+42", 200, JSON, b"user=42"),
+    ("/api/users/-1", 404, PLAIN, b""),
+    ("/api/users/42/1", 404, PLAIN, b""),
+    ("/api/tags/a%2Fb+z", 200, PLAIN, b"a%2Fb+z"),
+    ("/api/tags/", 404, PLAIN, b""),
+    ("/api/tags/a/b", 404, PLAIN, b""),
 ]
 TEXT = "日本語".encode()
 CASES = ROUTES + [
@@ -116,7 +122,7 @@ def fixture(root, web, custom):
         # Exercise resumption, not just synchronous methods on HttpServer.
         data, count = re.subn(r"^  (\w+\([^)]*\)) \{$", r"  async \1 {\n    await Task.sleep(15);",
                               ctl.read_text(), flags=re.M)
-        assert count == 13, count
+        assert count == 15, count
         ctl.write_text(data)
 
 
@@ -148,6 +154,15 @@ def server(root, sdk, release, web, custom=False, delegated=False):
     fixture(source, web, custom)
     if delegated:
         mixed(source, web)
+        # Forwarding a mutable selector cannot be folded as a literal.
+        router = source / "report-router.nx"
+        original = router.read_text()
+        call = "return this.standard.matches(req, method, path, parameter);"
+        assert original.count(call) == 1
+        router.write_text(original.replace(call, """
+    let selector = parameter;
+    if (req.path == "/items/special") { selector = "string"; }
+    return this.standard.matches(req, method, path, selector);"""))
         ctl = source / "report-controller.nx"
         ctl.write_text(ctl.read_text().rstrip()[:-1] +
                        '  @Get("/items/:id")\n  item(id: int) { if (id == 42) { return Http.ok("item"); } return Http.badRequest("other"); }\n}\n')
@@ -166,11 +181,14 @@ def server(root, sdk, release, web, custom=False, delegated=False):
         assert "@nx_app_match(" not in ir and "call i64 @nx_app_equal(" in ir
         if not custom:
             assert all("call i64 @nx_app_" + op + "(" in ir for op in
-                       ("segment_int", "segment_text", "parameter_int", "parameter_text"))
+                       ("last", "range_equal", "find", "parameter_int", "parameter_text"))
+        assert "@nx_app_segment_" not in ir
+        assert "_naxus_http_route_param_" not in subprocess.check_output(["nm", dest / "naxus"], text=True)
         if delegated:
             assert "call i64 @nx_app_parameter_int(" in ir
         elif custom:
             assert "@nx_app_query(" not in ir and "@nx_app_parameter_" not in ir
+            assert "@nx_app_last(" not in ir and "@nx_app_capture(" not in ir
         elif web:
             assert "call i64 @nx_app_wait(" in ir
     proc = subprocess.Popen([dest / "naxus"], cwd=root)
@@ -191,6 +209,28 @@ def server(root, sdk, release, web, custom=False, delegated=False):
         proc.wait(timeout=5)
 
 
+@contextmanager
+def check_copies(sdk):
+    # In the instrumented SDK the listener's request buffers must survive
+    # dispatch, while HEAD has only its length. Inspect the published frame.
+    service = sdk / "runtime/naxus_service_http.c"
+    source = service.read_text()
+    anchor = "    out->frame.state = NX_HTTP_PREPARED;"
+    assert source.count(anchor) == 1
+    probe = """
+    if (!store || (store->head && data)) abort();
+    if (!store->head && req && body->len &&
+        (body == req->body || body == req->query || body == &store->body))
+        if (data != &store->body || data->data != body->data) abort();
+    if (type->len && type->len <= sizeof store->media && mime != &store->type) abort();
+"""
+    try:
+        service.write_text(source.replace(anchor, probe + anchor))
+        yield
+    finally:
+        service.write_text(source)
+
+
 def verify(work, sdk, release, custom):
     results = []
     for web in (False, True):
@@ -204,10 +244,16 @@ def verify(work, sdk, release, custom):
                     assert response(port, "/api/text", "HEAD") == (200, PLAIN, str(len(TEXT)), b"")
                     assert response(port, "/api/no-content") == (204, None, None, b"")
                     assert response(port, "/api/cached") == (304, PLAIN, None, b"")
+                    assert response(port, "/api/discard") == (204, None, None, b"")
+                    assert response(port, "/api/modified") == (304, "text/example", None, b"")
+                    assert response(port, "/api/tags/" + "a" * 512) == (200, PLAIN, "511", b"a" * 511)
                 else:
                     # The legacy synchronous listener sends the usual fields for these.
                     assert response(port, "/api/no-content") == (204, PLAIN, "0", b"")
                     assert response(port, "/api/cached") == (304, PLAIN, "0", b"")
+                    assert response(port, "/api/discard") == (204, "text/example", "7", b"discard")
+                    assert response(port, "/api/modified") == (304, "text/example", "6", b"cached")
+                    assert response(port, "/api/text", "HEAD") == (200, PLAIN, str(len(TEXT)), TEXT)
                 disconnect(port)
     assert results[0] == results[1]
     print("release" if release else "debug", len(results[0]), "paired responses OK",
@@ -219,15 +265,26 @@ def boundaries():
     # three-slot callbacks from the old Rust compiler have no HttpWire.
     def inspect(source):
         assert not re.search(r'\b(?:200|204|302|304|400|404|500)\b|text/plain|application/json|Not Found', source)
+        assert not re.search(r'(?:\bbody|->body)\s*=\s*"[^"]*"', source)
+    # Mutate the actual sources in memory. A guard that stops reading an
+    # affected file or overlooks a restored policy must itself fail.
+    def guard(source, mutations):
+        inspect(source)
+        for change in mutations:
+            try:
+                inspect(source + "\n" + change)
+            except AssertionError:
+                continue
+            raise AssertionError(("missed policy", change))
     files = [ROOT / "src/codegen/llvm/application-emitter.nx",
              *sorted((ROOT / "src/semantic/application").glob("*.nx"))]
     for file in files:
-        inspect(file.read_text())
+        guard(file.read_text(), ['return "store i64 404, ptr %status";', 'let body = "gone";'])
     runtime = ROOT / "runtime"
     for name in ("application", "service_http", "service_web", "service_stream",
                  "service_sse", "service_queue", "service_ws", "service_ws_binary"):
         code = (runtime / f"naxus_{name}.c").read_text()
-        inspect(code)
+        guard(code, ['out->status = 404;', 'out->body = "gone";'])
         assert not re.search(r"nx_app_match\(|named_match\(|naxus_http_parse_query\(|nx_sse_event\(|nx_ws_start\(", code)
     for file in files:
         assert not re.search(r'["\x27](?:match|app:match|text/event-stream|sec-websocket-key)["\x27]', file.read_text())
@@ -236,8 +293,34 @@ def boundaries():
     inspect(sync[sync.index("NaxusHttpResponse response ="):])
     web = (runtime / "naxus_web.c").read_text()
     inspect(web[web.index("static int reply("):web.index("static void handle_request(")])
-    inspect((runtime / "naxus_http_reply.h").read_text().split("static inline NxHttpResponse nx_http_unframed")[0])
-    print("no handler policy literals in lowering, generation, dispatch or prepared writes")
+    # Compile out the direct callbacks used only by the Rust bootstrap.
+    # Preprocessing also exercises the guards around the old parser.
+    for unit in ("http", "web", "ws", "sse"):
+        expanded = subprocess.check_output(["clang", "-E", "-DNX_HTTP_PACKAGE",
+                                            runtime / f"naxus_{unit}.c"], text=True)
+        own = False
+        lines = []
+        for line in expanded.splitlines():
+            marker = re.match(r'^# \d+ "([^"]+)"', line)
+            if marker:
+                own = Path(marker[1]).parent == runtime
+            elif own:
+                lines.append(line)
+        active = "\n".join(lines)
+        assert "nx_" in active, unit
+        if unit in ("http", "web"):
+            assert "nx_http_codes" in active
+            assert not re.search(r'\b(?:400|413|417|431|500|503)\b|Bad Request|Content Too Large|text/plain', active)
+        assert not re.search(r"\b(?:naxus_http_route_param_\w+|nx_ws_next|nx_sse_event|nx_http_unframed)\(", active)
+        if unit == "ws":
+            assert not re.search(r"\b(?:100[02379]|1011|1014|1048576|MAX_MESSAGE)\b|258EAFA5-|Switching Protocols", active)
+        if unit == "sse":
+            assert '"data: "' not in active and '"text/event-stream"' not in active
+    header = (runtime / "naxus_http_reply.h").read_text()
+    prepared, legacy = header.split("#ifndef NX_HTTP_PACKAGE\n// Rust callbacks")
+    guard(prepared, ['return 404;', 'out->body = "gone";'])
+    assert legacy.rstrip().endswith("#endif")
+    print("policy mutations rejected, no handler policy literals in lowering, generation, dispatch or prepared writes")
 
 
 def reject_invalid(work, sdk):
@@ -265,11 +348,14 @@ def reject_invalid(work, sdk):
     wire.write_text(layout)
     rules = sdk / "packages/@naxus/http/http-response-rules.nx"
     source = rules.read_text()
-    assert source.count("body.byteLength()") == 1
-    rules.write_text(source.replace("body.byteLength()", "body.byteLength(1)"))
-    reject()
+    for before, after in [('body.byteLength()', 'body.byteLength(1)'),
+                          ('return 400;', 'return 600;'),
+                          ('invalidBody(): string { return "Bad Request";', 'invalidBody(): string { return 12;')]:
+        assert source.count(before) == 1
+        rules.write_text(source.replace(before, after))
+        reject()
     rules.write_text(source)
-    print("invalid HTTP and byteLength arguments and reordered HttpWire rejected before generation")
+    print("invalid HTTP arguments, admission metadata, byteLength and reordered HttpWire rejected before generation")
 
 
 def mutate(work, sdk):
@@ -281,12 +367,26 @@ def mutate(work, sdk):
         ('status: 500.0, body: ""', 'status: 503.0, body: "retry"'),
         ('"text/plain"', '"text/probe"'), ('"application/json"', '"application/probe"'),
         ('status: 400.0', 'status: 422.0'),
+        ('return 400;', 'return 421;'),
+        ('invalidLine(): string { return "Bad Request";', 'invalidLine(): string { return "Invalid Line";'),
+        ('invalidBody(): string { return "Bad Request";', 'invalidBody(): string { return "invalid input";'),
+        ('rejectedBody(): string { return "";', 'rejectedBody(): string { return "early";'),
     ]:
         assert source.count(before) == 1
         source = source.replace(before, after)
     rules.write_text(source)
     for web in (False, True):
         with server(work / f"mutant-{web}", sdk, False, web) as port:
+            with socket.create_connection(("127.0.0.1", port), timeout=4) as sock:
+                sock.sendall(b"GET\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                with sock.makefile("rb") as stream:
+                    first = stream.readline().split()
+                    assert first[1] == b"421", first
+                    header, body = stream.read().split(b"\r\n\r\n")
+                    assert b"Content-Type: text/probe" in header
+                    assert first[2:] == ([] if web else [b"Invalid", b"Line"])
+                    assert body == (b"early" if web else b"invalid input")
+                    assert (b"Content-Length: %d" % len(body)) in header
             check(port, [("/api/text", 202, "text/probe", TEXT),
                          ("/api/json", 200, "application/probe", b'{"label":"blue"}'),
                          ("/api/bad", 422, "text/probe", "入力".encode()),
@@ -320,7 +420,11 @@ if __name__ == "__main__":
         assert "htonl(INADDR_ANY)" in http.read_text()
         http.write_text(http.read_text().replace("htonl(INADDR_ANY)", "htonl(INADDR_LOOPBACK)"))
         for release in (False, True):
-            verify(work, sdk, release, False)
+            if release:
+                verify(work, sdk, release, False)
+            else:
+                with check_copies(sdk):
+                    verify(work, sdk, release, False)
             verify(work, sdk, release, True)
             for web in (False, True):
                 with server(work / f"delegated-{web}-{release}", sdk, release, web, True, True) as port:
@@ -328,6 +432,7 @@ if __name__ == "__main__":
                     # ApiApplication visits direct imports in reverse order.
                     first, later = ("After", "Before") if web else ("Before", "After")
                     check(port, [("/items/42", 200, PLAIN, b"item"), ("/items/x", 410, PLAIN, b"report retired"),
+                                 ("/items/special", 400, PLAIN, b"other"),
                                  ("/" + first.lower(), 200, PLAIN, first.encode()),
                                  ("/" + later.lower(), 410, PLAIN, b"report retired"),
                                  ("/earlier/x", 410, PLAIN, b"report retired")])

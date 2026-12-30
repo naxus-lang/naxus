@@ -26,10 +26,15 @@ void nx_web_store(void *permit, void *value);
 int nx_web_waiting(int64_t slot);
 int nx_web_write(const void *p, size_t n);
 int nx_web_read(void *p, size_t n);
-int nx_web_stream(int status);
+enum { NX_WEB_EVENTS = 1, NX_WEB_UPGRADED };
+int nx_web_stream(int kind);
+int nx_ws_open(const NaxusString *key, int status, size_t limit, int text_opcode,
+               const NaxusString *suffix,
+               const NaxusString *reason, const NaxusString *protocol, const NaxusString *mode);
 int nx_web_location(const NaxusString *target);
 int nx_web_location_query(const NaxusString *path, const NaxusString *key,
                           const NaxusString *value);
+int nx_web_encrypted(void);
 int nx_web_cookie(const NaxusString *name, const NaxusString *value,
                   const NaxusString *path, const NaxusString *domain,
                   int64_t seconds, int http_only, int secure,

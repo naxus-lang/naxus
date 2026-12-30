@@ -194,7 +194,11 @@ class ServiceBody {
     if (ty == "HttpRequest") {
       if (name == "signal") { return this.ir.emit(out, "Signal", "num:0", -1, -1); }
     }
-    if (ty == "BinaryMessage") { if (name == "bytes") { return target; } }
+    if (ty == "BinaryMessage") {
+      if (name != "bytes") { return -1; }
+      // A view of the current frame, never a managed List or a string.
+      return this.ir.emit(out, "WebSocket:Bytes", "alias", target, -1);
+    }
     let record = g.named(ty);
     if (record < 0) { return -1; }
     let item = this.decl.find(g, record, this.decl.body(g, record), name);
@@ -338,6 +342,25 @@ class ServiceBody {
     return this.invoke(g, target, method, args, out);
   }
 
+  // A custom router may forward its candidate through several frames.
+  // Follow immutable string arguments only. A write or a loop can change
+  // the effective value even when the original binding was a literal.
+  literalArgument(out: List<CheckedValue>, input: int): string {
+    for (let k = input; k >= 0; ) {
+      if (out[k].op.startsWith("text:")) { return out[k].op; }
+      if (out[k].op != "load") { return ""; }
+      let slot = out[k].left;
+      if (slot < 0) { return ""; }
+      if (out[slot].op.startsWith("slot:") == false) { return ""; }
+      for (let j = slot + 1; j < k; j = j + 1) {
+        if (out[j].op == "loop") { return ""; }
+        if (out[j].op == "store") { if (out[j].left == slot) { return ""; } }
+      }
+      k = out[slot].left;
+    }
+    return "";
+  }
+
   call(g: SourceGraph, f: int, n: int, frame: int, out: List<CheckedValue>): int {
     let node = g.nodeAt(f, n);
     let key = g.wordAt(f, n);
@@ -362,14 +385,26 @@ class ServiceBody {
           if (inputs.length() == 2) {
             if (out[inputs[0]].typeName != "string") { return -1; }
             if (out[inputs[1]].typeName != "string") { return -1; }
-            if (key == "naxus_http_route_param_match_int") { return this.ir.two(out, "double", "segment_i32", inputs[1], inputs[0]); }
-            if (key == "naxus_http_route_param_match") { return this.ir.two(out, "double", "segment_text", inputs[1], inputs[0]); }
+            // Keep the source spelling shared with the Rust bootstrap.
+            // Both Native selectors resolve to package methods.
+            if (key == "naxus_http_route_param_match_int") { return this.inputRule(g, out, "integerMatch", inputs, "double"); }
+            if (key == "naxus_http_route_param_match") { return this.inputRule(g, out, "textMatch", inputs, "double"); }
           }
         }
         return this.native.named(g, f, n, inputs, out);
       }
       let pair = new List<int> {};
       if (this.bindArgs(g, f, node.left, frame, out, pair) != 2) { return -1; }
+      if (f == g.named("HttpRouter")) {
+        let x = this.literalArgument(out, pair[1]);
+        let y = this.literalArgument(out, pair[0]);
+        if (x != "") {
+          if (y != "") {
+            if (x == y) { return this.ir.emit(out, "boolean", "num:1", -1, -1); }
+            return this.ir.emit(out, "boolean", "num:0", -1, -1);
+          }
+        }
+      }
       return this.ir.two(out, "boolean", "equal", pair[1], pair[0]);
     }
     if (node.kind == NodeKind.GenericInvoke) {
@@ -531,16 +566,23 @@ class ServiceBody {
     return this.invoke(g, fields, this.method(g, fields, key, args, out), args, out);
   }
 
-  query(g: SourceGraph, out: List<CheckedValue>, args: List<int>, ordered: boolean): int {
-    if (args.length() != 1) { return -1; }
+  inputRule(g: SourceGraph, out: List<CheckedValue>, key: string, args: List<int>, kind: string): int {
     let inputs = this.httpRules(g, "HttpInputs", "http-inputs");
     if (inputs < 0) { return -1; }
+    let value = this.invoke(g, inputs, this.method(g, inputs, key, args, out), args, out);
+    if (value < 0) { return -1; }
+    if (out[value].typeName != kind) { return -1; }
+    return value;
+  }
+
+  query(g: SourceGraph, out: List<CheckedValue>, args: List<int>, ordered: boolean): int {
+    if (args.length() != 1) { return -1; }
     let pair = new List<int> {};
     let mode = "num:0";
     if (ordered) { mode = "num:1"; }
     pair.add(this.ir.emit(out, "boolean", mode, -1, -1));
     pair.add(args[0]);
-    if (this.invoke(g, inputs, this.method(g, inputs, "split", pair, out), pair, out) < 0) { return -1; }
+    if (this.inputRule(g, out, "split", pair, "boolean") < 0) { return -1; }
     if (ordered) { return this.ir.zero(out, "Http:QueryValues", "query_values"); }
     return this.ir.zero(out, "Map", "query");
   }
@@ -682,6 +724,7 @@ class ServiceBody {
       let input = this.expr(g, f, g.nodeAt(f, node.left).left, frame, out);
       if (input < 0) { return -1; }
       if (out[input].typeName != "WebSocketConnection") { return -1; }
+      if (g.nodeAt(f, node.left).right >= 0) { return -1; }
       let mode = "num:0";
       let ty = "string";
       if (key == "binaryMessages") { mode = "num:1"; ty = "BinaryMessage"; }
@@ -752,6 +795,9 @@ class ServiceBody {
       if (out[condition].typeName != "boolean") { return -1; }
       let branches = g.nodeAt(f, item.right);
       if (branches.right >= 0) { return -1; }
+      if (out[condition].op == "num:0") {
+        if (g.path(f).endsWith("/@naxus/http/http-router.nx")) { return condition; }
+      }
       let marker = this.ir.emit(out, "void", "if", condition, -1);
       if (this.block(g, f, g.nodeAt(f, branches.left).left, frame, out) < 0) { return -1; }
       return this.ir.emit(out, "void", "end", marker, -1);

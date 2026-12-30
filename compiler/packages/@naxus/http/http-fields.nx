@@ -1,6 +1,6 @@
 import { HttpRequest } from './http-request.nx';
 import { CookieOptions } from './cookie-options.nx';
-import { nx_http_find, nx_http_range_equal, nx_http_skip_space, nx_http_cookie, nx_http_ascii_equal, nx_http_set_cookie } from './http-ffi.nx';
+import { nx_http_encrypted, nx_http_find, nx_http_range_equal, nx_http_skip_space, nx_http_cookie, nx_http_ascii_equal, nx_http_set_cookie } from './http-ffi.nx';
 
 class HttpFields {
   // Admission runs before dispatch. Empty separators retain the last value.
@@ -53,17 +53,22 @@ class HttpFields {
     return nx_http_ascii_equal(value, pos, quoted);
   }
 
+  secure(requested: boolean): boolean {
+    if (requested) { return true; }
+    return nx_http_encrypted();
+  }
+
   session(name: string, value: string, httpOnly: boolean): void {
-    nx_http_set_cookie(name, value, "/", "", 0, httpOnly, false, "Lax", "");
+    nx_http_set_cookie(name, value, "/", "", 0, httpOnly, this.secure(false), "Lax", "");
   }
 
   scoped(name: string, value: string, options: CookieOptions): void {
     nx_http_set_cookie(name, value, options.path, options.domain, options.maxAge,
-                       options.httpOnly, options.secure, "Lax", "");
+                       options.httpOnly, this.secure(options.secure), "Lax", "");
   }
 
   clear(name: string, options: CookieOptions): void {
     nx_http_set_cookie(name, "", options.path, options.domain, options.maxAge,
-                       options.httpOnly, options.secure, "Lax", "Thu, 01 Jan 1970 00:00:00 GMT");
+                       options.httpOnly, this.secure(options.secure), "Lax", "Thu, 01 Jan 1970 00:00:00 GMT");
   }
 }

@@ -115,7 +115,7 @@ def routes(files):
     require(LOADER, "load", "return this.resolve(graph, id,", "this.parser.parse(", "return this.resolve(graph, id,")
     require(LOADER, "resolve", "if (names < 0)", "this.files.list(file)", "if (entry.isFile)",
             "if (this.allowed(entry.name))", "this.load(graph, childPath,")
-    require(GRAPH, "directInputs", "== NodeKind.Import", "if (this.allNodes[j].left < 0) { return false; }")
+    require(GRAPH, "directInputs", "== NodeKind.Import", "if (this.readNode(j).left < 0) { return false; }")
     require(DIRECT, "save", "if (graph.directInputs() == false) { return false; }")
     require(CHECK, "check", "this.imports.localSources(graph, options)", "this.package(graph, options, local,")
     require(CHECK, "package", "if (local[f] == 1)", "output.input(graph.path(f), digest)")
@@ -183,7 +183,7 @@ def check_publication_paths(root, sources):
         (REGISTRY, 'stage + "/result"', 'root + "/custom/release"'),
         (BUILD, 'stage + "/build/"', 'root + "/custom/debug/"'),
         (LOADER, "this.allowed(entry.name)", "true"),
-        (GRAPH, "this.allNodes[j].left < 0", "false"),
+        (GRAPH, "this.readNode(j).left < 0", "false"),
         (DIRECT, "graph.directInputs()", "true"),
         (CHECK, "output.input(graph.path(f), digest)", "output.input(graph.path(0), digest)"),
         (MODULE, "let root = publication", "let root = project"),

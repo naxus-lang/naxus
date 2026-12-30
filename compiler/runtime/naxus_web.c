@@ -619,26 +619,34 @@ int nx_web_location_query(const NaxusString *path, const NaxusString *key,
   return nx_web_location(&target);
 }
 
+int nx_web_encrypted(void) {
+#ifdef NX_WEB_TLS
+  return nx_web_active() && thread->current->tls != NULL;
+#else
+  return 0;
+#endif
+}
+
 int nx_web_cookie(const NaxusString *name, const NaxusString *value,
                   const NaxusString *path, const NaxusString *domain,
                   int64_t seconds, int http_only, int secure,
                   const NaxusString *same_site, const NaxusString *expires) {
   if (!nx_web_active()) return 0;
   Client *c = thread->current;
-#ifdef NX_WEB_TLS
-  if (c->tls) secure = 1;
+#ifndef NX_HTTP_PACKAGE
+  if (nx_web_encrypted()) secure = 1;
 #endif
   return nx_http_cookie_field(&c->fields, &c->field_bytes, name, value, path, domain,
                               seconds, http_only, secure, same_site, expires);
 }
 
-int nx_web_stream(int status) {
+int nx_web_stream(int kind) {
   if (!nx_web_active() || nx_web_cancelled())
     return -1;
   Client *c = thread->current;
   if (c->stream || c->error)
     return -1;
-  c->stream = status;
+  c->stream = kind;
   c->deadline = INT64_MAX;
   return 0;
 }
@@ -774,7 +782,7 @@ static int chunks(Client *c, Parsed *r) {
   size_t pos = r->header, end;
   for (;;) {
     if (!chunk_line(c, pos, &end))
-      return 400;
+      return NX_INVALID_REQUEST;
     size_t n = 0, i = pos;
     for (; i < end; i++) {
       unsigned char x = c->data[i];
@@ -783,29 +791,29 @@ static int chunks(Client *c, Parsed *r) {
       unsigned digit = isdigit(x) ? x - '0' : tolower(x) - 'a' + 10;
       n = 16 * n + digit;
       if (n > BodyMax - r->body)
-        return 413;
+        return NX_TOO_LARGE;
     }
     if (i == pos || !chunk_extensions(c->data + i, c->data + end))
-      return 400;
+      return NX_INVALID_REQUEST;
     pos = end + 2;
     if (pos - r->header - r->body > MaxFraming)
-      return 413;
+      return NX_TOO_LARGE;
     if (!n)
       break;
     while (c->size < pos + n + 2)
       if (!more(c, MaxWire))
-        return 400;
+        return NX_INVALID_REQUEST;
     if (memcmp(c->data + pos + n, "\r\n", 2))
-      return 400;
+      return NX_INVALID_REQUEST;
     memmove(c->data + r->header + r->body, c->data + pos, n);
     r->body += n;
     pos += n + 2;
   }
   for (;;) {
     if (!chunk_line(c, pos, &end))
-      return 400;
+      return NX_INVALID_REQUEST;
     if (end + 2 - r->header - r->body > MaxFraming)
-      return 413;
+      return NX_TOO_LARGE;
     if (pos == end) {
       c->offset = end + 2;
       return 0;
@@ -816,38 +824,38 @@ static int chunks(Client *c, Parsed *r) {
     while (i < end && token_char(c->data[i]))
       i++;
     if (i == pos || i == end || c->data[i] != ':')
-      return 400;
+      return NX_INVALID_REQUEST;
     c->data[i] = 0;
     if (!strcasecmp(key, "content-length") ||
         !strcasecmp(key, "transfer-encoding") || !strcasecmp(key, "host") ||
         !strcasecmp(key, "connection") || !strcasecmp(key, "authorization") ||
         !strcasecmp(key, "upgrade"))
-      return 400;
+      return NX_INVALID_REQUEST;
     pos = end + 2;
   }
 }
 static int headers(Client *c, Parsed *r) {
   char *s = c->data, *end = s + r->header;
   if (memchr(s, 0, r->header))
-    return 400;
+    return NX_INVALID_REQUEST;
   char *line = strstr(s, "\r\n");
   if (!line)
-    return 400;
+    return NX_INVALID_REQUEST;
   *line = 0;
   char *target = strchr(s, ' ');
   if (!target || target == s || target[1] != '/')
-    return 400;
+    return NX_INVALID_REQUEST;
   *target++ = 0;
   for (char *p = s; *p; p++)
     if (!isupper((unsigned char)*p))
-      return 400;
+      return NX_INVALID_REQUEST;
   char *version = strchr(target, ' ');
   if (!version || strcmp(version, " HTTP/1.1"))
-    return 400;
+    return NX_INVALID_REQUEST;
   *version = 0;
   for (char *p = target; *p; p++)
     if ((unsigned char)*p <= 32 || *p == 127)
-      return 400;
+      return NX_INVALID_REQUEST;
   r->head = !strcmp(s, "HEAD");
   r->path = target - s;
   char *q = strchr(target, '?');
@@ -860,15 +868,15 @@ static int headers(Client *c, Parsed *r) {
   for (char *p = line + 2; p < end - 2; p = line + 2) {
     line = strstr(p, "\r\n");
     if (!line || line >= end)
-      return 400;
+      return NX_INVALID_REQUEST;
     *line = 0;
     char *v = strchr(p, ':');
     if (!v || v == p)
-      return 400;
+      return NX_INVALID_REQUEST;
     *v++ = 0;
     for (char *a = p; *a; a++) {
       if (!isalnum((unsigned char)*a) && !strchr("!#$%&'*+-.^_`|~", *a))
-        return 400;
+        return NX_INVALID_REQUEST;
       *a = tolower((unsigned char)*a);
     }
     while (*v == ' ' || *v == '\t')
@@ -878,34 +886,34 @@ static int headers(Client *c, Parsed *r) {
       *--last = 0;
     for (char *a = v; *a; a++)
       if (((unsigned char)*a < 32 && *a != '\t') || *a == 127)
-        return 400;
+        return NX_INVALID_REQUEST;
     if (!strcmp(p, "host") && (!*v || host++))
-      return 400;
+      return NX_INVALID_REQUEST;
     if (!strcmp(p, "transfer-encoding")) {
       if (length || r->chunked || strcasecmp(v, "chunked"))
-        return 400;
+        return NX_INVALID_REQUEST;
       r->chunked = 1;
     }
     if (!strcmp(p, "expect"))
-      return 417;
+      return NX_EXPECTATION;
     if (!strcmp(p, "connection") && token(v, "close"))
       r->keep = 0;
     if (!strcmp(p, "content-length")) {
       if (r->chunked || length++ || !*v)
-        return 400;
+        return NX_INVALID_REQUEST;
       for (char *a = v; *a; a++) {
         if (!isdigit((unsigned char)*a))
-          return 400;
+          return NX_INVALID_REQUEST;
         r->body = 10 * r->body + (*a - '0');
         if (r->body > BodyMax)
-          return 413;
+          return NX_TOO_LARGE;
       }
     }
     NaxusString k = {p, strlen(p)}, value = {v, strlen(v)};
     int error = nx_http_store_header(c->headers, &k, &value, HeaderMax, 1);
     if (error) return error;
   }
-  return host ? 0 : 400;
+  return host ? 0 : NX_INVALID_REQUEST;
 }
 static int request(Client *c, Parsed *r) {
   size_t scan = 0;
@@ -916,17 +924,17 @@ static int request(Client *c, Parsed *r) {
         break;
       }
     if (r->header > HeaderMax)
-      return 431;
+      return NX_LARGE_HEADERS;
     if (r->header)
       break;
     if (c->size >= HeaderMax)
-      return 431;
+      return NX_LARGE_HEADERS;
     if (!more(c, HeaderMax))
-      return 400;
+      return NX_INVALID_REQUEST;
   }
   c->headers = naxus_map_new();
   if (!c->headers)
-    return 503;
+    return NX_UNAVAILABLE;
   int code = headers(c, r);
   if (code)
     return code;
@@ -935,7 +943,7 @@ static int request(Client *c, Parsed *r) {
   c->offset = r->header + r->body;
   while (c->size < c->offset)
     if (!more(c, c->offset))
-      return 400;
+      return NX_INVALID_REQUEST;
   return 0;
 }
 static int reply(Client *c, Response *out, int code, int keep, int head) {
@@ -943,9 +951,16 @@ static int reply(Client *c, Response *out, int code, int keep, int head) {
   const char *connection = keep ? "keep-alive" : "close";
   Response view;
   if (out && out->frame.state == NX_HTTP_FAILED) return 0;
-  if (code || !out || out->frame.state == NX_HTTP_RAW) {
-    view = nx_http_unframed(out, code, 1);
+  if (code) {
+    view = nx_http_rejection(code);
     out = &view;
+  } else if (!out || out->frame.state == NX_HTTP_RAW) {
+#ifdef NX_HTTP_PACKAGE
+    return 0;
+#else
+    view = nx_http_unframed(out, 1);
+    out = &view;
+#endif
   }
   const char *body = out->body ? out->body->data : NULL;
   size_t n = out->frame.length;
@@ -973,14 +988,15 @@ static void handle_request(void) {
   Client *c = thread->current;
   Server *s = thread->server;
   Parsed r = {.keep = 1};
-  Response out = {0};
+  NxHttpStorage storage;
+  Response out = {.frame.storage = &storage};
   int code = request(c, &r);
   int busy = 0;
   if (!code) {
     busy = atomic_fetch_add(&s->busy, 1) < s->limit.requests;
     if (!busy) {
       atomic_fetch_sub(&s->busy, 1);
-      code = 503;
+      code = NX_UNAVAILABLE;
     }
   }
   if (!code) {
@@ -990,14 +1006,15 @@ static void handle_request(void) {
                 query = {p + r.query, strlen(p + r.query)},
                 body = {p + r.header, r.body};
     Request req = {&method, &path, &query, &body, c->headers};
+    storage.head = r.head;
     if (!s->handle(s->instance, &out, &req))
-      code = 500;
+      code = NX_DISPATCH_FAILED;
     if (c->error)
       code = c->error;
   }
   release_all(c);
   if (c->cancelled == 11)
-    code = 503;
+    code = NX_UNAVAILABLE;
   if (!c->stream && c->cancelled != 12) {
     c->closed = !reply(c, &out, code, !code && r.keep && !stop, r.head);
   } else
@@ -1005,8 +1022,8 @@ static void handle_request(void) {
   if (busy)
     atomic_fetch_sub(&s->busy, 1);
   drop_fields(c);
-  naxus_string_free(out.body);
-  naxus_string_free(out.type);
+  if (out.body != &storage.body) naxus_string_free(out.body);
+  if (out.type != &storage.type) naxus_string_free(out.type);
   if (c->headers)
     naxus_map_free(c->headers);
   c->headers = NULL;
@@ -1248,7 +1265,7 @@ static void *run(void *arg) {
           SSL_free(c->tls);
         }
 #endif
-        if (c->stream == 101)
+        if (c->stream == NX_WEB_UPGRADED)
           shutdown(c->fd, SHUT_WR);
         close(c->fd);
         atomic_fetch_sub(&s->count, 1);

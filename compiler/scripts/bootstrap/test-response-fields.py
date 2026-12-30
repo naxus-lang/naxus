@@ -62,7 +62,7 @@ def source():
     tests[-1] = tests[-1] * 4 + NEXT
     tests += ['let empty = Http.empty(); ' + NEXT, 'let first = Http.redirect("/"); return Http.empty();',
               'let first = Http.empty(); return Http.empty();', 'let first = Http.empty(); ' + PLAIN]
-    for key, invalid in [('"/api"', '"//outside"'), ('"/api"', '"/api?x"'), ("90", "2147483648"),
+    for key, invalid in [('"/api"', '"//outside"'), ('"/api"', '"/api?x"'), ("90", "-1"),
                          ("example.invalid", "bad..host"), ("example.invalid", "abc-"),
                          ("example.invalid", "example.invalid; Path=/")]:
         tests.append("let opts = " + OPTIONS.replace(key, invalid) + '; Http.clearCookie("x", opts); ' + NEXT)
@@ -140,8 +140,12 @@ def verify(root, sdk):
                 proc.terminate()
             proc.wait(timeout=10)
         print(profile, "empty 200, scoped cookies, 302, HEAD, keep-alive and", count, "rejected batches OK")
-    for bad in [src.replace("redirect(\"/next?message=a%2Bb&ok=1\")", "redirect(true)"),
+    # maxAge is an int. Keep the first value beyond its upper bound
+    # as a compile-time rejection and exercise a negative age on the wire.
+    for bad in [src.replace("maxAge: 90", "maxAge: 2147483648"),
+                src.replace("redirect(\"/next?message=a%2Bb&ok=1\")", "redirect(true)"),
                 src.replace('clearCookie("sid", options)', 'clearCookie("sid", false)')]:
+        assert bad != src
         ctl.write_text(bad)
         run(root, cli, "check", ok=False)
 

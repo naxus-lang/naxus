@@ -4,6 +4,25 @@ import { HttpWire } from './http-wire.nx';
 // Shared by Http.serve and HttpServer. These methods run inside the request,
 // after JSON encoding and before any response bytes are written.
 class HttpResponseRules {
+  // Also available as immutable metadata before a handler can run.
+  defaultType(): string { return "text/plain"; }
+
+  // Admission can reject a request before its HttpRequest exists. Use
+  // the same constants for both listeners, preserving the sync reasons.
+  invalidLine(): string { return "Bad Request"; }
+  oversizeReason(): string { return "Content Too Large"; }
+  // The legacy synchronous invalid-line body happens to match the reason.
+  // Keep them independent so changing the phrase cannot change the body.
+  invalidBody(): string { return "Bad Request"; }
+  oversizeBody(): string { return ""; }
+  rejectedBody(): string { return ""; }
+  invalidRequest(): int { return 400; }
+  tooLarge(): int { return 413; }
+  unsupportedExpectation(): int { return 417; }
+  headersTooLarge(): int { return 431; }
+  dispatchFailure(): int { return 500; }
+  unavailable(): int { return 503; }
+
   ok(body: string): HttpResponse {
     return new HttpResponse { status: 200.0, body: body, contentType: "" };
   }
@@ -46,7 +65,7 @@ class HttpResponseRules {
         mime = failed.contentType;
       }
     }
-    if (mime == "") { mime = "text/plain"; }
+    if (mime == "") { mime = this.defaultType(); }
     let reason = "OK";
     let hasLength = true;
     // Preserve each listener's existing reason phrases and framing.

@@ -191,6 +191,7 @@ static int parse_content_length(const char *hdr, size_t hdr_len, size_t *out) {
     return 0;
 }
 
+#ifndef NX_HTTP_PACKAGE
 static long long route_param_int_cstr(const char *pattern, const char *path) {
     if (pattern == NULL || path == NULL) {
         return -1;
@@ -289,7 +290,6 @@ NaxusString *naxus_http_route_param_string(const NaxusString *pattern, const Nax
     return naxus_string_from_cstr(buf);
 }
 
-#ifndef NX_HTTP_PACKAGE
 // Direct ABI of the legacy compiler.
 void *naxus_http_parse_query(const NaxusString *query) {
     void *map = naxus_map_new();
@@ -461,11 +461,18 @@ static void send_response(int fd, const NaxusHttpResponse *out) {
         send_all(fd, out->body->data, out->frame.length);
 }
 
-static void reject_request(int fd, int code, const char *reason, NaxusString *body) {
-    NaxusHttpResponse view = nx_http_unframed(NULL, code, 0);
-    snprintf(view.frame.reason, sizeof view.frame.reason, "%s", reason);
-    view.body = body;
-    view.frame.length = body ? body->len : 0;
+static void reject_request(int fd, int code, const NaxusString *reason, const NaxusString *body) {
+    NaxusHttpResponse view = nx_http_rejection(code);
+    if (reason) {
+        if (reason->len >= sizeof view.frame.reason || memchr(reason->data, '\r', reason->len) ||
+            memchr(reason->data, '\n', reason->len) || memchr(reason->data, 0, reason->len))
+            return;
+        memcpy(view.frame.reason, reason->data, reason->len);
+    }
+    if (body) {
+        view.body = (NaxusString *)body;
+        view.frame.length = body->len;
+    }
     send_response(fd, &view);
 }
 
@@ -530,7 +537,12 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
         size_t content_len = n - hdr_len;
         parse_content_length(buf, hdr_len, &content_len);
         if (content_len > 4095) {
-            reject_request(cli, 413, "Content Too Large", NULL);
+#ifdef NX_HTTP_PACKAGE
+            reject_request(cli, NX_TOO_LARGE, nx_http_fields[5], nx_http_fields[7]);
+#else
+            static const NaxusString large = {"Content Too Large", 17};
+            reject_request(cli, NX_TOO_LARGE, &large, NULL);
+#endif
             close(cli);
             continue;
         }
@@ -549,9 +561,12 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
         char path_buf[512];
         char query_buf[512];
         if (!parse_request_line(buf, (size_t)n, method_buf, sizeof(method_buf), path_buf, sizeof(path_buf))) {
-            static const char bad[] = "Bad Request";
-            NaxusString message = {bad, sizeof(bad) - 1};
-            reject_request(cli, 400, "Bad Request", &message);
+#ifdef NX_HTTP_PACKAGE
+            reject_request(cli, NX_INVALID_REQUEST, nx_http_fields[4], nx_http_fields[6]);
+#else
+            static const NaxusString bad = {"Bad Request", 11};
+            reject_request(cli, NX_INVALID_REQUEST, &bad, &bad);
+#endif
             close(cli);
             continue;
         }
@@ -567,7 +582,7 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
             const char *hdr_start = first_nl + 1;
             int status = fill_headers_from_block(headers_map, hdr_start, (size_t)(sep - hdr_start));
             if (status) {
-                reject_request(cli, status, "", NULL);
+                reject_request(cli, status, NULL, NULL);
                 naxus_map_free(headers_map);
                 close(cli);
                 continue;
@@ -581,17 +596,23 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
             headers_map,
         };
 
-        NaxusHttpResponse response = {0};
+        NxHttpStorage storage;
+        storage.head = 0;
+        NaxusHttpResponse response = {.frame.storage = &storage};
         const NaxusHttpResponse *resp = handle(inst, &response, &req);
+        (void)resp;
         if (response.frame.state == NX_HTTP_PREPARED) {
             send_response(cli, &response);
-        } else if (response.frame.state == NX_HTTP_RAW) {
-            NaxusHttpResponse view = nx_http_unframed(resp, 0, 0);
+        }
+#ifndef NX_HTTP_PACKAGE
+        else if (response.frame.state == NX_HTTP_RAW) {
+            NaxusHttpResponse view = nx_http_unframed(resp, 0);
             send_response(cli, &view);
         }
+#endif
         free(response.frame.fields);
-        naxus_string_free((NaxusString *)response.body);
-        naxus_string_free((NaxusString *)response.content_type);
+        if (response.body != &storage.body) naxus_string_free(response.body);
+        if (response.type != &storage.type) naxus_string_free(response.type);
         naxus_map_free(headers_map);
         close(cli);
     }

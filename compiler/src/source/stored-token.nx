@@ -1,0 +1,2 @@
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+struct StoredToken { kind: TokenKind; positions: i64; }

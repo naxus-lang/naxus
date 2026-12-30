@@ -1,0 +1,2 @@
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+struct StoredNode { kind: NodeKind; positions: i64; }

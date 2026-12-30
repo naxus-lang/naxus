@@ -1,3 +1,5 @@
+import { StoredNode } from './stored-node.nx';
+import { StoredToken } from './stored-token.nx';
 import { PublicMember } from './public-member.nx';
 import { PublicRoute } from './public-route.nx';
 import { ResolvedCall } from './resolved-call.nx';
@@ -19,7 +21,8 @@ class App {
       publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", desktopPackages: "", jsPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, guards: new List<RouteGuard> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
-      allTokens: new List<Token> {}, allNodes: new List<Node> {},
+      allTokens: new List<StoredToken> {}, allNodes: new List<StoredNode> {},
+      wideTokens: new List<Token> {}, wideNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
       paths: new List<string> {}, sources: new List<string> {}, expandedFiles: new List<int> {}, expandedSources: new List<string> {}, complete: new List<int> {},
       declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},

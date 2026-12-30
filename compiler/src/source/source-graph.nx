@@ -1,3 +1,5 @@
+import { StoredNode } from './stored-node.nx';
+import { StoredToken } from './stored-token.nx';
 import { PublicMember } from './public-member.nx';
 import { PublicRoute } from './public-route.nx';
 import { ResolvedCall } from './resolved-call.nx';
@@ -238,8 +240,10 @@ object SourceGraph {
 
   // File-local indices in Node remain unchanged. Each syntax tree occupies
   // one contiguous range, recorded before visiting its imports.
-  private allTokens: List<Token>;
-  private allNodes: List<Node>;
+  private allTokens: List<StoredToken>;
+  private allNodes: List<StoredNode>;
+  private wideTokens: List<Token>;
+  private wideNodes: List<Node>;
   private tokenStarts: List<int>;
   private nodeStarts: List<int>;
 
@@ -303,14 +307,63 @@ object SourceGraph {
   errorCount(): int { return this.errors.length(); }
   diagnostic(index: int): Diagnostic { return this.errors[index]; }
 
+  // File-local positions dominate the live graph. Store two character
+  // offsets or three syntax indices per word. Larger or synthetic values
+  // use the original rows so this representation never limits a file.
+  tokenRow(value: Token): StoredToken {
+    if (i64(value.start) >= 0) {
+      if (i64(value.end) >= i64(value.start)) {
+        if (i64(value.end) <= 2147483647) {
+          return new StoredToken { kind: value.kind, positions: (i64(value.start) << 31) + i64(value.end) };
+        }
+      }
+    }
+    this.wideTokens.add(value);
+    return new StoredToken { kind: value.kind, positions: i64(0) - i64(this.wideTokens.length()) };
+  }
+
+  readToken(index: int): Token {
+    let value = this.allTokens[index];
+    let bits = value.positions;
+    if (bits < 0) { return this.wideTokens[int(i64(-1) - bits)]; }
+    return new Token { kind: value.kind, start: int(bits >> 31), end: int(bits & 2147483647) };
+  }
+
+  wideNode(value: Node): StoredNode {
+    this.wideNodes.add(value);
+    return new StoredNode { kind: value.kind, positions: i64(0) - i64(this.wideNodes.length()) };
+  }
+
+  nodeRow(value: Node): StoredNode {
+    // -1 is the normal sentinel for a missing child. Bias by one
+    // after checking the range so the high bit stays free.
+    if (value.token < -1) { return this.wideNode(value); }
+    if (value.left < -1) { return this.wideNode(value); }
+    if (value.right < -1) { return this.wideNode(value); }
+    if (value.token > 2097150) { return this.wideNode(value); }
+    if (value.left > 2097150) { return this.wideNode(value); }
+    if (value.right > 2097150) { return this.wideNode(value); }
+    let token = i64(value.token) + 1;
+    let left = i64(value.left) + 1;
+    let right = i64(value.right) + 1;
+    return new StoredNode { kind: value.kind, positions: (token << 42) + (left << 21) + right };
+  }
+
+  readNode(index: int): Node {
+    let value = this.allNodes[index];
+    let bits = value.positions;
+    if (bits < 0) { return this.wideNodes[int(i64(-1) - bits)]; }
+    return new Node { kind: value.kind, token: int(bits >> 42) - 1, left: int((bits >> 21) & 2097151) - 1, right: int(bits & 2097151) - 1 };
+  }
+
   remember(tokens: List<Token>, nodes: List<Node>): void {
     this.tokenStarts.add(this.allTokens.length());
     this.nodeStarts.add(this.allNodes.length());
-    for (let i = 0; i < tokens.length(); i = i + 1) { this.allTokens.add(tokens[i]); }
-    for (let j = 0; j < nodes.length(); j = j + 1) { this.allNodes.add(nodes[j]); }
+    for (let i = 0; i < tokens.length(); i = i + 1) { this.allTokens.add(this.tokenRow(tokens[i])); }
+    for (let j = 0; j < nodes.length(); j = j + 1) { this.allNodes.add(this.nodeRow(nodes[j])); }
   }
 
-  tokenAt(file: int, index: int): Token { return this.allTokens[this.tokenStarts[file] + index]; }
+  tokenAt(file: int, index: int): Token { return this.readToken(this.tokenStarts[file] + index); }
 
   tokenCount(file: int): int {
     let end = this.allTokens.length();
@@ -340,7 +393,7 @@ object SourceGraph {
       }
     }
     for (let i = 0; i < count; i = i + 1) {
-      let token = this.allTokens[this.tokenStarts[file] + i];
+      let token = this.readToken(this.tokenStarts[file] + i);
       let spelling = source.substring(token.start, token.end);
       if (types.length() > 0) {
         if (types[i] == 1) { spelling = this.symbol(file, spelling); }
@@ -353,7 +406,7 @@ object SourceGraph {
   tokens(file: int): List<Token> {
     let end = this.tokenStarts[file] + this.tokenCount(file);
     let result = new List<Token> {};
-    for (let i = this.tokenStarts[file]; i < end; i = i + 1) { result.add(this.allTokens[i]); }
+    for (let i = this.tokenStarts[file]; i < end; i = i + 1) { result.add(this.readToken(i)); }
     return result;
   }
 
@@ -361,12 +414,12 @@ object SourceGraph {
     let end = this.allNodes.length();
     if (file + 1 < this.nodeStarts.length()) { end = this.nodeStarts[file + 1]; }
     let result = new List<Node> {};
-    for (let i = this.nodeStarts[file]; i < end; i = i + 1) { result.add(this.allNodes[i]); }
+    for (let i = this.nodeStarts[file]; i < end; i = i + 1) { result.add(this.readNode(i)); }
     return result;
   }
 
   // Constant-time access for cross-file semantic queries.
-  nodeAt(file: int, index: int): Node { return this.allNodes[this.nodeStarts[file] + index]; }
+  nodeAt(file: int, index: int): Node { return this.readNode(this.nodeStarts[file] + index); }
 
   // Search the current syntax slice directly. Store and inherited-member
   // expansion can replace a slice between analysis phases.
@@ -383,7 +436,7 @@ object SourceGraph {
     if (index < 0) { return ""; }
     let key = this.nodeAt(file, index).token;
     if (key < 0) { return ""; }
-    let token = this.allTokens[this.tokenStarts[file] + key];
+    let token = this.readToken(this.tokenStarts[file] + key);
     let spelling = this.source(file).substring(token.start, token.end);
     if (this.hasScopedNames()) {
       if (this.typeUse(this.nodeAt(file, index).kind)) { return this.symbol(file, spelling); }
@@ -402,11 +455,11 @@ object SourceGraph {
           let seq = this.nodeAt(file, p);
           if (this.wordAt(file, seq.right) == attribute) {
             if (prev < 0) {
-              if (seq.left < 0) { this.allNodes[offset + i] = this.nodeAt(file, item.right); }
-              else { this.allNodes[offset + i] = new Node { kind: item.kind, token: item.token, left: seq.left, right: item.right }; }
+              if (seq.left < 0) { this.allNodes[offset + i] = this.allNodes[offset + item.right]; }
+              else { this.allNodes[offset + i] = this.nodeRow(new Node { kind: item.kind, token: item.token, left: seq.left, right: item.right }); }
             } else {
               let before = this.nodeAt(file, prev);
-              this.allNodes[offset + prev] = new Node { kind: before.kind, token: before.token, left: seq.left, right: before.right };
+              this.allNodes[offset + prev] = this.nodeRow(new Node { kind: before.kind, token: before.token, left: seq.left, right: before.right });
             }
           }
           prev = p;
@@ -417,7 +470,7 @@ object SourceGraph {
 
   // Consume checked component metadata on this request's private syntax only.
   replaceNode(file: int, index: int, node: Node): void {
-    this.allNodes[this.nodeStarts[file] + index] = node;
+    this.allNodes[this.nodeStarts[file] + index] = this.nodeRow(node);
   }
 
   // Preserve all original token and node numbers. Additional checked
@@ -431,16 +484,16 @@ object SourceGraph {
     let nodeBase = this.nodeStarts[file];
     let tokenEnd = this.allTokens.length();
     let nodeEnd = this.allNodes.length();
-    for (let k = oldTokens; k < tokens.length(); k = k + 1) { this.allTokens.add(tokens[k]); }
-    for (let k = oldNodes; k < nodes.length(); k = k + 1) { this.allNodes.add(nodes[k]); }
+    for (let k = oldTokens; k < tokens.length(); k = k + 1) { this.allTokens.add(new StoredToken { kind: tokens[k].kind, positions: 0 }); }
+    for (let k = oldNodes; k < nodes.length(); k = k + 1) { this.allNodes.add(new StoredNode { kind: nodes[k].kind, positions: 0 }); }
     for (let k = tokenEnd - 1; k >= tokenBase + oldTokens; k = k - 1) {
       this.allTokens[k + tokenDelta] = this.allTokens[k];
     }
     for (let k = nodeEnd - 1; k >= nodeBase + oldNodes; k = k - 1) {
       this.allNodes[k + nodeDelta] = this.allNodes[k];
     }
-    for (let k = 0; k < tokens.length(); k = k + 1) { this.allTokens[tokenBase + k] = tokens[k]; }
-    for (let k = 0; k < nodes.length(); k = k + 1) { this.allNodes[nodeBase + k] = nodes[k]; }
+    for (let k = 0; k < tokens.length(); k = k + 1) { this.allTokens[tokenBase + k] = this.tokenRow(tokens[k]); }
+    for (let k = 0; k < nodes.length(); k = k + 1) { this.allNodes[nodeBase + k] = this.nodeRow(nodes[k]); }
     for (let k = file + 1; k < this.nodeStarts.length(); k = k + 1) {
       this.nodeStarts[k] = this.nodeStarts[k] + nodeDelta;
       this.tokenStarts[k] = this.tokenStarts[k] + tokenDelta;
@@ -612,7 +665,7 @@ object SourceGraph {
     }
     for (let j = 0; j < this.allNodes.length(); j = j + 1) {
       if (this.allNodes[j].kind == NodeKind.Import) {
-        if (this.allNodes[j].left < 0) { return false; }
+        if (this.readNode(j).left < 0) { return false; }
       }
     }
     return true;
@@ -766,7 +819,7 @@ object SourceGraph {
     let id = this.attachSource(path, source);
     this.templateOwners.add(owner);
     let wrapper = this.declarationRoot(owner);
-    this.allNodes[this.nodeStarts[owner] + wrapper] = this.nodeAt(owner, this.nodeAt(owner, wrapper).right);
+    this.allNodes[this.nodeStarts[owner] + wrapper] = this.allNodes[this.nodeStarts[owner] + this.nodeAt(owner, wrapper).right];
     return id;
   }
   firstImport(file: int): int { return this.firstImports[file]; }

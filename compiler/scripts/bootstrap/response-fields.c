@@ -36,6 +36,7 @@ int main(void) {
   if (!point) {
     assert(client.redirect && !nx_web_location(&target));
     assert(!nx_web_cookie(&name, &value, &path, &domain, -1, 0, 0, &site, &empty));
+    assert(!nx_web_cookie(&name, &value, &path, &domain, INT64_C(2147483648), 0, 0, &site, &empty));
     assert(!nx_web_cookie(&name, &value, &path, &domain, INT64_MAX, 0, 0, &site, &empty));
     assert(client.field_bytes == previous);
   }

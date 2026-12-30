@@ -3,8 +3,26 @@
 #include <stdio.h>
 #include <string.h>
 
-// Both listeners own the output. The old callback writes only the prefix.
-// Never read a frame from a pointer returned by that ABI.
+#ifdef NX_HTTP_PACKAGE
+// The package supplies immutable admission metadata before the first read.
+extern const NaxusString *const nx_http_fields[9];
+extern const int nx_http_codes[6];
+#define NX_INVALID_REQUEST nx_http_codes[0]
+#define NX_TOO_LARGE nx_http_codes[1]
+#define NX_EXPECTATION nx_http_codes[2]
+#define NX_LARGE_HEADERS nx_http_codes[3]
+#define NX_DISPATCH_FAILED nx_http_codes[4]
+#define NX_UNAVAILABLE nx_http_codes[5]
+#endif
+
+// The two listeners own these slots until the last write completes.
+// Direct ABI callers without storage keep the original owning convention.
+typedef struct {
+    NaxusString body, type;
+    char media[64];
+    int head;
+} NxHttpStorage;
+
 enum NxHttpState { NX_HTTP_RAW, NX_HTTP_PREPARED, NX_HTTP_FAILED, NX_HTTP_STREAM };
 typedef struct {
     double status;
@@ -17,6 +35,7 @@ typedef struct {
         char reason[32];
         char *fields;
         size_t field_bytes;
+        NxHttpStorage *storage;
     } frame;
 } NxHttpResponse;
 
@@ -35,14 +54,34 @@ static inline int nx_http_header(char *buf, size_t cap, const NxHttpResponse *ou
                     type ? (int)type->len : 0, type ? type->data : "", type ? "\r\n" : "", connection);
 }
 
-// Pre-dispatch errors and the Rust compiler's three-field callbacks do not
-// run the Native application entry point. Adapt borrowed values only here,
-// never replace a prepared response, even when its type or body is absent.
-static inline NxHttpResponse nx_http_unframed(const NxHttpResponse *raw, int error, int web) {
+// A rejected request has no HttpWire. Borrow only the package metadata.
+#ifdef NX_HTTP_PACKAGE
+static inline NxHttpResponse nx_http_rejection(int code) {
+    NxHttpResponse view = {0};
+    view.status = code;
+    const NaxusString *type = nx_http_fields[3];
+    if (type && type->len <= 1024 && !memchr(type->data, '\r', type->len) &&
+        !memchr(type->data, '\n', type->len) && !memchr(type->data, 0, type->len))
+        view.type = (NaxusString *)type;
+    view.body = (NaxusString *)nx_http_fields[8];
+    view.frame.length = view.body->len;
+    view.frame.send_fields = code < NX_DISPATCH_FAILED;
+    view.frame.has_length = 1;
+    return view;
+}
+#endif
+
+#ifndef NX_HTTP_PACKAGE
+// Rust callbacks have only the three prefix fields.
+enum {
+    NX_INVALID_REQUEST = 400, NX_TOO_LARGE = 413, NX_EXPECTATION = 417,
+    NX_LARGE_HEADERS = 431, NX_DISPATCH_FAILED = 500, NX_UNAVAILABLE = 503
+};
+static inline NxHttpResponse nx_http_unframed(const NxHttpResponse *raw, int web) {
     static NaxusString plain = {"text/plain", sizeof("text/plain") - 1};
     NxHttpResponse view = {0};
-    int code = error;
-    if (!code && raw && raw->status >= (web ? 200 : 100) && raw->status < 600) {
+    int code = 0;
+    if (raw && raw->status >= (web ? 200 : 100) && raw->status < 600) {
         code = (int)raw->status;
         view.type = raw->type;
         view.body = raw->body;
@@ -68,3 +107,9 @@ static inline NxHttpResponse nx_http_unframed(const NxHttpResponse *raw, int err
     snprintf(view.frame.reason, sizeof view.frame.reason, "%s", reason);
     return view;
 }
+
+static inline NxHttpResponse nx_http_rejection(int code) {
+    NxHttpResponse raw = {.status = code};
+    return nx_http_unframed(&raw, 1);
+}
+#endif

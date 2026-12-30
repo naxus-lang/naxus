@@ -179,7 +179,18 @@ class ApplicationEmitter {
         if (queue != action) { return ""; }
       }
       if (op == "header-policy") {
-        header = header + "@nx_http_fields = constant [3 x ptr] [ptr @text" + this.id(v.left) + ", ptr @text" + this.id(v.left + 1) + ", ptr @text" + this.id(v.left + 2) + "] ";
+        let fields = "";
+        for (let k = v.left; k < v.right; k = k + 1) {
+          if (k != v.left) { fields = fields + ", "; }
+          fields = fields + "ptr @text" + this.id(k);
+        }
+        let codes = "";
+        for (let k = v.right; k < n; k = k + 1) {
+          if (k != v.right) { codes = codes + ", "; }
+          codes = codes + "i32 " + names[k];
+        }
+        header = header + "@nx_http_fields = constant [" + this.id(v.right - v.left) + " x ptr] [" + fields + "] ";
+        header = header + "@nx_http_codes = constant [" + this.id(n - v.right) + " x i32] [" + codes + "] ";
       }
       if (op == "bind") {
         header = header + "declare void @nx_web_bind(ptr) ";

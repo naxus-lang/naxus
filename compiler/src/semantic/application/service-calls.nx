@@ -196,8 +196,15 @@ class ServiceCalls {
       }
     }
     if (ty == "WebSocketConnection") {
-      if (key == "send") { return this.ir.one(out, "void", "ws_send", first); }
-      if (key == "sendBytes") { return this.ir.one(out, "void", "ws_send_bytes", first); }
+      if (count != 1) { return -1; }
+      if (key == "send") {
+        if (out[first].typeName != "string") { return -1; }
+        return this.ir.one(out, "void", "ws_send", first);
+      }
+      if (key == "sendBytes") {
+        if (out[first].typeName != "WebSocket:Bytes") { return -1; }
+        return this.ir.one(out, "void", "ws_send_bytes", first);
+      }
     }
     if (ty == "Http:QueryValues") {
       if (key == "valid") {

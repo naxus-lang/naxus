@@ -17,7 +17,7 @@ int nx_sse_open(int status, const NaxusString *reason, const NaxusString *mime,
       "HTTP/1.1 %d %.*s\r\nContent-Type: %.*s\r\nCache-Control: %.*s\r\nConnection: close\r\n\r\n",
       status, (int)reason->len, reason->data, (int)mime->len, mime->data,
       (int)cache->len, cache->data);
-  if (n <= 0 || (size_t)n >= sizeof header || nx_web_stream(status)) return -1;
+  if (n <= 0 || (size_t)n >= sizeof header || nx_web_stream(NX_WEB_EVENTS)) return -1;
   return nx_web_write(header, n);
 }
 int nx_sse_write_line(const NaxusString *prefix, const NaxusString *value,
@@ -47,7 +47,7 @@ int64_t nx_sse_start(void) {
   static const char header[] =
       "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: "
       "no-cache\r\nConnection: close\r\n\r\n";
-  if (nx_web_stream(200))
+  if (nx_web_stream(NX_WEB_EVENTS))
     return -1;
   return nx_web_write(header, sizeof header - 1);
 }

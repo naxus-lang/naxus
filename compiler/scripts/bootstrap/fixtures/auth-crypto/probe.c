@@ -46,14 +46,16 @@ void fixture_release(Pair *p) {
     BIO_free(p->public);
     free(p);
 }
-Pair *fixture_pair(int bits) {
+Pair *fixture_pair(int bits, int traditional) {
     Pair *p = calloc(1, sizeof(*p));
     if (!p) return NULL;
     EVP_PKEY *key = EVP_PKEY_Q_keygen(NULL, NULL, "RSA", (size_t)bits);
     p->secret = BIO_new(BIO_s_secmem());
     p->public = BIO_new(BIO_s_mem());
     int ok = key && p->secret && p->public &&
-        PEM_write_bio_PrivateKey(p->secret, key, NULL, NULL, 0, NULL, NULL) == 1 &&
+        (traditional
+         ? PEM_write_bio_PrivateKey_traditional(p->secret, key, NULL, NULL, 0, NULL, NULL)
+         : PEM_write_bio_PrivateKey(p->secret, key, NULL, NULL, 0, NULL, NULL)) == 1 &&
         PEM_write_bio_PUBKEY(p->public, key) == 1 &&
         BIO_write(p->secret, "", 1) == 1 && BIO_write(p->public, "", 1) == 1;
     EVP_PKEY_free(key);

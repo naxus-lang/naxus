@@ -223,6 +223,7 @@ class PackageStore {
   // Offline resolution can precede target selection. A module may ship
   // only one implementation and omit the conventional src directory.
   rawSources(root: string): boolean {
+    if (this.info.pointsToFile(root + "/main.nx")) { return true; }
     if (this.info.isDirectory(root + "/src")) { return true; }
     let data = new List<string> {};
     if (this.config.read(root, data) == false) { return false; }

@@ -1,0 +1,41 @@
+import { LibraryFile } from './library-file.nx';
+import { Manifest, ResolvedDependency } from 'tooling';
+import { NativeUsage } from './native-usage.nx';
+
+class ModuleLibraries {
+  constructor(private files: LibraryFile, private config: Manifest) {}
+
+  // The same external function may have more than one reachable caller.
+  // Expand a package only when its first live link-source instruction occurs.
+  select(source: string, options: List<string>, dependencies: List<ResolvedDependency>, seen: List<string>, usage: NativeUsage): boolean {
+    let root = "";
+    let prefix = "";
+    let project = this.config.get(options, "/root", "");
+    if (project != "") { if (source.startsWith(project + "/")) { root = project; } }
+    for (let i = 0; i < dependencies.length(); i = i + 1) {
+      let dep = dependencies[i];
+      if (dep.root.length() > root.length()) {
+        if (source.startsWith(dep.root + "/")) {
+          root = dep.root;
+          prefix = "module/" + dep.name + ":";
+        }
+      }
+    }
+    if (root == "") { return true; }
+    for (let i = 0; i < seen.length(); i = i + 1) { if (seen[i] == root) { return true; } }
+    seen.add(root);
+    let inputs = new List<string> {};
+    // The current native SDK targets arm64-apple-macos.
+    if (this.config.libraries(options, prefix, "macos", inputs) == false) { return false; }
+    for (let j = 0; j < inputs.length(); j = j + 1) {
+      let item = inputs[j];
+      if (item.startsWith("-l")) { usage.library(item); }
+      else {
+        let file = this.files.resolve(root, item);
+        if (file == "") { return false; }
+        usage.library(file);
+      }
+    }
+    return true;
+  }
+}

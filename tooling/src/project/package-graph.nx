@@ -38,7 +38,15 @@ class PackageGraph {
         }
       }
       if (owner != "") {
-        if (key.startsWith("target.")) {
+        let implementation = key.startsWith("target.");
+        if (key.startsWith("libraries/")) {
+          implementation = true;
+          if (this.config.get(state, "/module-libraries", "") == "") {
+            state.add("/module-libraries");
+            state.add("yes");
+          }
+        }
+        if (implementation) {
           state.add("module/" + owner + ":" + key);
           state.add(data[i + 1]);
         }

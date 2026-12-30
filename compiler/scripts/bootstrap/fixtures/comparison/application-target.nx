@@ -1,6 +1,8 @@
 // Only linked into the local compiler probes. Existing paired programs run
 // through the same resolver, checker and generators as application builds.
 class ApplicationTarget {
+  comparison(): boolean { return true; }
+
   accept(data: string): boolean {
     if (data == "native") { return true; }
     if (data == "js") { return true; }

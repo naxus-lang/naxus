@@ -250,7 +250,7 @@ def mixed(sdk, root, dest, env, server=None):
     manifest.write_text('name="books"\nversion="1.1.0"\ntype="module"\n'
                         '[target.native]\nsrc="src"\n[target.js]\nsrc="js"\n')
     assert "all package targets" in invoke(sdk, lib, *approve(lib, dest), code=1, env=env)
-    manifest.write_text(manifest.read_text().split("[target.js]")[0])
+    manifest.write_text('name="books"\nversion="1.1.0"\n')
     shadow = root / "sdk"
     (shadow / "bin").mkdir(parents=True)
     for name in ("runtime", "lib", "packages"):

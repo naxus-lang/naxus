@@ -1,3 +1,5 @@
+import { Manifest } from 'tooling';
+import { Path } from '@naxus/path/path';
 import { Sha256 } from '@naxus/io/sha256';
 import { DefinitionStatus } from '../source/definition-status.nx';
 import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
@@ -16,7 +18,7 @@ import { CheckedModule } from './checked-module.nx';
 class ModuleCheck {
   constructor(private imports: PackageImports, private methods: ModuleMethods, private limitsCheck: ApplicationLimits, private guarantees: TypeGuarantees,
               private renderer: DiagnosticRenderer, private signatures: NativeSignatures, private modules: PublicModules,
-              private definitions: PublicDefinition, private sha: Sha256) {}
+              private definitions: PublicDefinition, private sha: Sha256, private config: Manifest, private paths: Path) {}
 
   check(graph: SourceGraph, attr: int, masks: List<int>, packages: string, options: List<string>,
         values: List<CheckedValue>, publish: boolean, output: CheckedModule): boolean {
@@ -51,7 +53,7 @@ class ModuleCheck {
       text = this.definitions.render(graph, first, graph.publicationCount(), options);
       if (text == "") { console.log("cannot render checked definition", graph.path(0)); return false; }
     }
-    return this.package(graph, options, local, edges, exports, text, publish, output);
+    return this.package(graph, options, packages, local, edges, exports, text, publish, output);
   }
 
   // The selected source module must be complete even though the importing
@@ -110,9 +112,13 @@ class ModuleCheck {
     return true;
   }
 
-  package(graph: SourceGraph, options: List<string>, local: List<int>, edges: List<int>, exports: List<string>,
+  package(graph: SourceGraph, options: List<string>, packages: string, local: List<int>, edges: List<int>, exports: List<string>,
           text: string, publish: boolean, output: CheckedModule): boolean {
-    let nativeStatus = this.signatures.distribution(graph, local, edges);
+    let standard = "";
+    if (this.config.get(options, "/public-package", "") != "") {
+      standard = this.paths.canonical(packages) + "/@naxus/";
+    }
+    let nativeStatus = this.signatures.distribution(graph, local, edges, standard);
     if (publish) {
       for (let f = 0; f < graph.size(); f = f + 1) {
         if (local[f] == 1) {

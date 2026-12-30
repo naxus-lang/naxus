@@ -38,6 +38,7 @@ def main():
     check("test-native-values.py", args.destination)
     check("test-native-requirements.py", args.destination)
     check("test-registry.py", args.destination)
+    check("test-module-libraries.py", args.destination)
     check("test-package-definitions.py", args.destination)
     # Historical generator pairs require the private manifest policy.
     with TemporaryDirectory() as folder:

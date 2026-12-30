@@ -339,7 +339,18 @@ class Item {
     write(app / "naxus.toml", 'name="shop"\nversion="1"\n[dependencies]\nleft="workspace:left"\n'
           'right="workspace:right"\nleaf="workspace:leaf"\n')
     leaf = root / "leaf"
-    write(leaf / "naxus.toml", 'name="leaf"\nversion="1"\ntype="module"\n'
+    # A single ordinary module imports a standard API. Only this private SDK
+    # knows how the two implementations are laid out.
+    write(leaf / "naxus.toml", 'name="leaf"\nversion="1"\n')
+    write(leaf / "src/label.nx", """import { Backend } from '@naxus/platformtest/backend';
+class Label {
+  constructor(private backend: Backend) {}
+  text(): string { return this.backend.text(); }
+  unused(): string { return this.backend.unused(); }
+}
+""")
+    impl = sdk / "packages/@naxus/platformtest"
+    write(impl / "naxus.toml", 'name="platformtest"\nversion="1"\ntype="module"\n'
           '[target.native]\nsrc="server"\n[target.js]\nsrc="browser"\n')
     template = """import { Item as A } from 'left/item';
 import { Item as B } from 'right/item';
@@ -351,9 +362,9 @@ class App {
 }
 """
     main = app / "src/main.nx"
-    source = 'class Label { text(): string { return "%s"; } unused(): string { return "PRIVATE_UNUSED"; } }'
-    write(leaf / "server/label.nx", source % "SERVER_ONLY")
-    browser = leaf / "browser/label.nx"
+    source = 'class Backend { text(): string { return "%s"; } unused(): string { return "PRIVATE_UNUSED"; } }'
+    write(impl / "server/backend.nx", source % "SERVER_ONLY")
+    browser = impl / "browser/backend.nx"
     write(browser, source % "JS_FIRST")
     used = 'console.log(this.a.text()); console.log(this.b.text()); console.log(this.c.text());'
     write(main, template % used)

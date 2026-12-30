@@ -63,7 +63,7 @@ class NativeSignatures {
     return root.left >= 0;
   }
 
-  distribution(g: SourceGraph, local: List<int>, edges: List<int>): int {
+  distribution(g: SourceGraph, local: List<int>, edges: List<int>, standard: string): int {
     if (edges.length() == 0) { return 0; }
     // An external service is a declaration backed by a checked object.
     // Never inline implementation files from the local package cache.
@@ -74,7 +74,13 @@ class NativeSignatures {
         if (local[dependency.target] == 0) {
           if (dependency.path != "@naxus/app") {
             if (dependency.path != "@naxus/platform") {
-              if (target.endsWith(".nxi") == false) { return 0; }
+              if (target.endsWith(".nxi") == false) {
+                // A release can compile the selected SDK implementation.
+                // Keep source dependencies and re-exports on their usual path.
+                if (standard == "") { return 0; }
+                if (dependency.path.startsWith("@naxus/") == false) { return 0; }
+                if (target.startsWith(standard) == false) { return 0; }
+              }
             }
           }
         }

@@ -41,7 +41,9 @@ class ClangLinker {
     for (let i = 0; i < plan.count(); i = i + 1) {
       let item = plan.item(i);
       if (args.length() > 58) { return 1; }
-      if (item.kind == NativeInputKind.Library) {
+      let library = item.kind == NativeInputKind.Library;
+      if (item.kind == NativeInputKind.ExternalLibrary) { library = true; }
+      if (library) {
         if (item.search != "") {
           args.add("-I" + item.search + "/include");
           args.add("-L" + item.search + "/lib");
@@ -63,7 +65,9 @@ class ClangLinker {
     if (status != 0) {
       for (let j = 0; j < plan.count(); j = j + 1) {
         let item = plan.item(j);
-        if (item.kind == NativeInputKind.Library) {
+        let library = item.kind == NativeInputKind.Library;
+        if (item.kind == NativeInputKind.ExternalLibrary) { library = true; }
+        if (library) {
           console.log("native link failed, requested library", item.value);
         }
       }

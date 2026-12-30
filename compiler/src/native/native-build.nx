@@ -10,6 +10,7 @@ import { NativeInputKind } from './linker/native-input-kind.nx';
 import { NativePlan } from './linker/native-plan.nx';
 import { NativeNeed } from './linker/native-need.nx';
 import { NativeUsage } from './linker/native-usage.nx';
+import { LibraryFile } from './linker/library-file.nx';
 import { NativeSelection } from './linker/native-selection.nx';
 import { SdkInputs } from './sdk/sdk-inputs.nx';
 import { SdkLibraries } from './sdk/sdk-libraries.nx';
@@ -17,7 +18,7 @@ import { SdkResolver } from './sdk/sdk-resolver.nx';
 
 class NativeBuild {
   constructor(private store: PackageStore, private files: Files, private paths: Path, private sdkResolver: SdkResolver,
-              private llvm: LlvmBackend, private linker: ClangLinker, private selection: NativeSelection,
+              private llvm: LlvmBackend, private linker: ClangLinker, private external: LibraryFile, private selection: NativeSelection,
               private runtime: SdkInputs, private libraries: SdkLibraries, private info: FileInfo) {}
 
   build(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>, options: List<string>, desktop: boolean): int {
@@ -47,7 +48,16 @@ class NativeBuild {
     if (this.selection.objects(usage, dependencies, edges, objects) == false) { return ""; }
     if (this.runtime.select(root, level, usage, plan) == false) { return ""; }
     for (let i = 0; i < objects.length(); i = i + 1) { plan.add(NativeInputKind.Object, objects[i]); }
-    for (let j = 0; j < usage.count(); j = j + 1) { plan.add(NativeInputKind.Library, usage.name(j)); }
+    for (let j = 0; j < usage.count(); j = j + 1) {
+      let name = usage.name(j);
+      if (name.startsWith("/")) {
+        if (this.external.add(name, plan) == false) { return ""; }
+      }
+      else {
+        if (name.startsWith("-l")) { plan.add(NativeInputKind.ExternalLibrary, name.substring(2, name.length())); }
+        else { plan.add(NativeInputKind.Library, name); }
+      }
+    }
     if (desktop) { this.runtime.desktop(root, level, plan); }
     for (let k = 0; k < plan.count(); k = k + 1) {
       let arg = plan.item(k).value;

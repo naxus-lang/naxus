@@ -32,7 +32,7 @@ def run_trials(sdk, root, server):
     lib = root / "lib"
     book, added = author(lib, "src")
     manifest = lib / "naxus.toml"
-    manifest.write_text('name="books"\ntype="module"\n')
+    manifest.write_text('name="books"\n')
     (lib / ".gitignore").write_text(".naxus/\nout/\n")
 
     def git(*args, cwd=lib):
@@ -295,6 +295,31 @@ def run_trials(sdk, root, server):
     broken = commit()
     cli(*request(broken), "--plan", code=1)
     added.unlink()
+    # Same package and API, no external library table. Inspect the checked
+    # implementation even when the consumer will never call this export.
+    original_book = book.read_text()
+    ffi = book.with_name("system-ffi.nx")
+    ffi.write_text('extern "C" function getpid(): CInt;')
+    book.write_text("import { getpid } from './system-ffi.nx';\n"
+                    "class Book { value(): int { return int(getpid()); } }")
+    direct = commit()
+    diagnostic = cli(*request(direct), "--plan", code=1)
+    assert "public package cannot contain external calls" in diagnostic and "system-ffi.nx" in diagnostic, diagnostic
+    assert server.data == before
+    ffi.unlink()
+    book.write_text("import { Sha256 } from '@naxus/io/sha256';\n"
+                    "class Book { constructor(private sha: Sha256) {} value(): int { return this.sha.text('test').length(); } }")
+    standard = commit()
+    assert "--approve" in cli(*request(standard), "--plan")
+    assert server.data == before
+    book.write_text(original_book)
+    plain = manifest.read_text()
+    for rule in ('windows=["vendor/unused.lib"]', 'default=["-lpq"]'):
+        manifest.write_text(plain + '[libraries]\n' + rule + '\n')
+        rejected = commit()
+        assert "public package cannot contain external libraries" in cli(*request(rejected), "--plan", code=1)
+        assert before == server.data
+    manifest.write_text(plain)
     manifest.write_text(manifest.read_text() + '[target.native]\nsrc="src"\n[target.js]\nsrc="js"\n')
     unsupported = commit()
     assert "all package targets" in cli(*request(unsupported), "--plan", "--major", code=1)
@@ -307,13 +332,22 @@ def run_trials(sdk, root, server):
     # A new author has a committed lock but no cache in its checkout.
     bridge = root / "bridge"
     (bridge / "src").mkdir(parents=True)
-    (bridge / "naxus.toml").write_text('name="bridge"\nversion="9.8.7"\ntype="module"\n[dependencies]\nbooks="0.1.1"\n')
+    (bridge / "naxus.toml").write_text('name="bridge"\nversion="9.8.7"\n[dependencies]\nbooks="0.1.1"\n')
     (bridge / "src/main.nx").write_text("import { Module } from '@naxus/app';\n"
         "import { Reader } from 'books';\n@Module({ exports: [Reader] }) class Bridge {}\n")
     cli("install", *source, cwd=bridge)
     cache = bridge / ".naxus"
     cache.rename(root / "detached-cache")
     original_lock = (bridge / "naxus.lock").read_bytes()
+    bridge_manifest = bridge / "naxus.toml"
+    normal = bridge_manifest.read_text()
+    # A regular dependency must resolve to the requested version from this
+    # release registry. A development-only dependency stays outside that graph.
+    bridge_manifest.write_text(normal.replace('books="0.1.1"', 'books="9.9.9"'))
+    missing_version = commit(bridge)
+    cli(*request(missing_version), "--plan", cwd=bridge, code=1)
+    assert not server.data["/v1/bridge/versions"]
+    bridge_manifest.write_text(normal + '[dev-dependencies]\nchecks="9.9.9"\n')
     head = commit(bridge)
     approval = plan(head, "-", "0.1.0", cwd=bridge)
     saved = trust.read_text()
@@ -326,6 +360,7 @@ def run_trials(sdk, root, server):
     record = json.loads(material["naxus-package.json"])
     assert 'version="9.8.7"' in (bridge / "naxus.toml").read_text()
     assert 'version="0.1.0"' in material["naxus.toml"].decode()
+    assert "checks" not in record["dependencies"] and "checks" not in record["resolved"]
     assert "books 0.1.1" in record["dependencies"] and "books 0.1.1" in record["resolved"]
     assert not cache.exists() and (bridge / "naxus.lock").read_bytes() == original_lock
     fresh = root / "fresh"

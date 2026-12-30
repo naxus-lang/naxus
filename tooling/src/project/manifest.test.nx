@@ -29,6 +29,33 @@ class ManifestTest {
     Expect.equal(this.manifest.section("target.js.links"), false);
   }
 
+  @Test("platform libraries replace defaults including explicit empty arrays")
+  platforms() {
+    let data = new List<string> {};
+    Expect.equal(this.manifest.pair(data, "libraries", 'default = ["-lpq", "-lcrypto"]'), true);
+    Expect.equal(this.manifest.pair(data, "libraries", 'windows = ["vendor/pg-shared/libpq.lib", "libcrypto.lib"]'), true);
+    Expect.equal(this.manifest.pair(data, "libraries", 'linux = []'), true);
+    let windows = new List<string> {};
+    let linux = new List<string> {};
+    let mac = new List<string> {};
+    Expect.equal(this.manifest.libraries(data, "", "windows", windows), true);
+    Expect.equal(this.manifest.libraries(data, "", "linux", linux), true);
+    Expect.equal(this.manifest.libraries(data, "", "macos", mac), true);
+    Expect.equal(windows.length(), 2);
+    Expect.equal(windows[0], "vendor/pg-shared/libpq.lib");
+    Expect.equal(windows[1], "libcrypto.lib");
+    Expect.equal(linux.length(), 0);
+    Expect.equal(mac.length(), 2);
+    Expect.equal(mac[0], "-lpq");
+    Expect.equal(mac[1], "-lcrypto");
+    Expect.equal(this.manifest.pair(data, "libraries", 'linux = ["-lpq"]'), false);
+    Expect.equal(this.manifest.libraryList('["../lib.a"]', mac), false);
+    Expect.equal(this.manifest.libraryList('["-Wl,arbitrary"]', mac), false);
+    Expect.equal(this.manifest.libraryList('["-lpq" "-lcrypto"]', mac), false);
+    Expect.equal(this.manifest.libraryList('["/tmp/fake.lib"]', mac), false);
+    Expect.equal(this.manifest.libraryList('["vendor/libpq.so.5"]', mac), true);
+  }
+
   @Test("accepts the inclusive limit and rejects larger or malformed values")
   boundedNumber() {
     Expect.equal(this.manifest.number("0", 64), 0);

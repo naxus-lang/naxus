@@ -79,7 +79,13 @@ class Registry {
     let selected = new List<string> {};
     let members = new List<string> {};
     if (this.info.isFile(root + "/naxus.toml") == false) { return 1; }
-    if (this.config.read(root, selected) == false) { return 1; }
+    if (release) {
+      // Only the private release checkout gets an assigned version. Permit
+      // the author to omit it without a retired type or a second manifest.
+      let span = new List<int> {};
+      if (this.config.parse(root, this.files.readText(root + "/naxus.toml"), selected, "/version", span) == false) { return 1; }
+      if (this.config.get(selected, "table/packages", "") != "") { return 1; }
+    } else { if (this.config.read(root, selected) == false) { return 1; } }
     if (this.graph.locate(root, selected, members) == false) { return 1; }
     let depot = this.config.storage(selected);
     let scratch = this.temporary.create("", ".naxus-stage-");
@@ -127,6 +133,7 @@ class Registry {
     build.add(stage);
     build.add(args[4]);
     build.add(args[6]);
+    if (release) { build.add("public"); }
     if (this.child.command(build, "") != 0) { return 1; }
     if (this.info.isFile(stage + "/proof") == false) { return 1; }
     let proof = this.files.readText(stage + "/proof");

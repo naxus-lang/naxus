@@ -50,6 +50,17 @@ class ReleaseTrial {
     let span = new List<int> {};
     if (this.config.parse(project, original, values, "/version", span) == false) { return false; }
     if (this.config.get(values, "table/target.native.links", "") != "") { return false; }
+    // Inspect every platform, even when the current build has no live call.
+    for (let i = 0; i < values.length(); i = i + 2) {
+      if (values[i].startsWith("libraries/")) {
+        let inputs = new List<string> {};
+        if (this.config.libraryList(values[i + 1], inputs) == false) { return false; }
+        if (inputs.length() > 0) {
+          console.log("public package cannot contain external libraries", values[i]);
+          return false;
+        }
+      }
+    }
     let version = "0.0.0";
     if (args[9] != "--plan") { version = args[11]; }
     let body = original;

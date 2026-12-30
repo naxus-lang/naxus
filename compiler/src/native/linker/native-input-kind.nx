@@ -5,4 +5,8 @@ enum NativeInputKind {
   Flag;
   Library;
   Extra;
+  ExternalLibrary;
+  ExternalFile;
+  CoffStatic;
+  CoffImport;
 }

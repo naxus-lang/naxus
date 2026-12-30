@@ -45,6 +45,21 @@ def legacy_inputs(binary, tmp):
         reject(*messages, "entry = other/main.nx", "found main.nx", "relative imports")
         manifest.write_text(header + 'entry="main.nx"\n')
         reject(*messages, "entry = main.nx", removable=True)
+    module = base + 'type="module"\n'
+    native = '[target.native]\nsrc="core"\n'
+    browser = '[target.js]\nsrc="client"\n'
+    manifest.write_text(module)
+    reject("type = module", "@Module")
+    for block, name in ((native, "core"), (browser, "client")):
+        manifest.write_text(base + block)
+        reject(name, "standard layout")
+    manifest.write_text(module + native.replace("core", "src") + browser.replace("client", "src"))
+    reject("type = module", "keep the common sources", "remove [target.native] and [target.js]")
+    manifest.write_text(module + native + browser)
+    reject("[target.native]", "core", "[target.js]", "client", "preserve both", "common standard API")
+    manifest.write_text(module + native + '[target.native.links]\n"db/pg-ffi.nx"="pq"\n')
+    reject("[target.native.links]", "db/pg-ffi.nx", "[libraries]", 'default = ["-lpq"]')
+    manifest.write_text(header + 'entry="main.nx"\n')
     (app / "src").mkdir()
     (app / "src/main.nx").write_text("class App { run() { return 1.0; } }")
     reject("found main.nx", "found src/main.nx", "relative imports")

@@ -4,10 +4,11 @@ import { TextCodecs } from '../../ir/text-codecs.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { CallTarget } from '../../ir/call-target.nx';
 import { NativeFeature } from './native-feature.nx';
+import { ModuleLibraries } from './module-libraries.nx';
 import { NativeUsage } from './native-usage.nx';
 
 class NativeSelection {
-  constructor(private store: PackageStore, private manifest: Manifest, private targets: CallTarget, private info: FileInfo, private codecs: TextCodecs) {}
+  constructor(private store: PackageStore, private manifest: Manifest, private targets: CallTarget, private info: FileInfo, private codecs: TextCodecs, private modules: ModuleLibraries) {}
 
   // Resolve the selected call, not a library declaration or a type in
   // the overload suffix. Receiver prefixes include both fixed digests.
@@ -30,6 +31,9 @@ class NativeSelection {
   collect(values: List<CheckedValue>, options: List<string>, dependencies: List<ResolvedDependency>, usage: NativeUsage): boolean {
     // The standalone text entry is raw user text, not an instruction.
     if (values.length() == 1) { if (values[0].typeName == "string") { return true; } }
+    let selected = new List<string> {};
+    let requested = this.manifest.get(options, "table/libraries", "");
+    if (requested == "") { requested = this.manifest.get(options, "/module-libraries", ""); }
     for (let i = 0; i < values.length(); i = i + 1) {
       let op = values[i].op;
       let symbol = this.targets.symbol(op);
@@ -40,7 +44,11 @@ class NativeSelection {
       }
       if (op.startsWith("link-source:")) {
         if (values[i].typeName == "void") {
-          let name = this.manifest.get(options, "/native-library/" + op.substring(12, op.length()), "");
+          let file = op.substring(12, op.length());
+          if (requested != "") {
+            if (this.modules.select(file, options, dependencies, selected, usage) == false) { return false; }
+          }
+          let name = this.manifest.get(options, "/native-library/" + file, "");
           if (name != "") {
             if (this.manifest.libraryName(name) == false) { return false; }
             usage.library(name);

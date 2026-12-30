@@ -1,6 +1,8 @@
-// A module may still provide distinct implementations. A user application
-// always starts with a Native build, even when it also registers screens.
+// User applications start with a Native build, even when they also
+// register screens. Only the separate comparison driver reads old fixtures.
 class ApplicationTarget {
+  comparison(): boolean { return false; }
+
   accept(data: string): boolean {
     let message = "NX2601 unsupported application target " + data;
     if (data == "native") { message = message + ": remove target from naxus.toml"; }

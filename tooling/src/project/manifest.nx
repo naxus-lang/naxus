@@ -114,6 +114,78 @@ class Manifest {
     return this.validName(name);
   }
 
+  // Only names and package-relative library files are link inputs. Never
+  // forward a raw array element as an arbitrary linker argument.
+  libraryInput(value: string): boolean {
+    if (value.startsWith("-l")) { return this.validName(value.substring(2, value.length())); }
+    if (this.relative(value) == false) { return false; }
+    if (value.startsWith("-")) { return false; }
+    if (value.contains("//")) { return false; }
+    if (("/" + value + "/").contains("/./")) { return false; }
+    for (let i = 0; i < value.length(); i = i + 1) {
+      let cp = value.codePointAt(i);
+      if (cp < 32) { return false; }
+      if (cp == 92) { return false; }
+      if (cp == 58) { return false; }
+    }
+    if (value.endsWith(".a")) { return true; }
+    if (value.endsWith(".lib")) { return true; }
+    if (value.endsWith(".dylib")) { return true; }
+    if (value.endsWith(".dll")) { return true; }
+    if (value.endsWith(".so")) { return true; }
+    let version = value.indexOf(".so.");
+    if (version < 0) { return false; }
+    if (value.endsWith(".")) { return false; }
+    for (let k = version + 4; k < value.length(); k = k + 1) {
+      let cp = value.codePointAt(k);
+      if (cp != 46) {
+        if (cp < 48) { return false; }
+        if (cp > 57) { return false; }
+      }
+    }
+    return true;
+  }
+
+  // Keep [] distinct from a missing platform key: it deliberately clears
+  // the entire default list. Use the manifest's scalar string rules.
+  libraryList(raw: string, inputs: List<string>): boolean {
+    if (raw.startsWith("[") == false) { return false; }
+    if (raw.endsWith("]") == false) { return false; }
+    let items = this.trim(raw.substring(1, raw.length() - 1));
+    let quote = 0;
+    let start = 0;
+    for (let i = 0; i < items.length(); i = i + 1) {
+      let cp = items.codePointAt(i);
+      if (quote != 0) {
+        if (cp == quote) { quote = 0; }
+      } else {
+        if (cp == 34) { quote = cp; }
+        if (cp == 39) { quote = cp; }
+        if (cp == 44) {
+          let item = this.quoted(this.trim(items.substring(start, i)));
+          if (this.libraryInput(item) == false) { return false; }
+          inputs.add(item);
+          start = i + 1;
+        }
+      }
+    }
+    if (quote != 0) { return false; }
+    if (start < items.length()) {
+      let value = this.quoted(this.trim(items.substring(start, items.length())));
+      if (this.libraryInput(value) == false) { return false; }
+      inputs.add(value);
+    }
+    return true;
+  }
+
+  libraries(data: List<string>, prefix: string, platform: string, inputs: List<string>): boolean {
+    let key = prefix + "libraries/";
+    let raw = this.get(data, key + platform, "");
+    if (raw == "") { raw = this.get(data, key + "default", ""); }
+    if (raw == "") { return true; }
+    return this.libraryList(raw, inputs);
+  }
+
   foreignPath(path: string): boolean {
     if (path.endsWith("-ffi.nx") == false) { return false; }
     let start = 0;
@@ -127,6 +199,7 @@ class Manifest {
   }
 
   section(name: string): boolean {
+    if (name == "libraries") { return true; }
     if (name == "target.native") { return true; }
     if (name == "target.native.links") { return true; }
     if (name == "target.js") { return true; }
@@ -177,6 +250,17 @@ class Manifest {
       if (key == "entry") {
         if (("/" + data).endsWith("/main.nx")) { valid = this.relative(data); }
       }
+    }
+    if (section == "libraries") {
+      if ("|default|macos|windows|linux|".contains("|" + key + "|") == false) { return false; }
+      if (key.contains("|")) { return false; }
+      let items = new List<string> {};
+      if (this.libraryList(raw, items) == false) {
+        console.log("invalid [libraries] array", key, "expected library names or relative paths");
+        return false;
+      }
+      data = raw;
+      valid = true;
     }
     if (section == "target.native.links") {
       if (spelling == key) { return false; }
@@ -257,6 +341,16 @@ class Manifest {
     if (this.get(options, "table/packages", "") != "") { return false; } return true;
   }
 
+  // The SDK bootstraps with the preceding compiler. Its own implementation
+  // records remain private to official imports. No workspace, application,
+  // registry or ordinary package input calls this reader.
+  readImplementation(root: string, options: List<string>): boolean {
+    let span = new List<int> {};
+    if (this.scan(root, this.files.readText(root + "/naxus.toml"), options, "", span, true) == false) { return false; }
+    if (this.get(options, "table/packages", "") != "") { return false; }
+    if (this.get(options, "/type", "") == "module") { return true; } return false;
+  }
+
   // Diagnose a retired target after the scan, including legacy assignments
   // that follow it. Never recommend switching to a different program.
   application(root: string, options: List<string>, kind: string): boolean {
@@ -287,10 +381,60 @@ class Manifest {
     return false;
   }
 
+  retiredModule(options: List<string>, kind: string): boolean {
+    let native = this.get(options, "target.native/src", "");
+    let js = this.get(options, "target.js/src", "");
+    let links = this.get(options, "table/target.native.links", "");
+    let retired = false; if (kind == "module") { retired = true; }
+    if (this.get(options, "table/target.native", "") != "") {
+      console.log("naxus.toml [target.native] src", native);
+      retired = true;
+    }
+    if (this.get(options, "table/target.js", "") != "") {
+      console.log("naxus.toml [target.js] src", js);
+      retired = true;
+    }
+    if (links != "") {
+      retired = true;
+      let prefix = "target.native.links/";
+      for (let i = 0; i < options.length(); i = i + 2) {
+        let key = options[i];
+        if (key.startsWith(prefix)) {
+          let source = key.substring(prefix.length(), key.length());
+          console.log("[target.native.links]", source, options[i + 1], "move to [libraries]", 'default = ["-l' + options[i + 1] + '"]');
+        }
+      }
+    }
+    if (retired == false) { return false; }
+    if (kind == "module") { console.log("naxus.toml type = module: declare the public module with @Module in main.nx or src/main.nx"); }
+    if (native != "") {
+      if (js != "") {
+        if (native != js) {
+          console.log("review all package targets and preserve both implementations through a common standard API");
+          return true;
+        }
+        let standard = false; if (native == ".") { standard = true; }
+        if (native == "src") { standard = true; }
+        if (standard) {
+          console.log("keep the common sources and remove [target.native] and [target.js]");
+          return true;
+        }
+      }
+    }
+    if (native != "") { console.log("move the referenced sources to the standard layout and check imports"); }
+    else { if (js != "") { console.log("move the referenced sources to the standard layout and check imports"); } }
+    return true;
+  }
+
   // Record the requested header or assignment during the same validated scan.
   parse(root: string, text: string, options: List<string>, locate: string, span: List<int>): boolean {
+    return this.scan(root, text, options, locate, span, false);
+  }
+
+  scan(root: string, text: string, options: List<string>, locate: string, span: List<int>, official: boolean): boolean {
     let source = text + this.ending.lf();
     let section = "";
+    let implementations = false;
     let start = 0;
     let quote = 0;
     let comment = -1;
@@ -312,6 +456,7 @@ class Manifest {
             if (this.section(section) == false) { return false; }
             if (this.get(options, "table/" + section, "") != "") { return false; }
             if (locate == "table/" + section) { span.add(start); span.add(i + 1); }
+            if (section.startsWith("target.")) { implementations = true; }
             options.add("table/" + section);
             options.add("yes");
           } else {
@@ -334,26 +479,40 @@ class Manifest {
       }
     }
     let kind = this.get(options, "/type", "");
-    if (this.application(root, options, kind) == false) { return false; }
-    if (kind == "module") {
-      if (this.get(options, "/target", "") != "") { return false; }
-    }
-    if (this.get(options, "table/target.native.links", "") != "") {
-      if (this.get(options, "target.native/src", "") == "") { return false; }
-    }
-    for (let t = 0; t < 2; t = t + 1) {
-      let table = "target.native";
-      if (t == 1) { table = "target.js"; }
-      if (this.get(options, "table/" + table, "") != "") {
-        if (kind != "module") { return false; }
-        if (this.get(options, table + "/src", "") == "") { return false; }
+    let current = this.application(root, options, kind);
+    if (kind == "module") { implementations = true; }
+    if (implementations) {
+      if (official == false) {
+        if (this.target.comparison() == false) {
+          this.retiredModule(options, kind);
+          return false;
+        }
+      }
+      if (kind == "module") {
+        if (this.get(options, "/target", "") != "") { return false; }
+      }
+      if (this.get(options, "table/target.native.links", "") != "") {
+        if (this.get(options, "table/libraries", "") != "") {
+          console.log("move [target.native.links] entries to [libraries]");
+          return false;
+        }
+        if (this.get(options, "target.native/src", "") == "") { return false; }
+      }
+      for (let t = 0; t < 2; t = t + 1) {
+        let table = "target.native";
+        if (t == 1) { table = "target.js"; }
+        if (this.get(options, "table/" + table, "") != "") {
+          if (kind != "module") { return false; }
+          if (this.get(options, table + "/src", "") == "") { return false; }
+        }
       }
     }
+    if (current == false) { return false; }
     if (this.dependencies(options) == false) { return false; }
     if (this.get(options, "/name", "") == "") { return false; }
     // A module's release version is assigned from its publication history.
     // PackageGraph still requires a complete, matching version on install.
-    if (kind != "module") { if (this.get(options, "/version", "") == "") { return false; } }
+    if (locate != "/version") { if (this.get(options, "/version", "") == "") { return false; } }
     options.add("/root");
     options.add(root);
     return true;

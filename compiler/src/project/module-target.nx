@@ -104,8 +104,7 @@ class ModuleTarget {
     if (this.info.pointsToFile(manifest) == false) { return "NX2608 missing SDK manifest " + manifest; }
     let data = new List<string> {};
     let invalid = "NX2609 invalid SDK manifest " + manifest;
-    if (this.config.read(base, data) == false) { return invalid; }
-    if (this.config.get(data, "/type", "") != "module") { return invalid; }
+    if (this.config.readImplementation(base, data) == false) { return invalid; }
     if (this.config.get(data, "/name", "") != name) { return invalid; }
     let src = this.select(base, "@naxus/" + name, this.config.get(data, "target.native/src", ""), this.config.get(data, "target.js/src", ""), ".", options);
     src = this.libraries(src, "target.native.links/", data, options);

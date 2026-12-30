@@ -1,0 +1,66 @@
+import { Files } from '@naxus/io/files';
+import { FileInfo } from '@naxus/io/file-info';
+import { Path } from '@naxus/path/path';
+import { CoffLibrary } from './coff-library.nx';
+import { NativeInputKind } from './native-input-kind.nx';
+import { NativePlan } from './native-plan.nx';
+
+// Resolve files relative to the declaring package, independently of the
+// application's working directory. Never substitute another format or path.
+class LibraryFile {
+  constructor(private files: Files, private info: FileInfo, private paths: Path, private coff: CoffLibrary) {}
+
+  candidates(root: string, name: string, matches: List<string>, depth: int): boolean {
+    if (depth > 64) { return false; }
+    let items = this.files.list(root);
+    for (let i = 0; i < items.length(); i = i + 1) {
+      let item = items[i];
+      if (item.isSymlink == false) {
+        let path = root + "/" + item.name;
+        if (item.isFile) { if (item.name == name) { matches.add(path); } }
+        if (item.isDirectory) {
+          let own = item.name.startsWith(".") == false;
+          if (item.name == "out") { own = false; }
+          if (item.name == "node_modules") { own = false; }
+          if (own) {
+            if (this.info.isMissing(path + "/naxus.toml")) {
+              if (this.candidates(path, name, matches, depth + 1) == false) { return false; }
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  resolve(base: string, name: string): string {
+    let file = base + "/" + name;
+    if (name.contains("/") == false) {
+      let matches = new List<string> {};
+      if (this.candidates(base, name, matches, 0) == false) { return ""; }
+      if (matches.length() > 1) {
+        console.log("ambiguous library", name, "use a relative path in", base + "/naxus.toml");
+        for (let i = 0; i < matches.length(); i = i + 1) { console.log(matches[i]); }
+        return "";
+      }
+      if (matches.length() == 1) { file = matches[0]; }
+    }
+    if (this.info.pointsToFile(file)) {
+      if (this.paths.canonical(file) == file) { return file; }
+    }
+    console.log("missing or invalid library", file);
+    return "";
+  }
+
+  add(name: string, plan: NativePlan): boolean {
+    let kind = NativeInputKind.ExternalFile;
+    if (name.endsWith(".lib")) {
+      let format = this.coff.kind(name);
+      if (format == "") { console.log("invalid or unsupported COFF library", name); return false; }
+      if (format == "static") { kind = NativeInputKind.CoffStatic; }
+      else { kind = NativeInputKind.CoffImport; }
+    }
+    plan.add(kind, name);
+    return true;
+  }
+}

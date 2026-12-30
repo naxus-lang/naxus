@@ -326,11 +326,24 @@ def implementations(sdk, root):
     src = fixture(app)
     write(root / "naxus.workspace.toml", '[packages]\nshop="shop"\nleaf="leaf"\n')
     write(app / "naxus.toml", 'name="shop"\nversion="1"\n[dependencies]\nleaf="workspace:leaf"\n')
-    write(root / "leaf/naxus.toml", 'name="leaf"\nversion="1"\ntype="module"\n'
+    sdk = shutil.copytree(sdk, root / "private-sdk")
+    leaf = root / "leaf"
+    # A single ordinary module imports a standard API. Only this private SDK
+    # knows how the two implementations are laid out.
+    write(leaf / "naxus.toml", 'name="leaf"\nversion="1"\n')
+    write(leaf / "src/label.nx", """import { Backend } from '@naxus/platformtest/backend';
+class Label {
+  constructor(private backend: Backend) {}
+  text(): string { return this.backend.text(); }
+  unused(): string { return this.backend.unused(); }
+}
+""")
+    impl = sdk / "packages/@naxus/platformtest"
+    write(impl / "naxus.toml", 'name="platformtest"\nversion="1"\ntype="module"\n'
           '[target.native]\nsrc="server"\n[target.js]\nsrc="browser"\n')
-    label = 'class Label { text(): string { return "%s"; } }'
-    client = root / "leaf/browser/label.nx"
-    write(root / "leaf/server/label.nx", label % "SERVER_ONLY")
+    label = 'class Backend { text(): string { return "%s"; } unused(): string { return "PRIVATE_UNUSED"; } }'
+    client = impl / "browser/backend.nx"
+    write(impl / "server/backend.nx", label % "SERVER_ONLY")
     dependency = "import { Label as Display } from 'leaf/label';\n"
     write(src / "main.nx", dependency + """import { Shell } from './shell.nx';
 import { WebApplication } from '@naxus/app';

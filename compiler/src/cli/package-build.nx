@@ -37,13 +37,17 @@ class PackageBuild {
   }
 
   run(args: List<string>): int {
-    if (args.length() != 4) { return 2; }
+    if (args.length() != 4) {
+      if (args.length() != 5) { return 2; }
+      if (args[4] != "public") { return 2; }
+    }
     let stage = args[1];
     let root = stage + "/project";
     let dir = stage + "/result";
     let options = new List<string> {};
     if (this.config.read(root, options) == false) { return 1; }
     if (this.publication.supported(options) == false) { return 1; }
+    if (args.length() == 5) { options.add("/public-package"); options.add("yes"); }
     if (this.info.isMissing(dir) == false) { return 1; }
     if (this.info.isMissing(stage + "/build") == false) { return 1; }
     let request = this.publication.request(stage, args[2], args[3], options);

@@ -10,6 +10,25 @@ from scripts.compatibility.compat import compare, diagnostics, measure, regressi
 
 
 class Compatibility(unittest.TestCase):
+    def test_desktop_edit_requires_complete_inputs_and_verified_ir(self):
+        name = "fixtures/desktop-edit"
+        with TemporaryDirectory() as tmp:
+            entry = next(p for key, p in compat.cases(Path(tmp)) if key == name)
+            for unit in ("naxus.toml", "transfer.nx"):
+                self.assertEqual((entry.parent / unit).read_bytes(),
+                                 (compat.ROOT / "examples/text-editor" / unit).read_bytes())
+            legacy = {"accepted": False, "diagnostics": ["$DIR/note-component.nx", "10", "7", "("]}
+            valid = {"accepted": True}
+            with patch.object(compat, "measure", side_effect=[legacy, valid, valid, valid]):
+                result = compat.survey(name, entry, Path(tmp), Path(tmp))
+            self.assertEqual(result["reference"], "stage1")
+            self.assertEqual(result["status"], {"debug": "compile-match", "release": "compile-match"})
+            with patch.object(compat, "measure", return_value=valid):
+                with self.assertRaisesRegex(AssertionError, "unexpected Rust result"):
+                    compat.survey(name, entry, Path(tmp), Path(tmp))
+            for state in ("invalid-ir", "diagnostic-diff", "reject-match", "over-reject"):
+                self.assertTrue(regression(name, state))
+
     def test_text_readers_use_the_same_private_package(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

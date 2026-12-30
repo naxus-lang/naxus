@@ -131,7 +131,7 @@ def workspace(binary, root, order, target):
         denied = record(app, 4, CLI)
         issue, = denied
         prefix = CLI[:CLI.rindex("HttpServer")]
-        assert issue["message"] == "@Available: unavailable dependency Cli -> @naxus/http/HttpServer", issue
+        assert issue["message"] == UNAVAILABLE, issue
         assert issue["severity"] == 1 and issue["range"] == dict(
             start=position(prefix), end=position(prefix + "H")), issue
         assert app.read_text() == BAD
@@ -171,7 +171,8 @@ def isolation(sdk, root):
           "public type availability, diagnostics and reopen OK")
 
 
-UNAVAILABLE = "@Available: unavailable dependency Cli -> @naxus/http/HttpServer"
+UNAVAILABLE = ("@Available: unavailable dependency Cli -> @naxus/http/HttpServer"
+               " (requires @ApiApplication)")
 
 
 def check(sdk, file, denied_at=None):

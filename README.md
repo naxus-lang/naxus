@@ -49,6 +49,10 @@ python3 -B compiler/scripts/bootstrap/test-analysis.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-generation.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-desktop-structure.py
 python3 -B compiler/scripts/bootstrap/test-desktop-native.py "$DEST"  # macOS workspace SDK
+python3 -B compiler/scripts/bootstrap/test-private-libraries.py "$DEST"  # local registry and relocated libraries
+python3 -B compiler/scripts/bootstrap/test-tailwind.py "$DEST" --reject-only  # no download
+# To test CSS generation, pass the official Tailwind CLI v4.3.5 for macOS arm64.
+# python3 -B compiler/scripts/bootstrap/test-tailwind.py "$DEST" /path/to/tailwindcss-macos-arm64
 python3 -B compiler/scripts/bootstrap/test-js.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-templates.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$PROBES"

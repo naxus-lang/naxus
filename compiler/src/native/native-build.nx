@@ -45,9 +45,11 @@ class NativeBuild {
     let usage = new NativeUsage { features: new List<NativeNeed> {}, packages: new List<string> {}, libraries: new List<NativeInput> {} };
     if (this.selection.collect(values, options, dependencies, usage) == false) { return ""; }
     let objects = new List<string> {};
-    if (this.selection.objects(usage, dependencies, edges, objects) == false) { return ""; }
+    let attached = new List<string> {};
+    if (this.selection.objects(usage, dependencies, edges, objects, attached) == false) { return ""; }
     if (this.runtime.select(root, level, usage, plan) == false) { return ""; }
     for (let i = 0; i < objects.length(); i = i + 1) { plan.add(NativeInputKind.Object, objects[i]); }
+    for (let k = 0; k < attached.length(); k = k + 1) { plan.add(NativeInputKind.AttachedLibrary, attached[k]); }
     for (let j = 0; j < usage.count(); j = j + 1) {
       let input = usage.input(j);
       if (input.kind == NativeInputKind.ExternalFile) {

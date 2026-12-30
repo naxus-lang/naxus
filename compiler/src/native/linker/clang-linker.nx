@@ -1,3 +1,4 @@
+import { LibrarySymbols } from './library-symbols.nx';
 import { NativePlan } from './native-plan.nx';
 import { NativeInputKind } from './native-input-kind.nx';
 import { Jobs } from '@naxus/process/jobs';
@@ -7,7 +8,7 @@ import { Numbers } from 'tooling';
 import { LlvmBackend } from '../llvm/llvm-backend.nx';
 
 class ClangLinker {
-  constructor(private jobs: Jobs, private env: Environment,
+  constructor(private symbols: LibrarySymbols, private jobs: Jobs, private env: Environment,
               private streams: StandardStreams, private numbers: Numbers, private llvm: LlvmBackend) {}
 
   check(sdk: string): int {
@@ -28,6 +29,28 @@ class ClangLinker {
     return false;
   }
 
+  // Only the final link is an application product. The temporary link
+  // never runs and must already satisfy all external references.
+  finalInputs(args: List<string>, plan: NativePlan, program: string, keep: List<string>): boolean {
+    let names = new List<string> {};
+    let imports = this.symbols.symbols(program, "-uj");
+    if (imports == "") { return false; }
+    this.symbols.imports(imports, names);
+    for (let i = 0; i < args.length(); i = i + 1) {
+      let retain = true;
+      if (args[i].endsWith(".dylib")) {
+        for (let k = 0; k < plan.count(); k = k + 1) {
+          let item = plan.item(k);
+          if (item.kind == NativeInputKind.AttachedLibrary) {
+            if (item.value == args[i]) { retain = this.symbols.needed(item.value, names); }
+          }
+        }
+      }
+      if (retain) { keep.add(args[i]); }
+    }
+    return keep.length() < args.length();
+  }
+
   link(objectPath: string, dir: string, level: int, plan: NativePlan): int {
     if (level < 0) { return 1; }
     if (level > 3) { return 1; }
@@ -37,7 +60,19 @@ class ClangLinker {
     args.add("/usr/bin/clang");
     args.add("-O" + this.numbers.decimal(level));
     args.add("-Wl,-reproducible");
-    if (level >= 2) { args.add("-Wl,-dead_strip"); }
+    // An installed object implements all public methods, including methods
+    // this program never calls. Let ld retain the actual closure in both
+    // profiles, including references introduced by archive members.
+    let attached = false;
+    let shared = false;
+    for (let k = 0; k < plan.count(); k = k + 1) {
+      if (plan.item(k).kind == NativeInputKind.AttachedLibrary) {
+        attached = true;
+        if (plan.item(k).value.endsWith(".dylib")) { shared = true; }
+      }
+    }
+    if (attached) { args.add("-Wl,-dead_strip,-dead_strip_dylibs"); }
+    else { if (level >= 2) { args.add("-Wl,-dead_strip"); } }
     args.add(objectPath);
     for (let i = 0; i < plan.count(); i = i + 1) {
       let item = plan.item(i);
@@ -57,11 +92,24 @@ class ClangLinker {
     }
     args.add("-o");
     args.add(dir + "/naxus");
+    let execute = true;
+    if (shared) {
+      let first = this.jobs.execute(args, "");
+      if (first != 0) { return first; }
+      let pruned = new List<string> {};
+      if (this.finalInputs(args, plan, dir + "/naxus", pruned)) { return this.finish(pruned, true, plan); }
+      execute = false;
+    }
+    return this.finish(args, execute, plan);
+  }
+
+  finish(args: List<string>, execute: boolean, plan: NativePlan): int {
     if (this.env.defined("NAXUS_BOOTSTRAP_TRACE") == 1) {
       let trace = "link";
       for (let i = 0; i < args.length(); i = i + 1) { trace = trace + this.streams.ascii(9) + args[i]; }
       this.streams.write(trace + this.streams.ascii(10), 2);
     }
+    if (execute == false) { return 0; }
     let status = this.jobs.execute(args, "");
     if (status != 0) {
       for (let j = 0; j < plan.count(); j = j + 1) {

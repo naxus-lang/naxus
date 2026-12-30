@@ -2,6 +2,7 @@ import { SourceMap } from './text/source-map.nx';
 import { Positions } from './text/positions.nx';
 import { Symbol } from './text/symbol.nx';
 import { PackageFiles } from './project/package-files.nx';
+import { NativeAttachment } from './project/native-attachment.nx';
 import { Publication } from './project/publication.nx';
 import { Module } from '@naxus/app';
 import { Manifest } from './project/manifest.nx';
@@ -21,7 +22,7 @@ import { JsonFields } from './text/json-fields.nx';
 
 @Module({
   exports: [
-    Manifest, PackageGraph, PackageStore, PackageFiles, Publication, DefinitionFormat, Workspace, Versions,
+    Manifest, PackageGraph, PackageStore, PackageFiles, Publication, NativeAttachment, DefinitionFormat, Workspace, Versions,
     ResolvedDependency, DependencySnapshot, ResolvedEdge,
     Errors, SyntaxError,
     Numbers, JsLiteral, JsonFields, SourceMap, Positions, Symbol

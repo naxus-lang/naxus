@@ -118,7 +118,13 @@ for mode in debug release; do
     for dir in unused normal failure api; do
         build "$dir" ${flags[@]+"${flags[@]}"}
         if [[ $dir == unused ]]; then
-            if grep -q -- '-lcrypto' "$work/$dir.trace"; then exit 1; fi
+            # A linker flag alone does not establish the executable's actual
+            # load commands. Check both the plan and the Mach-O artifact.
+            otool -L "$work/unused/out/$mode/unused" > "$work/unused.libs"
+            if grep -- '-lcrypto' "$work/$dir.trace" || grep -F 'libcrypto.' "$work/unused.libs"; then
+                echo "Unexpected libcrypto dependency for an unused import" >&2
+                exit 1
+            fi
         else
             grep -q -- '-lcrypto' "$work/$dir.trace"
         fi

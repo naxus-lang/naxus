@@ -26,6 +26,29 @@ __attribute__((constructor)) static void check_views(void) {
     assert(!verify_views(VIEW("\xe0\x80\xaf"), VIEW("���")));
     assert(!verify_views(VIEW("\xf4\x90\x80\x80"), VIEW("����")));
     assert(!verify_views(VIEW("\xf4\x8f\xbf\xbf"), VIEW("\xf4\x8f\xbf\xbf")));
+    // Identical trailing continuation bytes can straddle the key boundary.
+    assert(!verify_views(VIEW("a𐐀"), VIEW("\x90\x90\x80")));
+    assert(!verify_views(VIEW("\xc2\x80"), VIEW("\x80")));
+    assert(!verify_views(VIEW("\xc2\x80"), VIEW("\xc3\x80")));
+    assert(!verify_views(VIEW("\xe1\x80\x80"), VIEW("\xe2\x80\x80")));
+    assert(!verify_views(VIEW("\xf0\x90\x80\x80"), VIEW("\xf1\x90\x80\x80")));
+    assert(!verify_views(VIEW("a\xff日\xf0\x80"), VIEW("��")));
+    assert(!verify_views(VIEW("a日��"), VIEW("\xf0\x80")));
+    assert(!verify_views(VIEW("a\x80\x80\x80\x80"), VIEW("\x80\x80\x80\x80")));
+    // The first equal scalar can have different input widths. Exercise
+    // both sides of the small-key limit, a failed first hit and NUL.
+    assert(!verify_views(VIEW("x\xffq\xff\0日z"), VIEW("�\0日z")));
+    assert(!verify_views(VIEW("x�q�\0日z"), VIEW("\xff\0日z")));
+    assert(!verify_views(VIEW("x\xffq\xff\0日zz"), VIEW("�\0日zz")));
+    assert(!verify_views(VIEW("𐐀aaa𐐀aaaa"), VIEW("𐐀aaaa")));
+    assert(!verify_views(VIEW("aaaaaaaaaaaaz"), VIEW("aaaaaaaz")));
+    assert(!verify_views(VIEW("aaaaaaaaaaaaz"), VIEW("aaaaaaaaz")));
+    assert(!verify_views(VIEW("aaaaaaz"), VIEW("aaaaaaaz")));
+    assert(!verify_views(VIEW("àààààààé"), VIEW("àààé")));
+    assert(!verify_views(VIEW("àààààààé"), VIEW("àààè")));
+    assert(!verify_views(VIEW("!a\xff" "bcd"), VIEW("a\0bcd")));
+    assert(!verify_views(VIEW("\0a\0\0b"), VIEW("\0\0b")));
+    assert(!verify_views(VIEW("\x80" "01234567"), VIEW("01234567")));
     char sequence[] = "A𐐀z";
     for (int i = 1; i <= 4; ++i) {
         for (int byte = 0; byte < 256; ++byte) {
@@ -35,6 +58,10 @@ __attribute__((constructor)) static void check_views(void) {
             if (result) fprintf(stderr, "byte %d at %d failed check %d\n", byte, i, result);
             assert(!result);
             assert(!verify_views(&truncated, VIEW("�")));
+            // One suffix may start inside a valid scalar in the other view.
+            NaxusString body = {sequence + 1, 4}, suffix = {sequence + i, 5 - i};
+            assert(!verify_views(&body, &suffix));
+            assert(!verify_views(&suffix, &body));
             assert(live == before);
         }
         sequence[i] = "A𐐀z"[i];

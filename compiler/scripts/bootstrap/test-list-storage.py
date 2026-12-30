@@ -6,9 +6,24 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from list_member import CC, ROOT, member, prepare
+from list_member import CC, READ, UNITS, ROOT, member, prepare
 
 MODES = (("debug", "-O0", ()), ("release", "-O2", ("--release",)))
+ROWS = """read(x: int): int {
+    let rows = new List<int> {};
+    for (let i = 0; i < x; i = i + 1) { rows.add(i); }
+    return rows[x - 1];
+}"""
+METHODS = {
+    "dead-rows": ROWS,
+    "dead-parameter": "read(rows: List<int>, i: int): int { return rows[i]; }",
+    "dead-strings": """read(x: string): string {
+        let rows = new List<string> {};
+        rows.add(x);
+        return rows[0];
+    }""",
+    "live-rows": ROWS,
+}
 CASES = {
     "widths": ("""
         let small = new List<int> {};
@@ -30,6 +45,10 @@ CASES = {
     "empty": ("", ""),
     "text": ('console.log("空".length());', "1\n"),
     "dead": ("if (false) { let xs = new List<int> {}; xs.add(42); }", ""),
+    "dead-rows": ("", ""),
+    "dead-parameter": ("", ""),
+    "dead-strings": ("", ""),
+    "live-rows": ("console.log(this.read(65));", "64\n"),
 }
 
 
@@ -39,35 +58,77 @@ def run(cwd, *args, env=None):
     return p
 
 
-def boundary(sdk, work, candidate):
+def read_unit(work, archive, mode):
+    # Standalone C SDKs predate the split. Require the isolated member
+    # explicitly for development builds, and audit it whenever present.
+    names = run(work, "/usr/bin/ar", "t", archive).stdout.splitlines()
+    if "list-read.o" not in names:
+        assert "--development" not in sys.argv
+        return
+    assert names.count("list-read.o") == names.count("list.o") == 1
+    objects = [key + ".o" for key in UNITS]
+    assert all(names.count(name) == 1 for name in objects)
+    run(work, "/usr/bin/ar", "x", archive, *objects, "list.o")
+    remaining = run(work, "nm", "-gUj", "list.o").stdout.splitlines()
+    for key, symbol in UNITS.items():
+        assert run(work, "nm", "-gUj", key + ".o").stdout.splitlines() == ["_" + symbol]
+        imports = set(run(work, "nm", "-uj", key + ".o").stdout.splitlines())
+        if key == "list-replace":
+            assert imports <= {"_malloc", "_aligned_alloc", "_free", "_memcpy", "_memmove"}
+        else:
+            assert not imports
+        assert "_" + symbol not in remaining
+    # With no dead stripping, referencing only the borrow must not pull
+    # in List creation, destruction, string conversion or allocation.
+    (work / "borrow.c").write_text(
+        "extern void *naxus_list_ptr_get(void *, long long);\n"
+        "int main(void) { return naxus_list_ptr_get(0, 0) != 0; }\n")
+    binary = mode + "-borrow"
+    run(work, CC, "borrow.c", archive, "-o", binary)
+    run(work, work / binary)
+    assert run(work, "nm", "-gUj", binary).stdout.splitlines().count("_" + READ) == 1
+    assert run(work, "nm", binary).stdout.count("_naxus_") == 1
+
+
+def boundary(sdk, work, implementation):
     work.mkdir()
     runtime = sdk / "runtime"
-    source = runtime / "naxus_list.c"
-    if candidate:
-        source = member(sdk, work / "tracked", tracked=True)
+    sources = [runtime / "naxus_list.c"]
+    if implementation != "C":
+        selection = set(UNITS.values()) if implementation == "development" else None
+        source = member(sdk, work / "tracked", tracked=True, public=selection)
         # As in test-allocators.py, ask clang to instrument IR loads as well.
         ir = re.sub(r"^(define [^\n]*?) \{$", r"\1 sanitize_address {", source.read_text(), flags=re.M)
         assert "sanitize_address" in ir
         source.write_text(ir)
+        if selection:
+            sources.extend(["-DNAXUS_STANDARD_LIST_ROWS", source])
+        else:
+            sources = [source]
     profiles = []
     for mode, opt, _ in MODES:
         exe = work / mode
         common = [CC, "-I", runtime, opt, "-Wno-override-module", "-fsanitize=address,undefined",
                   "-fno-sanitize-recover=all"]
         archive = sdk / "lib" / ("libnaxus_core" + ("_debug" if mode == "debug" else "") + ".a")
+        read_unit(work, archive, mode)
         run(ROOT, *common, "scripts/bootstrap/list-failure.c", archive, "-o", exe)
         run(work, exe)
+        run(ROOT, *common, "scripts/bootstrap/list-abi.c", archive, "-o", exe)
+        assert run(work, exe).stdout == "ok\n"
         run(ROOT, *common, "-DNX_ALLOC_PROFILE", "-include", "scripts/track-alloc.h",
-            "scripts/track-alloc.c", "scripts/bootstrap/list-abi.c", source,
+            "scripts/track-alloc.c", "scripts/bootstrap/list-abi.c", *sources,
             runtime / "naxus_rt.c", "-o", exe)
         env = os.environ.copy()
         env.pop("NX_FAIL_AT", None)
+        scan = run(work, exe, "scan", env=env)
+        assert not scan.stdout and scan.stderr.endswith("remaining=0 live=0\n"), scan
         for args in ([], ["inject"]):
             p = run(work, exe, *args, env=env)
             assert p.stdout == ("" if args else "ok\n") and p.stderr.endswith("remaining=0 live=0\n"), p
-            print(mode, "Naxus" if candidate else "C", args, p.stderr.strip(), flush=True)
+            print(mode, implementation, args, p.stderr.strip(), flush=True)
         count = int(re.search(r"allocations=(\d+)", p.stderr)[1])
-        assert count >= 12
+        assert count >= 20  # Includes packed and individually owned row reservations.
         profiles.append(p.stderr)
         for at in range(1, count + 1):
             failed = run(work, exe, "inject", env={**env, "NX_FAIL_AT": str(at)})
@@ -82,7 +143,7 @@ def clients(sdk, work):
     records = {}
     for mode, _, flags in MODES:
         for label, (body, expected) in CASES.items():
-            entry.write_text("class App { run() { " + body + " return 0.0; } }")
+            entry.write_text("class App { " + METHODS.get(label, "") + " run() { " + body + " return 0.0; } }")
             out = work / (mode + "-" + label)
             run(work, sdk / "bin/naxus-compiler", "build", entry, sdk, out, *flags)
             ir = (out / "main.ll").read_bytes()
@@ -96,7 +157,11 @@ def clients(sdk, work):
                 assert symbols.count(" T _naxus_list_value_push\n") == 1
             elif label == "borrow":
                 assert symbols.count(" T _naxus_list_string_push\n") == 1
+            elif label == "live-rows":
+                assert b"@App.read" in ir and b"@naxus_list_ptr_get(" in ir
+                assert symbols.count(" T _naxus_list_ptr_get\n") == 1
             else:
+                assert b"@App.read" not in ir
                 assert b"@naxus_list_" not in ir and "naxus_list_" not in symbols
                 records[mode, label, "unused"] = exe.read_bytes()
             records[mode, label] = ir, deps
@@ -121,7 +186,9 @@ def stages(sdk, work):
 
 def test(sdk, work):
     trial = prepare(sdk, work)
-    assert boundary(sdk, work / "reference", False) == boundary(trial, work / "candidate", True)
+    reference = boundary(sdk, work / "reference", "C")
+    assert reference == boundary(sdk, work / "development", "development")
+    assert reference == boundary(trial, work / "candidate", "Naxus")
     assert clients(sdk, work / "client-before") == clients(trial, work / "client-after")
     print("List layouts, lifetime, failure sweep, client IR and unused controls passed")
     if "--self-build" in sys.argv:

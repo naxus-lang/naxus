@@ -9,6 +9,9 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "standard/list"
 CC = "/usr/bin/clang"
+READ = "naxus_list_ptr_get"
+UNITS = {"list-read": READ, "list-length": "naxus_list_ptr_len",
+         "list-replace": "naxus_list_ptr_replace"}
 
 # C ABI only. The first character is the result. Trailing arguments not
 # present on the Naxus side are reserved layout or clone callback slots.
@@ -74,18 +77,20 @@ def bridge(name, signature, method, count, owner="ListStorage"):
     return "\n".join(lines + ["}"])
 
 
-def checked(sdk, work):
+def checked(work, compiler, source, public):
     packages = work / "packages"
-    shutil.copytree(SOURCE, packages / "@naxus/list", ignore=shutil.ignore_patterns("*.c"))
-    shutil.copy2(ROOT / "src/standard/list-buffer.nx", packages / "@naxus/list")
-    methods = sorted({(m, n) for _, _, m, n in exports()})
+    shutil.copytree(source, packages / "@naxus/list", ignore=shutil.ignore_patterns("*.c"))
+    if source == SOURCE:
+        shutil.copy2(ROOT / "src/standard/list-buffer.nx", packages / "@naxus/list")
+    bindings = [item for item in exports() if item[0] in public]
+    methods = sorted({(m, n) for _, _, m, n in bindings})
     calls = [f"this.storage.{m}({', '.join(['u64(0)'] * n)});" for m, n in methods]
     entry = work / "main.nx"
     entry.write_text("import { ListStorage } from '@naxus/list/list-storage';\n"
                      "class App { constructor(private storage: ListStorage) {} run() {\n"
                      + "\n".join(calls) + "\nreturn 0.0; } }\n")
     path = work / "checked.ll"
-    subprocess.run([sdk / "bin/naxus-compiler", "compile", entry, packages, path], check=True, cwd=work)
+    subprocess.run([compiler, "compile", entry, packages, path], check=True, cwd=work)
     ir = path.read_text()
     assert "@naxus_list_" not in ir and "@naxus_map_" not in ir
     assert ir.count("define i32 @main(") == 1
@@ -96,7 +101,7 @@ def checked(sdk, work):
         if name.startswith("ListStorage."):
             graph[name] = re.findall(r'call [^ ]+ @([^ (]+)\(', fn)
             assert fn.count("call ") == len(graph[name]) and "invoke " not in fn
-    allowed = set(re.findall(r'function (\w+)\(', (SOURCE / "memory-ffi.nx").read_text()))
+    allowed = set(re.findall(r'function (\w+)\(', (source / "memory-ffi.nx").read_text()))
     visited = set()
 
     def visit(name, stack):
@@ -111,20 +116,24 @@ def checked(sdk, work):
         visit("ListStorage." + method + "$" + ".u64" * count, [])
     assert visited == set(graph)
     module = work / "bridge.ll"
-    module.write_text(ir + "\n" + "\n".join(bridge(*args) for args in exports()))
+    module.write_text(ir + "\n" + "\n".join(bridge(*args) for args in bindings))
     return module
 
 
-def member(sdk, work, tracked=False):
+def member(sdk, work, tracked=False, *, compiler=None, source=SOURCE, public=None):
     work.mkdir()
-    module = checked(sdk, work)
+    if public is None:
+        public = {name for name, *_ in exports()}
+    module = checked(work, compiler or sdk / "bin/naxus-compiler", source, public)
     raw = work / "raw.ll"
     linked = work / "linked.bc"
     output = work / "list.ll"
     flags = ["-include", ROOT / "scripts/track-alloc.h"] if tracked else []
     sysroot = subprocess.check_output(["xcrun", "--show-sdk-path"], text=True).strip()
-    subprocess.run(["clang", "-isysroot", sysroot, "-I", sdk / "runtime", *flags, "-O0",
-                    "-mcpu=generic", "-Xclang", "-disable-O0-optnone", "-emit-llvm", "-S", SOURCE / "raw-memory.c",
+    # Emit unoptimized input without clang's explicit -O0 noinline markers
+    # on the header's inline allocation and release functions.
+    subprocess.run(["clang", "-isysroot", sysroot, "-I", sdk / "runtime", *flags, "-O1",
+                    "-mcpu=generic", "-Xclang", "-disable-llvm-passes", "-emit-llvm", "-S", source / "raw-memory.c",
                     "-o", raw], check=True)
     # Use the host's actual layout when linking the target-neutral compiler IR.
     target = [s for s in raw.read_text().splitlines() if s.startswith("target ")]
@@ -132,11 +141,10 @@ def member(sdk, work, tracked=False):
     assert len(target) == 2 and "target datalayout" not in ir and "target triple" not in ir
     module.write_text("\n".join([*target, ir]))
     subprocess.run(["llvm-link", raw, module, "-o", linked], check=True)
-    public = {name for name, *_ in exports()}
     # Drop the artificial entry and internalize the byte operations. Expose
     # only the existing ABI. Promote local variables and fold constant offsets
     # before the final Debug or Release code generation, with no IR patching.
-    subprocess.run(["opt", *storage_lowering(public),
+    subprocess.run(["opt", *list_lowering(public),
                     "-S", linked, "-o", output], check=True)
     ir = output.read_text()
     assert "@main(" not in ir and "@naxus_map_" not in ir
@@ -163,24 +171,70 @@ def storage_lowering(public):
     return args
 
 
+def list_lowering(public):
+    args = storage_lowering(public)
+    # Like grow_int_push and grow_ptr_push in the reference, keep the
+    # allocator off the stack of a successful append with spare capacity.
+    args[0] = args[0].replace("-passes=", "-passes=forceattrs,")
+    args.append("-force-attribute=ListStorage.growAndAppend$.u64.u64.u64:noinline")
+    # Give inline header helpers the same treatment as raw-memory.c.
+    for name in ("nx_zero", "nx_storage", "nx_valid_alignment", "nx_release"):
+        args.append("-force-attribute=" + name + ":alwaysinline")
+    return args
+
+
+def development_units(sdk, work, *, compiler=None, source=SOURCE):
+    # Check and optimize the methods together. Split the resulting module
+    # before code generation so even a Debug link extracts only used operations.
+    unit = member(sdk, work, compiler=compiler, source=source, public=set(UNITS.values()))
+    paths = {}
+    for key, symbol in UNITS.items():
+        path = work / (key + ".ll")
+        subprocess.run(["opt", "-passes=internalize,globaldce,verify",
+                        "-internalize-public-api-list=" + symbol, "-S", unit, "-o", path], check=True)
+        ir = path.read_text()
+        assert set(re.findall(r'define [^@]*@(naxus_list_\w+)\(', ir)) == {symbol}
+        if key != "list-replace":
+            # Read-only units depend on neither the heap nor other operations.
+            assert ir.count("define ") == 1
+            body = ir.split("define ")[1].split("}")[0]
+            assert not re.search(r"\b(call|invoke|store|atomicrmw|cmpxchg)\b", body)
+        paths[key + ".ll"] = path
+    return paths
+
+
 def prepare(sdk, work):
     trial = work / "trial"
     shutil.copytree(sdk, trial)
-    unit = member(sdk, work / "member")
+    public = {name for name, *_ in exports()} - set(UNITS.values())
+    # The packaged SDK uses a single C member. For that input only,
+    # reproduce the development split inside the disposable trial.
+    split = "list-read.o" in subprocess.check_output(
+        ["/usr/bin/ar", "t", sdk / "lib/libnaxus_core.a"], text=True).splitlines()
+    if not split:
+        read = development_units(sdk, work / "read")
+    unit = member(sdk, work / "member", public=public)
     for suffix, opt in (("_debug", "-O0"), ("", "-O2")):
         archive = trial / "lib" / f"libnaxus_core{suffix}.a"
         obj = work / "list.o"
         subprocess.run([CC, "-Wno-override-module", opt, "-c", unit, "-o", obj], check=True)
         symbols = subprocess.check_output(["nm", "-gUj", obj], text=True).splitlines()
-        assert sorted(symbols) == sorted("_" + n for n, *_ in exports())
+        assert sorted(symbols) == sorted("_" + n for n in public)
         imports = subprocess.check_output(["nm", "-uj", obj], text=True)
         assert "naxus_list_" not in imports and "naxus_map_" not in imports
-        subprocess.run(["/usr/bin/ar", "rcs", archive, obj], check=True,
-                       env={**os.environ, "ZERO_AR_DATE": "1"})
         original = sdk / "lib" / archive.name
         before = subprocess.check_output(["/usr/bin/ar", "t", original]).splitlines()
         assert before.count(b"list.o") == 1
-        assert subprocess.check_output(["/usr/bin/ar", "t", archive]).splitlines() == before
+        assert all(before.count((key + ".o").encode()) == int(split) for key in UNITS)
+        objects = [obj]
+        if not split:
+            for source in read.values():
+                objects.append(work / (source.stem + ".o"))
+                subprocess.run([CC, "-Wno-override-module", opt, "-c", source, "-o", objects[-1]], check=True)
+        subprocess.run(["/usr/bin/ar", "rcs", archive, *objects], check=True,
+                       env={**os.environ, "ZERO_AR_DATE": "1"})
+        expected_names = before + [item.name.encode() for item in objects[1:]]
+        assert subprocess.check_output(["/usr/bin/ar", "t", archive]).splitlines() == expected_names
         # The archive index records offsets and is rebuilt by ar.
         for filename in before:
             if filename != b"list.o" and not filename.startswith(b"__.SYMDEF"):

@@ -49,6 +49,9 @@ class NativeReachability {
       if (values[i].op.startsWith("native:nx_sys_")) { return true; }
       if (values[i].op == "native:nx_path_kind") { return true; }
       if (values[i].op.startsWith("native:nx_sha256_")) { return true; }
+      // A method borrowing a List parameter can pull in the runtime
+      // without constructing a List of its own.
+      if (values[i].typeName.startsWith("List:")) { return true; }
       if (values[i].op.startsWith("library:")) { return true; }
       // Decimal is a separate archive member, including in Debug.
       // Drop unused callers after all methods have been type checked.

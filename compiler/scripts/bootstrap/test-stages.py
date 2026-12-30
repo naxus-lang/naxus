@@ -52,7 +52,9 @@ def snapshot(work):
     # the SDK inputs. Do not install raw address operations as a public package.
     shutil.copytree(ROOT / "standard/decimal", work / "standard/decimal")
     (work / "standard/list").mkdir()
-    for name in ("memory-ffi.nx", "raw-memory.c"):
+    shutil.copyfile(work / "naxus-compiler/src/standard/list-buffer.nx",
+                    work / "standard/list/list-buffer.nx")
+    for name in ("naxus.toml", "list-storage.nx", "memory-ffi.nx", "raw-memory.c"):
         shutil.copyfile(ROOT / "standard/list" / name, work / "standard/list" / name)
     shutil.copytree(ROOT / "standard/map", work / "standard/map")
     return sdk

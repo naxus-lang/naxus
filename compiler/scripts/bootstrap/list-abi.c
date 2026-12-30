@@ -272,6 +272,46 @@ static void scalars(void) {
     naxus_list_f64_free(f); naxus_list_f64_free(fc);
 }
 
+// Allocate exactly n slots so that reading a whole group past a short
+// tail is visible to ASan. A second match distinguishes first from last.
+static void scan(void) {
+    const Wide needle = LLONG_MIN + 7;
+    for (int n = 0; n <= 17; ++n) {
+        for (int first = 0; first <= n; ++first) {
+            Wide expected[17];
+            void *xs = naxus_list_int_in(NULL, n, 0, 0);
+            void *flags = naxus_list_bool_in(NULL, n, 0, 0);
+            void *floats = naxus_list_f64_in(NULL, n, 0, 0);
+            assert(xs && flags && floats);
+            for (int i = 0; i < n; ++i) {
+                expected[i] = i == first || i == first + 2 ? needle : i;
+                assert(naxus_list_int_push(xs, expected[i]));
+                assert(naxus_list_bool_push(flags, expected[i] == needle));
+                assert(naxus_list_f64_push(floats, expected[i] == needle ? -0.0 : i + 1.0));
+            }
+            assert(naxus_list_int_remove(xs, needle) == (first < n));
+            assert(naxus_list_bool_remove(flags, 1) == (first < n));
+            assert(!naxus_list_f64_remove(floats, NAN));
+            assert(naxus_list_f64_remove(floats, 0.0) == (first < n));
+            int left = n - (first < n);
+            assert(naxus_list_int_len(xs) == left);
+            assert(naxus_list_bool_len(flags) == left);
+            assert(naxus_list_f64_len(floats) == left);
+            for (int i = 0; i < left; ++i) {
+                Wide item = expected[i + (i >= first)];
+                char flag;
+                double f;
+                assert(naxus_list_int_get(xs, i) == item);
+                assert(naxus_list_bool_get(flags, i, &flag) && flag == (item == needle));
+                assert(naxus_list_f64_get(floats, i, &f) && f == (item == needle ? 0.0 : item + 1.0));
+            }
+            naxus_list_int_free(xs);
+            naxus_list_bool_free(flags);
+            naxus_list_f64_free(floats);
+        }
+    }
+}
+
 static void strings(void) {
     void *p = naxus_list_string_in(NULL, 1, 0, 0);
     Text a = {"日本", 6}, b = {"tail", 4};
@@ -312,6 +352,14 @@ static void failures(void) {
         goto cleanup;
     }
     assert(*(uint64_t *)naxus_list_ptr_get(rows, 1) == 42);
+    prior = naxus_list_ptr_get(rows, 0);
+    if (!naxus_list_ptr_reserve(rows, 19, 8, 8)) {
+        assert(header(rows).capacity == 2 && header(rows).length == 2);
+        assert(naxus_list_ptr_get(rows, 0) == prior && *(uint64_t *)prior == value);
+        goto cleanup;
+    }
+    assert(header(rows).capacity == 19 && naxus_list_ptr_len(rows) == 2);
+    assert(*(uint64_t *)naxus_list_ptr_get(rows, 1) == value);
     if (!naxus_list_string_push_cstr(strings, "kept")) {
         assert(!naxus_list_string_len(strings));
         goto cleanup;
@@ -356,6 +404,13 @@ static void failures(void) {
         goto cleanup;
     }
     assert(naxus_list_ptr_get(boxes, 1) != borrow);
+    if (!naxus_list_ptr_reserve(boxes, 19, 8, 8)) {
+        assert(header(boxes).capacity == 2 && header(boxes).length == 2);
+        assert(naxus_list_ptr_get(boxes, 0) == borrow && *(uint64_t *)borrow == value);
+        goto cleanup;
+    }
+    assert(header(boxes).capacity == 19 && naxus_list_ptr_len(boxes) == 2);
+    assert(header(boxes).stride == 0 && naxus_list_ptr_get(boxes, 0) == borrow);
     assert(!getenv("NX_FAIL_AT"));
 cleanup:
     naxus_list_ptr_free(boxes, NULL);
@@ -364,6 +419,10 @@ cleanup:
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "scan")) {
+        scan();
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "inject")) {
         failures();
         return 0;

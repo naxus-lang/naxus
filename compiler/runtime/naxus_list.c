@@ -324,6 +324,9 @@ static void *owned_row(NaxusListPtr *l, size_t i) {
     return memcpy(row, l->data + i * l->stride, l->stride);
 }
 
+// The development SDK supplies the checked ListBuffer operations in
+// separate archive members. Standalone builds keep their C definitions.
+#ifndef NAXUS_STANDARD_LIST_ROWS
 long long naxus_list_ptr_len(void *list) {
     NaxusListPtr *l = (NaxusListPtr *)list;
     if (l == NULL) {
@@ -340,6 +343,7 @@ void *naxus_list_ptr_get(void *list, long long index) {
     if (l->stride) return l->data + (size_t)index * l->stride;
     return l->items[(size_t)index];
 }
+#endif
 
 typedef struct NaxusString {
     const char *data;
@@ -665,6 +669,7 @@ void *naxus_list_ptr_pop(void *list) {
     return row;
 }
 
+#ifndef NAXUS_STANDARD_LIST_ROWS
 void *naxus_list_ptr_replace(void *list, long long index, void *ptr) {
     NaxusListPtr *l = list;
     void *old;
@@ -681,6 +686,7 @@ void *naxus_list_ptr_replace(void *list, long long index, void *ptr) {
     l->items[(size_t)index] = ptr;
     return old;
 }
+#endif
 
 static void ptr_remove_at(NaxusListPtr *l, size_t index) {
     memmove(&l->items[index], &l->items[index + 1], (l->len - index - 1) * sizeof(*l->items));

@@ -120,12 +120,14 @@ class ListStorage {
     return this.reserve(p, count, stride, stride, align);
   }
 
-  grow(p: u64, width: u64): u64 {
-    let count = this.capacity(p);
-    if (count > (u64(-1) / width) >> 1) { return u64(0); }
+  // Only a full buffer reaches this helper. Finish the append here so the
+  // caller needs no saved state across the allocator call.
+  growAndAppend(p: u64, value: u64, width: u64): int {
+    let count = nx_load_word(p + u64(offsetOf<ListBuffer>("capacity")));
+    if (count > (u64(-1) / width) >> 1) { return 0; }
     let next = count * u64(2);
     if (count == u64(0)) { next = u64(8); }
-    let region = this.region(p);
+    let region = nx_load_word(p + u64(offsetOf<ListBuffer>("region")));
     let prior = nx_load_word(p);
     let address = u64(0);
     if (region == u64(0)) {
@@ -136,18 +138,20 @@ class ListStorage {
         if (count != u64(0)) { nx_copy_bytes(address, prior, count * width); }
       }
     }
-    if (address != u64(0)) { this.publish(p, address, next, u64(0), u64(8)); }
-    return address;
+    if (address == u64(0)) { return 0; }
+    if (width == u64(1)) { nx_store_byte(address + count, value); }
+    else { nx_store_word(address + count * width, value); }
+    nx_store_word(p, address);
+    nx_store_word(p + u64(offsetOf<ListBuffer>("capacity")), next);
+    nx_store_word(p + u64(offsetOf<ListBuffer>("length")), count + u64(1));
+    return 1;
   }
 
   append(p: u64, value: u64, width: u64): int {
     if (p == u64(0)) { return 0; }
     let n = this.length(p);
+    if (n == this.capacity(p)) { return this.growAndAppend(p, value, width); }
     let items = nx_load_word(p);
-    if (n == this.capacity(p)) {
-      items = this.grow(p, width);
-      if (items == u64(0)) { return 0; }
-    }
     if (width == u64(1)) { nx_store_byte(items + n, value); }
     else { nx_store_word(items + n * width, value); }
     this.resize(p, n + u64(1));
@@ -161,6 +165,16 @@ class ListStorage {
     if (p == u64(0)) { return 0; }
     if (this.stride(p) != u64(0)) { return 0; }
     return this.wordPush(p, row);
+  }
+
+  // A detached row and its replacement use the same unaligned copies
+  // as append. Expose the common fixed sizes to the backend.
+  copyRow(dest: u64, row: u64, width: u64): void {
+    if (width == u64(4)) { nx_copy_bytes(dest, row, u64(4)); }
+    else {
+      if (width == u64(8)) { nx_store_word(dest, nx_load_word(row)); }
+      else { nx_copy_bytes(dest, row, width); }
+    }
   }
 
   valuePush(p: u64, row: u64, width: u64, align: u64): int {
@@ -183,12 +197,7 @@ class ListStorage {
       let used = this.length(p);
       if (used < cap) {
         let dest = this.data(p) + used * width;
-        // Keep the frequent fixed-width copies visible to the backend.
-        if (width == u64(4)) { nx_copy_bytes(dest, row, u64(4)); }
-        else {
-          if (width == u64(8)) { nx_store_word(dest, nx_load_word(row)); }
-          else { nx_copy_bytes(dest, row, width); }
-        }
+        this.copyRow(dest, row, width);
         this.resize(p, used + u64(1));
         return 1;
       }
@@ -241,16 +250,18 @@ class ListStorage {
   wordPop(p: u64, dest: u64): int {
     let n = this.length(p);
     if (n == u64(0)) { return 0; }
+    let word = nx_load_word(nx_load_word(p) + (n - u64(1)) * u64(8));
     this.resize(p, n - u64(1));
-    nx_store_word(dest, nx_load_word(nx_load_word(p) + (n - u64(1)) * u64(8)));
+    nx_store_word(dest, word);
     return 1;
   }
 
   bytePop(p: u64, dest: u64): int {
     let n = this.length(p);
     if (n == u64(0)) { return 0; }
+    let value = nx_load_byte(nx_load_word(p) + n - u64(1));
     this.resize(p, n - u64(1));
-    nx_store_byte(dest, nx_load_byte(nx_load_word(p) + n - u64(1)));
+    nx_store_byte(dest, value);
     return 1;
   }
 
@@ -261,48 +272,64 @@ class ListStorage {
     this.resize(p, last);
   }
 
-  intRemove(p: u64, value: u64): int {
+  mismatch(p: u64, value: u64, width: u64, floating: boolean): u64 {
+    if (width == u64(1)) {
+      if (nx_load_byte(p) == value) { return u64(0); }
+    } else {
+      let word = nx_load_word(p);
+      if (floating) {
+        if (nx_float_value(word) == nx_float_value(value)) { return u64(0); }
+      } else {
+        if (word == value) { return u64(0); }
+      }
+    }
+    return u64(1);
+  }
+
+  // Skip only complete groups with no match. Search the first candidate
+  // group or the short tail in order, including duplicate values.
+  firstBlock(items: u64, n: u64, value: u64, width: u64, floating: boolean): u64 {
+    let end = n & u64(-4);
+    for (let i = u64(0); i < end; i = i + u64(4)) {
+      let start = items + i * width;
+      let a = this.mismatch(start, value, width, floating);
+      let b = this.mismatch(start + width, value, width, floating);
+      let c = this.mismatch(start + width * u64(2), value, width, floating);
+      let d = this.mismatch(start + width * u64(3), value, width, floating);
+      if (a + b + c + d < u64(4)) { return i; }
+    }
+    return end;
+  }
+
+  removeScalar(p: u64, value: u64, width: u64, floating: boolean): int {
     let n = this.length(p);
     if (n == u64(0)) { return 0; }
     let items = nx_load_word(p);
-    for (let i = u64(0); i < n; i = i + u64(1)) {
-      if (nx_load_word(items + i * u64(8)) == value) {
-        this.erase(p, items, i, u64(8));
+    let first = this.firstBlock(items, n, value, width, floating);
+    for (let i = first; i < n; i = i + u64(1)) {
+      if (this.mismatch(items + i * width, value, width, floating) == u64(0)) {
+        this.erase(p, items, i, width);
         return 1;
       }
     }
     return 0;
   }
 
+  intRemove(p: u64, value: u64): int {
+    return this.removeScalar(p, value, u64(8), false);
+  }
+
   floatRemove(p: u64, value: u64): int {
-    let n = this.length(p);
-    if (n == u64(0)) { return 0; }
-    let items = nx_load_word(p);
     let needle = nx_float_value(value);
-    for (let i = u64(0); i < n; i = i + u64(1)) {
-      if (nx_float_value(nx_load_word(items + i * u64(8))) == needle) {
-        this.erase(p, items, i, u64(8));
-        return 1;
-      }
-    }
+    if (needle == needle) { return this.removeScalar(p, value, u64(8), true); }
     return 0;
   }
 
   byteRemove(p: u64, value: u64): int {
-    let n = this.length(p);
-    if (n == u64(0)) { return 0; }
-    let items = nx_load_word(p);
-    for (let i = u64(0); i < n; i = i + u64(1)) {
-      if (nx_load_byte(items + i) == value) {
-        this.erase(p, items, i, u64(1));
-        return 1;
-      }
-    }
-    return 0;
+    return this.removeScalar(p, value, u64(1), false);
   }
 
-  // Boxed ownership moves to the caller. A packed value needs an
-  // independent allocation, even when its source region remains alive.
+  // Borrow only until the next mutation of this list.
   ptrGet(p: u64, index: u64): u64 {
     if (index >= this.length(p)) { return u64(0); }
     let width = this.stride(p);
@@ -310,11 +337,13 @@ class ListStorage {
     return nx_load_word(nx_load_word(p) + index * u64(8));
   }
 
+  // Boxed ownership moves to the caller. A packed value needs an
+  // independent allocation, even when its source region remains alive.
   detach(p: u64, index: u64): u64 {
     let width = this.stride(p);
     if (width == u64(0)) { return nx_load_word(nx_load_word(p) + index * u64(8)); }
     let box = nx_alloc_bytes(u64(0), width, this.alignment(p));
-    if (box != u64(0)) { nx_copy_bytes(box, this.data(p) + index * width, width); }
+    if (box != u64(0)) { this.copyRow(box, this.data(p) + index * width, width); }
     return box;
   }
 
@@ -343,7 +372,7 @@ class ListStorage {
     let width = this.stride(p);
     if (width == u64(0)) { nx_store_word(nx_load_word(p) + index * u64(8), row); }
     else {
-      nx_copy_bytes(this.data(p) + index * width, row, width);
+      this.copyRow(this.data(p) + index * width, row, width);
       nx_release_bytes(u64(0), row);
     }
     return old;
@@ -457,8 +486,9 @@ class ListStorage {
         nx_release_bytes(region, p);
       } else {
         let n = this.length(p);
+        let items = nx_load_word(p);
         for (let i = u64(0); i < n; i = i + u64(1)) {
-          let row = nx_load_word(nx_load_word(p) + i * u64(8));
+          let row = nx_load_word(items + i * u64(8));
           if (row != u64(0)) {
             if (drop != u64(0)) { nx_invoke_drop(drop, row); }
             nx_release_bytes(u64(0), row);

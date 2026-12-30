@@ -3,6 +3,7 @@ import argparse
 from hashlib import sha256
 import json
 import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -50,9 +51,14 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
               "sha256": ("sha256.c",),
               "tasks": ("tasks.c", "switch.S", "reactive.c", "observers.c")}
     with TemporaryDirectory(prefix="naxus-archives-") as d:
+        list_units = {}
         # The development SDK supplies a checked compiler. The standalone
         # runtime and release assembly keep their single-source link.
         if compiler is not None:
+            storage = runpy.run_path(str(Path(__file__).with_name("list_member.py")))
+            list_units = storage["development_units"](sdk, Path(d) / "list", compiler=compiler,
+                                                     source=standard / "list")
+            groups["core"] += tuple(list_units)
             builder = Path(__file__).with_name("decimal_storage.py").resolve()
             subprocess.run([sys.executable, "-B", builder, sdk, d, compiler, standard], check=True)
             groups["core"] += ("decimal.ll", "json_decimal.c")
@@ -72,6 +78,11 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
                     if unit == "json_decimal.c":
                         source = sdk / "runtime/naxus_json.c"
                         flags.append("-DNX_JSON_DECIMAL_ONLY")
+                    if compiler is not None and unit == "list.c":
+                        flags.append("-DNAXUS_STANDARD_LIST_ROWS")
+                    if unit in list_units:
+                        source = list_units[unit]
+                        flags.append("-Wno-override-module")
                     if unit == "decimal.ll":
                         source = Path(d) / "storage.ll"
                         flags.append("-Wno-override-module")

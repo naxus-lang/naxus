@@ -1,0 +1,104 @@
+import { Test, Expect } from '@naxus/test';
+import { Instance } from './instance.nx';
+import { Instances } from './instances.nx';
+
+class InstancesTest {
+  constructor(private instances: Instances) {}
+
+  // A separate test with no subsequent indexing lets the mutation
+  // checks distinguish a wrong identity from a trap or a build error.
+  @Test("a checked definition selects code but never identifies a placement")
+  identity() {
+    let rows = new List<Instance> {};
+    this.instances.attach(rows, 0, 1);
+    let first = this.instances.visit(rows, 0, 6, 0, 30, 1, 0);
+    let second = this.instances.visit(rows, 0, 7, 0, 30, 1, 1);
+    let a = this.instances.visit(rows, first, 8, 41, -1, 1, 2);
+    let b = this.instances.visit(rows, second, 8, 41, -1, 1, 3);
+    let c = this.instances.visit(rows, first, 8, 42, -1, 1, 4);
+    Expect.equal(first, 1);
+    Expect.equal(second, 2);
+    Expect.equal(a, 3);
+    Expect.equal(b, 4);
+    Expect.equal(c, 5);
+  }
+
+  @Test("positions, parents and every enclosing track value distinguish instances")
+  repeated() {
+    let rows = new List<Instance> {};
+    this.instances.attach(rows, 0, 1);
+    let left = this.instances.visit(rows, 0, 6, 0, 30, 1, 1);
+    let right = this.instances.visit(rows, 0, 7, 0, 30, 1, 2);
+    this.instances.attach(rows, left, 2);
+    this.instances.attach(rows, right, 3);
+    let a = this.instances.visit(rows, left, 8, 41, -1, 1, 3);
+    let b = this.instances.visit(rows, left, 8, 42, -1, 1, 4);
+    let c = this.instances.visit(rows, right, 8, 41, -1, 1, 5);
+    let d = this.instances.visit(rows, a, 9, 41, -1, 1, 6);
+    let e = this.instances.visit(rows, b, 9, 41, -1, 1, 7);
+    Expect.equal(left != right, true);
+    Expect.equal(a != b, true);
+    Expect.equal(a != c, true);
+    Expect.equal(d != e, true);
+    Expect.equal(this.instances.visit(rows, a, 9, 41, -1, 1, 8), -2);
+    Expect.equal(this.instances.visit(rows, left, 8, 42, -1, 2, 1), b);
+    Expect.equal(this.instances.visit(rows, left, 8, 41, -1, 2, 2), a);
+    Expect.equal(this.instances.visit(rows, a, 9, 41, -1, 2, 3), d);
+    Expect.equal(this.instances.visit(rows, b, 9, 41, -1, 2, 4), e);
+  }
+
+  @Test("a muted placement reserves its site only until its branch is removed")
+  reconnect() {
+    let rows = new List<Instance> {};
+    this.instances.attach(rows, 0, 1);
+    let left = this.instances.visit(rows, 0, 1, 0, 18, 1, 0);
+    let right = this.instances.visit(rows, 0, 2, 0, 18, 1, 1);
+    this.instances.attach(rows, left, 2);
+    this.instances.attach(rows, right, 3);
+    this.instances.mute(rows, left, true);
+    Expect.equal(this.instances.visit(rows, 0, 1, 0, 18, 2, 0), -1);
+    Expect.equal(this.instances.visit(rows, 0, 2, 0, 18, 2, 1), right);
+    Expect.equal(this.instances.invalidate(rows, 2), 1);
+    Expect.equal(this.instances.retiring(rows), left);
+    Expect.equal(this.instances.release(rows, left, 2), 18);
+    Expect.equal(this.instances.generation(rows, right), 3);
+    this.instances.visit(rows, 0, 2, 0, 18, 3, 0);
+    Expect.equal(this.instances.invalidate(rows, 3), 0);
+    Expect.equal(this.instances.visit(rows, 0, 1, 0, 18, 4, 0), left);
+    this.instances.attach(rows, left, 4);
+    Expect.equal(this.instances.generation(rows, left), 4);
+    Expect.equal(this.instances.generation(rows, right), 3);
+  }
+
+  @Test("invalidate every descendant before any hook, release in last view order")
+  retirement() {
+    let rows = new List<Instance> {};
+    this.instances.attach(rows, 0, 1);
+    let parent = this.instances.visit(rows, 0, 2, 0, 20, 1, 1);
+    this.instances.attach(rows, parent, 2);
+    let a = this.instances.visit(rows, parent, 4, 17, 21, 1, 2);
+    let b = this.instances.visit(rows, parent, 4, 19, 21, 1, 3);
+    this.instances.attach(rows, a, 3);
+    this.instances.attach(rows, b, 4);
+    this.instances.visit(rows, 0, 2, 0, 20, 2, 1);
+    this.instances.visit(rows, parent, 4, 19, 21, 2, 2);
+    this.instances.visit(rows, parent, 4, 17, 21, 2, 3);
+    Expect.equal(this.instances.invalidate(rows, 2), 0);
+    Expect.equal(this.instances.generation(rows, b), 4);
+    Expect.equal(this.instances.invalidate(rows, 3), 3);
+    Expect.equal(this.instances.generation(rows, parent), 0);
+    Expect.equal(this.instances.generation(rows, b), 0);
+    Expect.equal(this.instances.retiring(rows), a);
+    this.instances.release(rows, a, 3);
+    Expect.equal(this.instances.retiring(rows), b);
+    this.instances.release(rows, b, 3);
+    Expect.equal(this.instances.retiring(rows), parent);
+    this.instances.release(rows, parent, 3);
+    Expect.equal(this.instances.retiring(rows), -1);
+    let fresh = this.instances.visit(rows, 0, 2, 0, 20, 4, 1);
+    Expect.equal(this.instances.generation(rows, fresh), 0);
+    this.instances.attach(rows, fresh, 5);
+    Expect.equal(this.instances.generation(rows, fresh), 5);
+    Expect.equal(rows.length(), 4);
+  }
+}

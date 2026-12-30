@@ -26,6 +26,7 @@ class DesktopValues {
 
   box(name: string, kind: string, value: string): string {
     let dest = name + " = call ptr @";
+    if (kind == "boolean") { return name + ".flag = zext i1 " + value + " to i64 " + dest + "ui_int(i64 " + name + ".flag) "; }
     if (kind == "int") {
       return this.format.widen(name + ".wide", value) + dest + "ui_int(i64 " + name + ".wide) ";
     }
@@ -37,6 +38,7 @@ class DesktopValues {
   // The views point into the immutable snapshot and live only for the
   // synchronous call. An escaping string or row is copied by Native.
   read(v: List<CheckedValue>, kind: string): string {
+    if (kind == "boolean") { return "%input = call i1 @ui_positive(ptr %arg) "; }
     if (kind == "int") { return this.format.narrow("%input", "call i64 @ui_number(ptr %arg) "); }
     if (kind == "i64") { return "%input = call i64 @ui_number(ptr %arg) "; }
     if (kind == "string") { return "%input = alloca { ptr, i64 } call void @ui_view(ptr %arg, ptr %input) "; }
@@ -123,6 +125,7 @@ class DesktopValues {
   require(v: List<CheckedValue>, kind: string, names: List<string>, data: List<string>): boolean {
     if (kind == "void") { return true; }
     if (kind == "string") { return true; }
+    if (kind == "boolean") { return true; }
     if (kind == "int") { return true; }
     if (kind == "i64") { return true; }
     for (let i = 0; i < names.length(); i = i + 1) { if (names[i] == kind) { return true; } }

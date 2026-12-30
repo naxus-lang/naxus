@@ -111,6 +111,8 @@ def verify(root, sdk, kind):
         project = run(demo, "build", *flags, sdk=sdk)
         exe = demo / "out" / profile / "store-search"
         assert (destination / "naxus").read_bytes() == exe.read_bytes()
+        # An ordinary Desktop target must not link the HTTP adapter.
+        assert b"NSURLSession" not in exe.read_bytes()
         ir = (destination / "main.ll").read_text()
         assert "@DesktopApplication.mount$(" not in ir
         assert len(re.findall(r"define i32 @main\(", ir)) == 1

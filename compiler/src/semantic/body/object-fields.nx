@@ -214,9 +214,15 @@ class ObjectFields {
           return "";
         }
         values.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: marker, left: initial, right: offset });
-        if (component == false) {
-          if (childFile >= 0) {
+        if (childFile >= 0) {
+          if (component == false) {
             signatures.own(new ServiceObject { file: id, target: childFile, scope: requestScope, expression: item.right, slot: slot });
+          } else {
+            if (graph.desktop()) {
+              if (graph.component(id)) {
+                signatures.own(new ServiceObject { file: id, target: childFile, scope: ".view", expression: item.right, slot: slot });
+              }
+            }
           }
         }
       }

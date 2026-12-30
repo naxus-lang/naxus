@@ -3,7 +3,11 @@
 
 static inline void nx_mac_run(id<NSApplicationDelegate> owner) {
   [NSApplication sharedApplication];
+#ifdef NX_UI_OFFSCREEN
+  [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+#else
   [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+#endif
   NSApp.delegate = owner;
   @try {
     [NSApp run];

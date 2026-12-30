@@ -665,7 +665,7 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
     [self clearTree];
     [self clearBindings];
     [self.outputs removeAllObjects];
-    [self.owners removeAllObjects];
+    self.current = 0;
     [self.pending removeAllObjects];
     [self.window.undoManager removeAllActions];
     self.window.delegate = nil;
@@ -709,7 +709,9 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
           argument = nil;
         if ((kind == NXAttach || kind == NXDetach) && [argument isEqual:@""])
           argument = nil;
+        self.current = frame[1] == NSNull.null ? 0 : [(NXPart *)frame[1] owner];
         int answer = self.entry(self, kind, argument);
+        self.current = 0;
         self.initializing = NO;
         if (kind == NXClose || kind == NXQuit) {
           if (answer == 12)
@@ -720,6 +722,7 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
         }
       } @catch (NSException *error) {
         fprintf(stderr, "desktop: %s\n", error.reason.UTF8String);
+        self.current = 0;
         self.initializing = NO;
         if (kind == NXMount || !self.window.visible) {
           self.failed = YES;
@@ -790,9 +793,11 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
     [self normalLimits];
   [self send:NXMount part:nil value:nil];
   [self send:NXRender part:nil value:nil];
+#ifndef NX_UI_OFFSCREEN
   [self.window makeKeyAndOrderFront:nil];
   if (self.size.fullscreen)
     [self.window toggleFullScreen:nil];
+#endif
   // AppKit does not automatically enter a custom field in a background window.
   if ([self.window.initialFirstResponder isKindOfClass:NXLineInput.class])
     [self.window makeFirstResponder:self.window.initialFirstResponder];
@@ -851,7 +856,7 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
   NSApp.mainMenu = bar;
   self.screens = [NSMutableArray new];
   [self open];
-#ifndef NX_UI_BACKGROUND
+#if !defined(NX_UI_BACKGROUND) && !defined(NX_UI_OFFSCREEN)
   [NSApp activate];
 #endif
 }

@@ -1,0 +1,56 @@
+import { Test, Expect } from '@naxus/test';
+import { Delivery } from './delivery.nx';
+import { Deliveries } from './deliveries.nx';
+
+class DeliveriesTest {
+  constructor(private deliveries: Deliveries) {}
+
+  @Test("the development transport accepts only explicit bounded loopback requests")
+  target() {
+    let uri = "http://127.0.0.1:49222/test/search";
+    Expect.equal(this.deliveries.port("POST", uri, 1048576), 49222);
+    Expect.equal(this.deliveries.port("GET", uri, 0), 49222);
+    Expect.equal(this.deliveries.port("GET", uri, 1), 0);
+    Expect.equal(this.deliveries.port("POST", uri, 1048577), 0);
+    Expect.equal(this.deliveries.port("DELETE", uri, 0), 0);
+    Expect.equal(this.deliveries.port("GET", "http://127.0.0.1:65536/", 0), 0);
+    Expect.equal(this.deliveries.port("GET", "http://127.0.0.1:0/", 0), 0);
+    Expect.equal(this.deliveries.port("GET", "http://127.0.0.1:80@host/", 0), 0);
+    Expect.equal(this.deliveries.port("GET", "http://127.0.0.1/", 0), 0);
+    Expect.equal(this.deliveries.port("GET", "http://localhost:80/", 0), 0);
+    Expect.equal(this.deliveries.port("GET", uri + "#x", 0), 0);
+  }
+
+  @Test("only the live owner may consume a pending completion, once")
+  cancel() {
+    let entries = new List<Delivery> {};
+    let number = this.deliveries.issue(entries, 0, 2, 3);
+    Expect.equal(number, 1);
+    Expect.equal(this.deliveries.take(entries, 0, 2, 3), false);
+    Expect.equal(this.deliveries.take(entries, number, 1, 3), false);
+    Expect.equal(this.deliveries.take(entries, number, 2, 0), false);
+    Expect.equal(this.deliveries.take(entries, number, 2, 4), false);
+    Expect.equal(this.deliveries.take(entries, number, 2, 3), true);
+    Expect.equal(this.deliveries.take(entries, number, 2, 3), false);
+    Expect.equal(this.deliveries.issue(entries, 2147483647, 2, 3), 0);
+    Expect.equal(entries.length(), 0);
+  }
+
+  @Test("old and new replies in both orders leave the other parent untouched")
+  recreate() {
+    for (let order = 0; order < 2; order = order + 1) {
+      let entries = new List<Delivery> {};
+      let old = this.deliveries.issue(entries, 0, 1, 7);
+      let right = this.deliveries.issue(entries, old, 2, 8);
+      Expect.equal(this.deliveries.retire(entries, 1), old);
+      Expect.equal(this.deliveries.retire(entries, 1), 0);
+      let fresh = this.deliveries.issue(entries, right, 1, 9);
+      if (order == 0) { Expect.equal(this.deliveries.take(entries, old, 1, 9), false); }
+      Expect.equal(this.deliveries.take(entries, fresh, 1, 9), true);
+      if (order == 1) { Expect.equal(this.deliveries.take(entries, old, 1, 9), false); }
+      Expect.equal(this.deliveries.take(entries, fresh, 1, 9), false);
+      Expect.equal(this.deliveries.take(entries, right, 2, 8), true);
+      Expect.equal(entries.length(), 0);
+    }
+  }
+}

@@ -175,6 +175,22 @@ object BodyEvaluator {
 
   enter(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, out: List<CheckedValue>): int {
     if (this.owned.length() > 0) {
+      // An owned view field is created on each mount, even when a
+      // single declaration is used inside a loop. Reuse normal object
+      // construction and the native owning-return convention.
+      for (let i = 0; i < this.owned.length(); i = i + 1) {
+        let field = this.owned[i];
+        if (field.scope == ".view") {
+          let kind = out[field.slot].typeName;
+          let number = new IntegerLiteral { text: "" };
+          let start = this.emit(out, kind, "method:.view.init." + number.decimal(field.slot), -1, -1);
+          let value = this.construct(nodes, syntax, members, field.expression, out);
+          if (value < 0) { return -1; }
+          if (out[value].typeName != kind) { return syntax.fail(nodes, field.expression, "owned object type mismatch"); }
+          this.emit(out, kind, "transfer", value, -1);
+          this.emit(out, kind, "finish", start, value);
+        }
+      }
       let allocations = new List<int> {};
       if (this.serviceFields(nodes, syntax, members, -1, allocations, out) == false) { return -1; }
     }

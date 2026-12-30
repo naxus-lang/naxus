@@ -29,6 +29,10 @@ class RuntimeCalls {
     if (op == "rx:release") { return "call void @nx_rx_release(ptr " + a + ") "; }
     if (op == "rx:unsubscribe") { return "call void @nx_unsubscribe(ptr " + a + ") "; }
     if (op.startsWith("rx:pipe:")) { return ""; }
+    if (op == "rx:subscribe:desktop") {
+      let watch = assign + "call ptr @ui_watch(ptr %self, ptr " + a + ", ptr " + this.ends.next(values, v) + ", ptr @nx_observe, ptr @nx_rx_release) ";
+      return watch + "%ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
+    }
     if (op.startsWith("rx:subscribe:")) {
       let owner = "null";
       if (op == "rx:subscribe:self") { owner = "%self"; }

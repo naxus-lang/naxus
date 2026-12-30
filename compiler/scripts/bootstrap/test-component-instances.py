@@ -81,9 +81,16 @@ def request_lifetimes(port):
 
 
 @contextmanager
-def server(sdk, root, profile, flags):
+def server(sdk, root, profile, flags, *, registered=False):
     app = root / "server"
     shutil.copytree(HERE / "fixtures/instance-server", app)
+    if registered:
+        # Registered CSR mounts the component selector in the original
+        # same-origin page. Retain the legacy host for comparison SDKs.
+        page = app / "instance-controller.nx"
+        html = page.read_text()
+        assert html.count("<div id=app></div>") == 1
+        page.write_text(html.replace("<div id=app></div>", "<app-board id=app></app-board>"))
     # The current SDK requires a literal port. Reserve it through compilation.
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))

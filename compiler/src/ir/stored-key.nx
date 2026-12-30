@@ -1,0 +1,33 @@
+import { CheckedValue } from './checked-value.nx';
+
+// A throwing subscript can be hoisted, or use the old total integer
+// getter, only when an unconditional write dominates that precise read.
+object StoredKey {
+  private before: int;
+
+  present(values: List<CheckedValue>, read: CheckedValue): boolean {
+    let load = values[read.left];
+    if (load.op != "load") { return false; }
+    let key = values[read.right].op;
+    if (key.startsWith("literal:") == false) { return false; }
+    for (let i = this.before - 1; i > load.left; i = i - 1) {
+      if (this.before - i > 96) { return false; }
+      let step = values[i];
+      if (step.op == "map:set") {
+        let receiver = values[step.left];
+        if (receiver.op == "load") {
+          if (receiver.left == load.left) {
+            if (values[values[step.right].left].op == key) { return true; }
+          }
+        }
+      } else {
+        if (step.op != "load") { if (step.op != "range") { if (step.op != "local") {
+          if (step.op.startsWith("literal:") == false) {
+            if (step.left != -3) { return false; }
+          }
+        } } }
+      }
+    }
+    return false;
+  }
+}

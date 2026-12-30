@@ -170,33 +170,12 @@ class RuntimeCalls {
     return call + this.cleanup.replaceString("%saved" + id, name);
   }
 
-  mapping(values: List<CheckedValue>, rows: List<string>, operands: List<string>, v: CheckedValue, id: string, name: string, op: string, a: string, assign: string, source: string, kind: string): string {
-    if (op == "map:set") {
-      let pair = values[v.right];
-      let val = operands[pair.right];
-      let args = "(ptr " + a + ", ptr " + operands[pair.left] + ", ";
-      let checked = "%ok" + id + " = fcmp oeq double " + name + ", 0.0" + this.cleanup.guard(id, "oom");
-      if (source == "Map:string") { return assign + "call double @naxus_map_set_string" + args + "ptr " + val + ") " + checked; }
-      if (source == "Map:int") { return this.format.widen("%map.value." + id, val) + assign + "call double @naxus_map_set_int" + args + "i64 %map.value." + id + ") " + checked; }
-      if (source == "Map:i64") { return assign + "call double @naxus_map_set_int" + args + "i64 " + val + ") " + checked; }
-      return "store " + this.format.typeName(values[pair.right].typeName, rows) + " " + val + ", ptr %pair" + id + " " + assign + "call double @naxus_map_set_point" + args + "ptr %pair" + id + ") " + checked;
-    }
-    if (op == "map:get") {
-      let args = "(ptr " + a + ", ptr " + operands[v.right];
-      if (source == "Map:int") { return this.format.narrow(name, "call i64 @naxus_map_get_int" + args + ") "); }
-      if (source == "Map:i64") { return assign + "call i64 @naxus_map_get_int" + args + ") "; }
-      if (source != "Map:string") {
-        return "call double @naxus_map_get_point_into" + args + ", ptr %pair" + id + ") " + assign + "load " + kind + ", ptr %pair" + id + " ";
-      }
-    }
+  kv(operands: List<string>, v: CheckedValue, id: string, name: string, op: string, a: string, assign: string): string {
     if (op == "kv:set") { return assign + "call double @naxus_kv_set(ptr " + a + ", ptr " + operands[v.right] + ") "; }
     if (op == "kv:del") { return assign + "call double @naxus_kv_del(ptr " + a + ") "; }
-    let borrowed = op == "kv:get";
-    if (op == "map:get") { borrowed = 1.0; }
-    if (borrowed) {
+    if (op == "kv:get") {
       // A subsequent set or del invalidates the borrowed runtime pointer.
       let read = "%borrow" + id + " = call ptr @naxus_kv_get(ptr " + a + ") ";
-      if (op == "map:get") { read = "%borrow" + id + " = call ptr @naxus_map_get_string(ptr " + a + ", ptr " + operands[v.right] + ") "; }
       let copy = assign + "call ptr @naxus_string_dup(ptr %borrow" + id + ") ";
       let saved = this.cleanup.replaceString("%saved" + id, name);
       return read + copy + saved + "%ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %oom next" + id + ": ";

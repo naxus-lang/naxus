@@ -1,0 +1,10 @@
+// The two payload words contain a text view, a pair of doubles, or one
+// scalar/owned address. No caller knows the offsets within a cell.
+struct MapCell {
+  next: i64;
+  key: i64;
+  length: i64;
+  tag: i64;
+  low: i64;
+  high: i64;
+}

@@ -1,3 +1,4 @@
+import { MapPolicy } from '@naxus/collections/map-policy';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
@@ -41,6 +42,15 @@ object ReceiverArguments {
       return request.done(operators.emit(out, out[value].typeName, "threads:lock", target, value));
     }
     if (value < 0) { return request.expr(plan.left()); }
+    if (op == ReceiverOperation.MapQuery) {
+      if (out[value].typeName != "string") { return request.done(syntax.fail(nodes, index, "expected string key")); }
+      let text = syntax.word(nodes, index);
+      let policy = new MapPolicy { operation: text };
+      let map = out[target].typeName;
+      let result = "MapResult:" + map.substring(4, map.length());
+      if (policy.missing() == "false") { result = "boolean"; }
+      return request.done(operators.emit(out, result, "map:query:" + text, target, value));
+    }
     if (op == ReceiverOperation.Send) {
       if (operators.requireType(value, "int", nodes, syntax, out) == false) { return request.done(-1); }
       if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, index, "expected int")); }

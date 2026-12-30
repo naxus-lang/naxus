@@ -162,6 +162,16 @@ object ExpressionStack {
       }
       return result;
     }
+    if (out[value].typeName.startsWith("MapResult:")) {
+      if (parent.kind == NodeKind.Binary) {
+        if (nodes[parent.right].kind == NodeKind.Atom) { if (syntax.token(nodes[parent.right].token).kind == TokenKind.Null) {
+          let test = syntax.word(nodes, frame.node);
+          if (test == "==") { return operators.emit(out, "boolean", "map:null", value, -1); }
+          if (test == "!=") { return operators.emit(out, "boolean", "map:present", value, -1); }
+        } }
+      }
+      return syntax.fail(nodes, frame.node, "check nullable map result first");
+    }
     if (out[value].typeName.startsWith("$nullable$")) {
       let access = new FieldAccess { index: parent.left };
       let result = access.nullTest(frame.node, value, nodes, syntax, table, members, operators, out);

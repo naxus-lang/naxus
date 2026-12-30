@@ -3,6 +3,7 @@ import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { BodySyntax } from '../body-syntax.nx';
 import { LocalScope } from '../local-scope.nx';
+import { MapEntry } from './map-entry.nx';
 import { SliceLoan } from './slice-loan.nx';
 
 // Validate indexed writes before evaluating the RHS, then refresh movable addresses.
@@ -16,6 +17,7 @@ object Assignment {
     if (out[slot].op == "threads:copy") { return syntax.fail(nodes, left, "worker capture is read-only"); }
     if (out[slot].op == "threads:atomic") { return syntax.fail(nodes, left, "use atomic store"); }
     let kind = out[slot].typeName;
+    if (kind.startsWith("MapResult:")) { return syntax.fail(nodes, left, "cannot reassign a nullable map result"); }
     if (kind.startsWith("$nullable$")) { return syntax.fail(nodes, left, "nullable 変数への再代入には未対応です"); }
     if (syntax.sliceType(kind)) { return syntax.fail(nodes, left, "cannot reassign a slice"); }
     if (kind.startsWith("const:")) { return syntax.fail(nodes, left, "cannot reassign a constant alias"); }
@@ -24,7 +26,6 @@ object Assignment {
 
   writable(slot: int, scope: LocalScope, nodes: List<Node>, syntax: BodySyntax, out: List<CheckedValue>): int {
     let index = this.index;
-    if (out[slot].op == "map:get") { return syntax.fail(nodes, index, "use Map.set"); }
     if (scope.sharedElement(slot, out)) { return syntax.fail(nodes, index, "shared array is read-only"); }
     if (out[slot].op == "slice index") { return syntax.fail(nodes, index, "read-only slice"); }
     let loan = new SliceLoan { index: index };
@@ -36,6 +37,11 @@ object Assignment {
   store(destination: int, rhs: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
     let slot = destination;
+    if (out[slot].op == "range") {
+      let item = out[slot];
+      let entry = new MapEntry { storage: item.left, key: nodes[nodes[index].left].right, item: nodes[index].right };
+      return entry.store(item.right, rhs, item.typeName, nodes, syntax, operators, out);
+    }
     if (operators.unify(slot, rhs, nodes, syntax, out) == false) { return -1; }
     let kind = out[slot].typeName;
     if (kind != out[rhs].typeName) { return syntax.fail(nodes, index, "assignment type mismatch"); }

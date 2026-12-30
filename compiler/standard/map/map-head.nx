@@ -1,0 +1,7 @@
+// Internal LP64 storage. Handles cross only the private runtime boundary.
+struct MapHead {
+  first: i64;
+  region: i64;
+  drop: i64;
+  count: i64;
+}

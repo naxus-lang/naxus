@@ -23,9 +23,13 @@ object MapEntry {
       if (nodes[this.item].kind == NodeKind.Anonymous) { return request.aggregate(this.item, element); }
       return request.expr(this.item);
     }
-    if (operators.requireType(value, element, nodes, syntax, out) == false) { return request.done(-1); }
-    if (out[value].typeName != element) { return request.done(syntax.fail(nodes, this.item, "map value type mismatch")); }
-    let pair = operators.emit(out, "void", "range", frame.first(), value);
-    return request.done(operators.emit(out, "double", "map:set", this.storage, pair));
+    return request.done(this.store(frame.first(), value, element, nodes, syntax, operators, out));
+  }
+
+  store(key: int, value: int, element: string, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (operators.requireType(value, element, nodes, syntax, out) == false) { return -1; }
+    if (out[value].typeName != element) { return syntax.fail(nodes, this.item, "map value type mismatch"); }
+    let pair = operators.emit(out, "void", "range", key, value);
+    return operators.emit(out, "double", "map:set", this.storage, pair);
   }
 }

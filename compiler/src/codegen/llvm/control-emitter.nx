@@ -17,14 +17,18 @@ class ControlEmitter {
         let fn = "naxus_map_get_int";
         if (read.op.startsWith("loopRead:text:")) { fn = "naxus_string_" + read.op.substring(14, read.op.length()); }
         let call = "call i64 @" + fn + "(ptr " + input + ", ptr " + operands[read.right] + ") ";
-        if (read.typeName == "boolean") {
+        if (read.op == "loopRead:map:get") {
+          let slot = "%pair" + id;
+          prelude = prelude + "store i64 0, ptr " + slot + " %found" + id + " = call i32 @naxus_map_try_get_int(ptr " + input + ", ptr " + operands[read.right] + ", ptr " + slot + ") ";
+          prelude = prelude + this.format.narrow(operands[j], "load i64, ptr " + slot + " ");
+        } else { if (read.typeName == "boolean") {
           let check = "ne";
           if (read.op == "loopRead:text:index_of") { check = "sge"; }
           prelude = prelude + "%match" + id + " = " + call + operands[j] + " = icmp " + check + " i64 %match" + id + ", 0 ";
         } else {
           if (read.typeName == "int") { prelude = prelude + this.format.narrow(operands[j], call); }
           else { prelude = prelude + operands[j] + " = " + call; }
-        }
+        } }
       }
     }
     return prelude + this.control(values[index], operands[index], operands);

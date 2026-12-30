@@ -1,4 +1,5 @@
 import { ListBuffer } from '../../standard/list-buffer.nx';
+import { MapEmitter } from './map-emitter.nx';
 import { ControlEmitter } from './control-emitter.nx';
 import { NumericEmitter } from './numeric-emitter.nx';
 import { RuntimeCalls } from './runtime-calls.nx';
@@ -12,7 +13,7 @@ import { WorkerEmitter } from './worker-emitter.nx';
 import { CallEmitter } from './call-emitter.nx';
 
 class InstructionEmitter {
-  constructor(private flow: ControlEmitter, private services: RuntimeCalls, private numeric: NumericEmitter, private foreign: ForeignEmitter, private workers: WorkerEmitter, private records: RecordEmitter, private arrays: ArrayStorage, private format: LlvmFormat, private cleanup: CleanupEmitter, private calls: CallEmitter) {}
+  constructor(private maps: MapEmitter, private flow: ControlEmitter, private services: RuntimeCalls, private numeric: NumericEmitter, private foreign: ForeignEmitter, private workers: WorkerEmitter, private records: RecordEmitter, private arrays: ArrayStorage, private format: LlvmFormat, private cleanup: CleanupEmitter, private calls: CallEmitter) {}
 
   threadRuntime(batch: boolean): string { return this.workers.runtime(batch); }
 
@@ -51,7 +52,13 @@ class InstructionEmitter {
     if (op.startsWith("threads:")) { return this.workers.instruction(values, index, operands, rows); }
     if (op == "argc") { return this.format.narrow(operands[index], "call i64 @nx_process_count() "); }
     if (op == "argv") { return this.format.widen(operands[index] + ".index", operands[values[index].left]) + operands[index] + " = call ptr @nx_process_arg(i64 " + operands[index] + ".index) "; }
-    if (op.startsWith("loopRead:")) { return ""; }
+    if (op.startsWith("loopRead:")) {
+      if (op == "loopRead:map:get") {
+        let key = this.format.id(index);
+        return "%ok" + key + " = icmp ne i32 %found" + key + ", 0" + this.cleanup.guard(key, "trap");
+      }
+      return "";
+    }
     if (op == "stream:break") { return "br label %done" + operands[values[index].left] + " afterbreak" + this.format.id(index) + ": "; }
     if (op == "loop") { return this.flow.loop(values, index, operands); }
     if (op == "if") { return this.flow.control(values[index], operands[index], operands); }
@@ -422,8 +429,8 @@ class InstructionEmitter {
       }
       return this.listGuard(rows, source, id, a) + take;
     }
-    if (op.startsWith("map:")) { return this.services.mapping(values, rows, operands, v, id, name, op, a, assign, source, kind); }
-    if (op.startsWith("kv:")) { return this.services.mapping(values, rows, operands, v, id, name, op, a, assign, source, kind); }
+    if (op.startsWith("map:")) { return this.maps.emit(values, rows, operands, v, id, name, a, source); }
+    if (op.startsWith("kv:")) { return this.services.kv(operands, v, id, name, op, a, assign); }
     if (op == "atomic slot") {
       if (source == "boolean") { return "%init" + id + " = zext i1 " + a + " to i32 store i32 %init" + id + ", ptr " + name + ", align 8 "; }
       return "store i32 " + a + ", ptr " + name + ", align 8 ";

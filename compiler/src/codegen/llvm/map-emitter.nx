@@ -1,0 +1,127 @@
+import { MapPolicy } from '@naxus/collections/map-policy';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { StoredKey } from '../../ir/stored-key.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { CleanupEmitter } from './cleanup-emitter.nx';
+
+// The private ABI uses a flag or a nullable borrowed pointer. A public
+// subscript traps on absence. get/delete preserve the flag in a snapshot.
+class MapEmitter {
+  constructor(private format: LlvmFormat, private cleanup: CleanupEmitter) {}
+
+  declarations(): string {
+    let text = "declare ptr @naxus_map_get_string(ptr, ptr) declare ptr @naxus_map_take_string(ptr, ptr, ptr) declare double @naxus_map_set_string(ptr, ptr, ptr) ";
+    let pair = "declare double @naxus_map_set_point(ptr, ptr, ptr) declare double @naxus_map_get_point_into(ptr, ptr, ptr) declare ptr @naxus_map_take_ptr(ptr, ptr) ";
+    let head = "declare ptr @naxus_map_new() declare void @naxus_map_free(ptr) declare i64 @naxus_map_size(ptr) declare i32 @naxus_map_has(ptr, ptr) ";
+    let ints = "declare i64 @naxus_map_get_int(ptr, ptr) nounwind willreturn memory(read) declare double @naxus_map_set_int(ptr, ptr, i64) declare i32 @naxus_map_try_get_int(ptr, ptr, ptr) declare i32 @naxus_map_take_int(ptr, ptr, ptr) ";
+    let floats = "declare double @naxus_map_set_f64(ptr, ptr, double) declare i32 @naxus_map_try_get_f64(ptr, ptr, ptr) declare i32 @naxus_map_take_f64(ptr, ptr, ptr) ";
+    let flags = "declare double @naxus_map_set_bool(ptr, ptr, i8) declare i32 @naxus_map_try_get_bool(ptr, ptr, ptr) declare i32 @naxus_map_take_bool(ptr, ptr, ptr) ";
+    return head + ints + text + pair + floats + flags;
+  }
+
+  set(values: List<CheckedValue>, rows: List<string>, operands: List<string>, v: CheckedValue, id: string, name: string, a: string, source: string): string {
+    let pair = values[v.right];
+    let val = operands[pair.right];
+    let args = "(ptr " + a + ", ptr " + operands[pair.left] + ", ";
+    let checked = "%ok" + id + " = fcmp oeq double " + name + ", 0.0" + this.cleanup.guard(id, "oom");
+    let assign = name + " = call double @naxus_map_set_";
+    if (source == "Map:string") { return assign + "string" + args + "ptr " + val + ") " + checked; }
+    if (source == "Map:int") { return this.format.widen("%map.value." + id, val) + assign + "int" + args + "i64 %map.value." + id + ") " + checked; }
+    if (source == "Map:double") { return assign + "f64" + args + "double " + val + ") " + checked; }
+    if (source == "Map:boolean") {
+      return "%bit" + id + " = zext i1 " + val + " to i8 " + assign + "bool" + args + "i8 %bit" + id + ") " + checked;
+    }
+    if (source == "Map:i64") { return assign + "int" + args + "i64 " + val + ") " + checked; }
+    return "store " + this.format.typeName(values[pair.right].typeName, rows) + " " + val + ", ptr %pair" + id + " " + assign + "point" + args + "ptr %pair" + id + ") " + checked;
+  }
+
+  result(id: string, name: string, ty: string, value: string): string {
+    let pair = "{ i1, " + ty + " }";
+    return "%flag" + id + " = insertvalue " + pair + " zeroinitializer, i1 %present" + id + ", 0 " + name + " = insertvalue " + pair + " %flag" + id + ", " + ty + " " + value + ", 1 ";
+  }
+
+  text(id: string, name: string, policy: MapPolicy, args: string): string {
+    let borrowed = "%borrow" + id;
+    let read = borrowed + " = call ptr @naxus_map_get_string" + args + ") ";
+    let release = "";
+    if (policy.transfers()) {
+      // The detached buffer is length-delimited. It must be released even
+      // when acquiring an owned string descriptor fails.
+      read = "%len" + id + " = getelementptr { ptr, i64 }, ptr %pair" + id + ", i32 0, i32 1 ";
+      read = read + "%bytes" + id + " = call ptr @naxus_map_take_string" + args + ", ptr %len" + id + ") store ptr %bytes" + id + ", ptr %pair" + id + " ";
+      read = read + "%missing" + id + " = icmp eq ptr %bytes" + id + ", null " + borrowed + " = select i1 %missing" + id + ", ptr null, ptr %pair" + id + " ";
+      release = "call void @free(ptr %bytes" + id + ") ";
+    }
+    let output = name;
+    if (policy.missing() == "stop") {
+      read = read + "%ok.key" + id + " = icmp ne ptr " + borrowed + ", null" + this.cleanup.guard(".key" + id, "trap");
+    } else {
+      output = "%owned.text" + id;
+      read = read + "%present" + id + " = icmp ne ptr " + borrowed + ", null ";
+    }
+    let copy = output + " = call ptr @naxus_string_dup(ptr " + borrowed + ") " + release;
+    let saved = this.cleanup.replaceString("%saved" + id, output);
+    if (policy.missing() == "stop") { return read + copy + saved + "%ok" + id + " = icmp ne ptr " + output + ", null" + this.cleanup.guard(id, "oom"); }
+    let checked = "%copied" + id + " = icmp ne ptr " + output + ", null %ok" + id + " = icmp eq i1 %copied" + id + ", %present" + id + this.cleanup.guard(id, "oom");
+    return read + copy + saved + checked + this.result(id, name, "ptr", output);
+  }
+
+  emit(values: List<CheckedValue>, rows: List<string>, operands: List<string>, v: CheckedValue, id: string, name: string, a: string, source: string): string {
+    let op = v.op;
+    if (op == "map:set") { return this.set(values, rows, operands, v, id, name, a, source); }
+    if (op == "map:size") { return this.format.narrow(name, "call i64 @naxus_map_size(ptr " + a + ") "); }
+    if (source.startsWith("MapResult:")) {
+      let extract = "extractvalue " + this.format.typeName(source, rows) + " " + a + ", 0 ";
+      if (op == "map:present") { return name + " = " + extract; }
+      return "%some" + id + " = " + extract + name + " = xor i1 %some" + id + ", true ";
+    }
+    let args = "(ptr " + a + ", ptr " + operands[v.right];
+    let operation = "[]";
+    if (op.startsWith("map:query:")) { operation = op.substring(10, op.length()); }
+    let policy = new MapPolicy { operation: operation };
+    if (policy.missing() == "false") { return "%has" + id + " = call i32 @naxus_map_has" + args + ") " + name + " = icmp ne i32 %has" + id + ", 0 "; }
+    if (source == "Map:string") { return this.text(id, name, policy, args); }
+    let element = source.substring(4, source.length());
+    let ty = this.format.typeName(element, rows);
+    let scalar = "";
+    if (element == "int") { scalar = "int"; }
+    if (element == "i64") { scalar = "int"; }
+    if (element == "boolean") { scalar = "bool"; }
+    if (element == "double") { scalar = "f64"; }
+    let out = name;
+    if (policy.missing() != "stop") { out = "%value.map" + id; }
+    let slot = "%pair" + id;
+    let load = out + " = load " + ty + ", ptr " + slot + " ";
+    let status = "%status.map" + id;
+    let read = status + " = call double @naxus_map_get_point_into" + args + ", ptr " + slot + ") ";
+    let success = "fcmp oeq double " + status + ", 0.0";
+    if (scalar != "") {
+      if (scalar == "int") { if (policy.missing() == "stop") {
+        let known = new StoredKey { before: v.left };
+        if (known.present(values, v)) {
+          let call = "call i64 @naxus_map_get_int" + args + ") ";
+          if (element == "int") { return this.format.narrow(name, call); }
+          return name + " = " + call;
+        }
+      } }
+      let method = "try_get_" + scalar;
+      if (policy.transfers()) { method = "take_" + scalar; }
+      if (scalar == "bool") {
+        load = "%raw.bit" + id + " = load i8, ptr " + slot + " " + out + " = icmp ne i8 %raw.bit" + id + ", 0 ";
+      }
+      read = "store i64 0, ptr " + slot + " " + status + " = call i32 @naxus_map_" + method + args + ", ptr " + slot + ") ";
+      success = "icmp ne i32 " + status + ", 0";
+      if (element == "int") { load = this.format.narrow(out, "load i64, ptr " + slot + " "); }
+    } else {
+      if (policy.transfers()) {
+        // map-1 unlinks the entry and returns a pointer only for boxes.
+        // A pair has no nested owners and was copied into the slot above.
+        read = read + "call ptr @naxus_map_take_ptr" + args + ") ";
+      }
+    }
+    if (policy.missing() == "stop") {
+      return read + "%ok" + id + " = " + success + this.cleanup.guard(id, "trap") + load;
+    }
+    return read + "%present" + id + " = " + success + " " + load + this.result(id, name, ty, out);
+  }
+}

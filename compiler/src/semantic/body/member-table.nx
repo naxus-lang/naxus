@@ -285,6 +285,7 @@ object MemberTable {
 
   // References and region-backed values do not take ownership of the storage.
   ownedLocal(kind: string, op: string): boolean {
+    if (kind.startsWith("MapResult:")) { return false; }
     if (kind.startsWith("Wire:")) { return false; }
     if (kind.startsWith("Json:")) { return false; }
     if (kind.contains(":") == false) { return false; }

@@ -1,3 +1,4 @@
+import { NullGuard } from '../values/null-guard.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Member } from '../member.nx';
 import { BodySyntax } from '../body-syntax.nx';
@@ -17,48 +18,6 @@ object ForeignLoans {
     return out[slot].left;
   }
 
-  test(label: int, slot: int, op: string, out: List<CheckedValue>): boolean {
-    let condition = out[out[label].left];
-    if (condition.op != op) { return false; }
-    let value = out[condition.left];
-    if (value.op != "load") { return false; }
-    if (value.left == slot) { return true; }
-    return false;
-  }
-
-  narrowed(slot: int, out: List<CheckedValue>): boolean {
-    // Skip completed siblings and loops. Only a terminating null arm
-    // establishes non-null on the continuation after a join.
-    for (let i = out.length() - 1; i > slot; i = i - 1) {
-      let item = out[i];
-      if (item.op == "repeat") { i = item.left; }
-      if (item.op == "end") {
-        let label = item.left;
-        if (this.test(label, slot, "c:null", out)) {
-          for (let j = i - 1; j > label; j = j - 1) {
-            if (out[j].op == "else") {
-              if (out[j].left == label) {
-                let tail = j - 1;
-                for (; out[tail].op == "c:release"; tail = tail - 1) {}
-                let last = out[tail].op;
-                if (last == "return") { return true; }
-                if (last.startsWith("throw:")) { return true; }
-                if (last == "raise") { return true; }
-              }
-            }
-          }
-        }
-        i = label;
-      }
-      if (item.op == "else") {
-        if (this.test(item.left, slot, "c:null", out)) { return true; }
-        i = item.left;
-      }
-      if (item.op == "if") { if (this.test(i, slot, "c:present", out)) { return true; } }
-    }
-    return false;
-  }
-
   accept(value: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable, members: List<Member>, out: List<CheckedValue>): int {
     let source = this.origin(value, out);
     let op = out[source].op;
@@ -66,7 +25,8 @@ object ForeignLoans {
       let name = op.substring(7, op.length());
       if (table.member(members, "c:nullable", name) >= 0) {
         if (out[value].op != "load") { return syntax.fail(nodes, this.index, "check nullable C result first"); }
-        if (this.narrowed(out[value].left, out) == false) { return syntax.fail(nodes, this.index, "check nullable C result first"); }
+        let guard = new NullGuard { absent: "c:null", present: "c:present" };
+        if (guard.narrowed(out[value].left, out) == false) { return syntax.fail(nodes, this.index, "check nullable C result first"); }
       }
     }
     if (out[value].typeName.startsWith("C:handle:")) {

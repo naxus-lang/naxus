@@ -65,6 +65,9 @@ class LlvmFormat {
     if (code != "") { return this.storageType(code); }
     if (name == "SettledInt") { return "{ i1, i64 }"; }
     if (name == "void") { return "void"; }
+    if (name.startsWith("MapResult:")) {
+      return "{ i1, " + this.typeName(name.substring(10, name.length()), rows) + " }";
+    }
     if (name.contains(":")) { return "ptr"; }
     for (let i = 0; i < rows.length(); i = i + 1) {
       if (rows[i] == name) { return "%row." + name; }

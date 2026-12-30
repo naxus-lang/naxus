@@ -1,0 +1,18 @@
+// A miss is independent of the value bits. Reads copy the payload,
+// except for delete, which transfers the removed value to the caller.
+object MapPolicy {
+  private operation: string;
+
+  missing(): string {
+    if (this.operation == "[]") { return "stop"; }
+    if (this.operation == "has") { return "false"; }
+    if (this.operation == "get") { return "null"; }
+    if (this.operation == "delete") { return "null"; }
+    return "";
+  }
+
+  transfers(): boolean {
+    if (this.operation == "delete") { return true; }
+    return false;
+  }
+}

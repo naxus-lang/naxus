@@ -1,0 +1,49 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+
+// A test is valid only for the same immutable local, in a branch it dominates.
+object NullGuard {
+  private absent: string;
+  private present: string;
+
+  test(label: int, slot: int, op: string, out: List<CheckedValue>): boolean {
+    let condition = out[out[label].left];
+    if (condition.op != op) { return false; }
+    let value = out[condition.left];
+    if (value.op != "load") { return false; }
+    if (value.left == slot) { return true; }
+    return false;
+  }
+
+  narrowed(slot: int, out: List<CheckedValue>): boolean {
+    // Skip completed siblings and loops. Only a terminating null arm
+    // establishes non-null on the continuation after a join.
+    for (let i = out.length() - 1; i > slot; i = i - 1) {
+      let item = out[i];
+      if (item.op == "repeat") { i = item.left; }
+      if (item.op == "end") {
+        let label = item.left;
+        if (this.test(label, slot, this.absent, out)) {
+          for (let j = i - 1; j > label; j = j - 1) {
+            if (out[j].op == "else") {
+              if (out[j].left == label) {
+                let tail = j - 1;
+                for (; out[tail].op == "c:release"; tail = tail - 1) {}
+                let last = out[tail].op;
+                if (last == "return") { return true; }
+                if (last.startsWith("throw:")) { return true; }
+                if (last == "raise") { return true; }
+              }
+            }
+          }
+        }
+        i = label;
+      }
+      if (item.op == "else") {
+        if (this.test(item.left, slot, this.absent, out)) { return true; }
+        i = item.left;
+      }
+      if (item.op == "if") { if (this.test(i, slot, this.present, out)) { return true; } }
+    }
+    return false;
+  }
+}

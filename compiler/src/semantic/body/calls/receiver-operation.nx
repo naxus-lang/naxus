@@ -6,5 +6,6 @@ enum ReceiverOperation {
   ForEach;
   Parallel;
   Set;
+  MapQuery;
   Slice;
 }

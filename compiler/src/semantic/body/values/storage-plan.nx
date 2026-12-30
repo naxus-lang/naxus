@@ -125,6 +125,15 @@ object StoragePlan {
     }
     if (target.kind == NodeKind.Index) {
       if (value < 0) { return this.request.next(EvaluationAction.Element, left, -1); }
+      if (out[value].op == "map:get") {
+        // The lvalue is a key, not a read. Reuse the evaluated receiver
+        // and key and evaluate the RHS exactly once before committing.
+        let read = out[value];
+        out[value] = new CheckedValue { binary: read.binary, typeName: read.typeName, op: "range", left: read.left, right: read.right };
+        frame.saveSecond(value);
+        if (nodes[nodes[index].right].kind == NodeKind.Anonymous) { return this.request.aggregate(nodes[index].right, read.typeName); }
+        return this.request.expr(nodes[index].right);
+      }
       let assignment = new Assignment { index: index };
       frame.saveSecond(assignment.writable(value, scope, nodes, syntax, out));
       if (frame.second() < 0) { return this.request.done(-1); }

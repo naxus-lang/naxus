@@ -1,10 +1,11 @@
+import { StoredKey } from '../../ir/stored-key.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 
 object LoopReads {
   private start: int;
 
-  // Literal-key map reads and text searches are total. Hoist only across
+  // Hoist the lookup, never the potentially failing subscript check, across
   // scalar control flow, with no calls, aliases written or map mutations.
   scalarLoopStep(v: CheckedValue): boolean {
     if (v.op == "load") { return true; }
@@ -52,7 +53,12 @@ object LoopReads {
       for (let i = this.start + 1; i < out.length(); i = i + 1) {
         let v = out[i];
         if (this.invariantRead(v.op)) {
-          out[i] = new CheckedValue { binary: BinaryOp.None, typeName: v.typeName, op: "loopRead:" + v.op, left: out[v.left].left, right: v.right };
+          let read = "loopRead:" + v.op;
+          if (v.op == "map:get") {
+            let proof = new StoredKey { before: this.start };
+            if (proof.present(out, v)) { read = "loopRead:map:stored"; }
+          }
+          out[i] = new CheckedValue { binary: BinaryOp.None, typeName: v.typeName, op: read, left: out[v.left].left, right: v.right };
         }
       }
     }

@@ -2,10 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct NaxusString {
-    const char *data;
-    unsigned long len;
-} NaxusString;
+#include "naxus_string.h"
 
 typedef struct NaxusPoint {
     double x;
@@ -53,6 +50,7 @@ static int naxus_str_eq(const NaxusString *a, const char *key_data, unsigned lon
 }
 
 static char *copy_bytes(const char *data, unsigned long len) {
+    if (len == SIZE_MAX || (len && !data)) return NULL;
     char *p = (char *)malloc(len + 1);
     if (p == NULL) {
         return NULL;
@@ -131,15 +129,13 @@ double naxus_map_set_string(void *inst, const NaxusString *key, const NaxusStrin
     }
     MapEntry *e = find_entry(inst, key);
     if (e != NULL) {
-        if (e->kind != MAP_VAL_STRING) {
-            release_value(inst, e);
-            e->kind = MAP_VAL_STRING;
-        }
+        // The input may alias the current value. Commit only after all
+        // fallible work, even when replacing a different payload kind.
         char *new_val = copy_bytes(val->data, val->len);
-        if (new_val == NULL) {
-            return 1.0;
-        }
-        free((void *)e->str.data);
+        if (new_val == NULL) return 1.0;
+        if (e->kind == MAP_VAL_STRING) free((void *)e->str.data);
+        else release_value(inst, e);
+        e->kind = MAP_VAL_STRING;
         e->str.data = new_val;
         e->str.len = val->len;
         return 0.0;
@@ -293,7 +289,7 @@ int naxus_map_has(void *inst, const NaxusString *key) {
 }
 
 static int remove_entry(void *inst, const NaxusString *key, MapEntry **out) {
-    if (inst == NULL) return 0;
+    if (inst == NULL || key == NULL) return 0;
     MapEntry **link = &((MapInst *)inst)->head;
     while (*link != NULL) {
         MapEntry *e = *link;
@@ -481,18 +477,35 @@ void *naxus_map_clone(void *inst, void *(*clone)(void *)) {
     MapInst *src = inst;
     if (!src) return NULL;
     MapInst *dst = naxus_map_new_with_drop(src->drop_value);
-    if (!dst) abort();
+    if (!dst) return NULL;
     for (MapEntry *e = src->head; e; e = e->next) {
         MapEntry *copy = malloc(sizeof(*copy));
-        if (!copy) abort();
+        if (!copy) goto fail;
         *copy = *e;
         copy->key_data = copy_bytes(e->key_data, e->key_len);
-        if (e->kind == MAP_VAL_STRING)
+        if (!copy->key_data) {
+            free(copy);
+            goto fail;
+        }
+        if (e->kind == MAP_VAL_STRING) {
             copy->str.data = copy_bytes(e->str.data, e->str.len);
-        if (e->kind == MAP_VAL_PTR && e->ptr_val)
-            copy->ptr_val = clone(e->ptr_val);
+            if (!copy->str.data) goto partial;
+        }
+        if (e->kind == MAP_VAL_PTR && e->ptr_val) {
+            copy->ptr_val = clone ? clone(e->ptr_val) : NULL;
+            if (!copy->ptr_val) goto partial;
+        }
         copy->next = dst->head;
         dst->head = copy;
+        continue;
+    partial:
+        // Only the key belongs to this cell until its payload succeeds.
+        free(copy->key_data);
+        free(copy);
+        goto fail;
     }
     return dst;
+fail:
+    naxus_map_free(dst);
+    return NULL;
 }

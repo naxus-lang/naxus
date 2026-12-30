@@ -1,0 +1,31 @@
+import { Point } from './point.nx';
+
+class App {
+  run() {
+    let key = "動" + "的";
+    let entries = new Map<string, int> {};
+    entries.set(key, 0);
+    console.log(entries["動的"]);
+    entries.set("動的", -2147483648);
+    console.log(entries[key]);
+    let ids = new Map<string, i64> {};
+    ids.set(key, 9007199254740993);
+    console.log(ids[key]);
+    let words = new Map<string, string> {};
+    words.set("", "");
+    words.set(key, "old");
+    let prior = words[key];
+    words.set(key, "new");
+    console.log(words[""].length(), prior, words[key]);
+    let points = new Map<string, Point> { (key, { x: 3.0, y: 4.0 }) };
+    let q = points[key];
+    console.log(q.x, q.y);
+    for (let i = 0; i < 0; i = i + 1) { console.log(entries["unreachable"]); }
+    let total = 0;
+    for (let j = 0; j < 5; j = j + 1) {
+      if (j > 10) { total = total + entries["dead"]; }
+    }
+    console.log(total);
+    return 0.0;
+  }
+}

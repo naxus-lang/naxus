@@ -35,6 +35,37 @@ class LoopReadsTest {
     Expect.equal(values[4].op, "map:get");
   }
 
+  @Test("only a dominating write proves a subscript is present")
+  presence() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "local", typeName: "Map:int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "load", typeName: "Map:int", left: 0, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "literal:k", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "0", typeName: "int", left: -3, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "range", typeName: "void", left: 2, right: 3, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "map:set", typeName: "double", left: 1, right: 4, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "loop", typeName: "void", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "load", typeName: "Map:int", left: 0, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "literal:k", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "map:get", typeName: "int", left: 7, right: 8, binary: BinaryOp.None });
+    let reads = new LoopReads { start: 6 };
+    let read = values[9];
+    Expect.equal(reads.loopReads(values), 1);
+    Expect.equal(values[9].op, "loopRead:map:stored");
+    values[9] = read;
+    values[8] = new CheckedValue { op: "literal:z", typeName: "string", left: -1, right: -1, binary: BinaryOp.None };
+    Expect.equal(reads.loopReads(values), 1);
+    Expect.equal(values[9].op, "loopRead:map:get");
+    values[8] = values[2];
+    values[9] = read;
+    values[6] = new CheckedValue { op: "map:query:delete", typeName: "MapResult:int", left: 1, right: 2, binary: BinaryOp.None };
+    values[7] = new CheckedValue { op: "loop", typeName: "void", left: -1, right: -1, binary: BinaryOp.None };
+    values[9] = new CheckedValue { op: "map:get", typeName: "int", left: 1, right: 8, binary: BinaryOp.None };
+    let after = new LoopReads { start: 7 };
+    Expect.equal(after.loopReads(values), 1);
+    Expect.equal(values[9].op, "loopRead:map:get");
+  }
+
   @Test("dynamic keys stay inside the loop")
   key() {
     let reads = new LoopReads { start: 1 };

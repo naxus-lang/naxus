@@ -1,3 +1,4 @@
+import { MapPolicy } from '@naxus/collections/map-policy';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
@@ -75,7 +76,18 @@ object ReceiverPlan {
       }
     }
     if (kind.startsWith("Map:")) {
-      if (text != "set") { return this.reject(nodes, syntax, "unsupported map operation"); }
+      if (text == "size") {
+        if (node.right >= 0) { return this.reject(nodes, syntax, "unexpected map arguments"); }
+        this.first = operators.emit(out, "int", "map:size", target, -1);
+        return ReceiverOperation.Complete;
+      }
+      if (text != "set") {
+        let policy = new MapPolicy { operation: text };
+        if (policy.missing() == "") { return this.reject(nodes, syntax, "unsupported map operation"); }
+        this.first = syntax.single(nodes, node.right);
+        if (this.first < 0) { return this.reject(nodes, syntax, "expected one map key"); }
+        return ReceiverOperation.MapQuery;
+      }
       if (node.right < 0) { return this.reject(nodes, syntax, "missing map arguments"); }
       let key = nodes[node.right].left;
       if (key < 0) { return this.reject(nodes, syntax, "missing map value"); }

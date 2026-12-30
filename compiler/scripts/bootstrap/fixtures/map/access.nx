@@ -1,0 +1,65 @@
+import { Point } from './point.nx';
+
+class App {
+  run() {
+    let m = new Map<string, int> {};
+    let key = "zero";
+    if (m.size() != 0) { return 1.0; }
+    if (m.has(key)) { return 2.0; }
+    let absent = m.get(key);
+    if (absent != null) { return 3.0; }
+    let missing = m.delete(key);
+    if (missing != null) { return 4.0; }
+    m.set(key, 0);
+    if (m.has(key) == false) { return 5.0; }
+    let zero = m.get(key);
+    if (zero == null) { return 6.0; }
+    m[key] = -2147483648;
+    if (m.size() != 1) { return 7.0; }
+    let removed = m.delete(key);
+    if (removed == null) { return 8.0; }
+    if (m.has(key)) { return 9.0; }
+    m.set(key, 42);
+    console.log(zero, removed, m[key], m.size());
+
+    let ids = new Map<string, i64> {};
+    ids.set(key, 9007199254740993);
+    let high = ids.delete(key);
+    if (high == null) { return 10.0; }
+    console.log(high, ids.size());
+
+    let labels = new Map<string, string> {};
+    labels.set("", "");
+    let empty = labels.get("");
+    if (empty == null) { return 11.0; }
+    labels[""] = "日本";
+    let snapshot = labels.get("");
+    let moved = labels.delete("");
+    if (snapshot == null) { return 12.0; }
+    if (moved == null) { return 13.0; }
+    labels.set("", "次");
+    console.log(empty.length(), snapshot, moved, labels[""]);
+    let points = new Map<string, Point> { ("a", { x: 3.0, y: 4.0 }) };
+    let point = points.delete("a");
+    if (point == null) { return 14.0; }
+    console.log(point.x, point.y, points.size());
+    let flags = new Map<string, boolean> {};
+    flags[key] = false;
+    let flag = flags.get(key);
+    if (flag == null) { return 15.0; }
+    if (flag) { return 16.0; }
+    flags.set(key, true);
+    if (flags[key] == false) { return 17.0; }
+    let vanished = labels.get("absent");
+    if (vanished != null) { return 20.0; }
+    if (labels.delete("absent") != null) { return 21.0; }
+    if (m.get("missing") != null) { return 22.0; }
+    if (m.get(key) == null) { return 23.0; }
+    let prices = new Map<string, double> {};
+    prices.set(key, 0.0 - 1.5);
+    let price = prices.delete(key);
+    if (price == null) { return 18.0; }
+    if (price != (0.0 - 1.5)) { return 19.0; }
+    return 0.0;
+  }
+}

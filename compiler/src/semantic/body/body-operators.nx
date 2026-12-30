@@ -1,3 +1,4 @@
+import { NullGuard } from './values/null-guard.nx';
 import { BodySyntax } from './body-syntax.nx';
 import { LocalScope } from './local-scope.nx';
 import { MemberTable } from './member-table.nx';
@@ -257,6 +258,10 @@ object BodyOperators {
     let kind = out[ref].typeName;
     let slot = this.emit(out, kind, "load", ref, -1);
     if (kind == "int") { return this.follow(slot, ref); }
+    if (kind.startsWith("MapResult:")) {
+      let guard = new NullGuard { absent: "map:null", present: "map:present" };
+      if (guard.narrowed(ref, out)) { return this.emit(out, kind.substring(10, kind.length()), "extract", slot, 1); }
+    }
     return slot;
   }
 
@@ -288,6 +293,8 @@ object BodyOperators {
   mapError(table: MemberTable, members: List<Member>, kind: string): string {
     let element = kind.substring(4, kind.length());
     if (element == "i64") { return ""; }
+    if (element == "double") { return ""; }
+    if (element == "boolean") { return ""; }
     if (element != "string") {
       if (element != "int") {
         if (table.width(members, element) != 2) { return "unsupported map value"; }

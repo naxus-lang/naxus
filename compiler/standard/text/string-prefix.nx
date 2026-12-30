@@ -1,20 +1,28 @@
-import { nx_text_byte } from './text-ffi.nx';
+import { nx_text_byte_at, nx_text_size } from './text-ffi.nx';
 
 class StringPrefix {
   matches(text: string, prefix: string): int {
-    let b = nx_text_byte(prefix, 0);
-    if (b < 0) { return 1; }
-    let i = 0;
-    if (b < 128) {
-      if (nx_text_byte(text, 0) != b) { return 0; }
-      b = nx_text_byte(prefix, 1);
+    if (nx_text_size(prefix) == 0) { return 1; }
+    if (nx_text_size(text) == 0) { return 0; }
+    let first = nx_text_byte_at(prefix, 0);
+    // Load both independent leading bytes before branching. Only a
+    // non-ASCII prefix can match a different leading byte via U+FFFD.
+    if (nx_text_byte_at(text, 0) != first) {
+      if (first < 128) { return 0; }
+    }
+
+    // The mismatching case needs neither a loop offset nor a mutable byte.
+    let i: i64 = 0;
+    let b = first;
+    if (first < 128) {
+      b = nx_text_byte_at(prefix, 1);
       i = 1;
     }
     // Run through ASCII with a shared offset. The first non-ASCII byte
     // starts at a known boundary, even if the source is malformed.
-    for (; b < 128; b = nx_text_byte(prefix, i)) {
+    for (; b < 128; b = nx_text_byte_at(prefix, i)) {
       if (b < 0) { return 1; }
-      if (nx_text_byte(text, i) != b) { return 0; }
+      if (nx_text_byte_at(text, i) != b) { return 0; }
       i = i + 1;
     }
 
@@ -25,31 +33,31 @@ class StringPrefix {
     for (; i >= 0; ) {
       let lead = 0;
       if (key) {
-        lead = nx_text_byte(prefix, i);
+        lead = nx_text_byte_at(prefix, i);
         if (lead < 0) { return 1; }
       } else {
-        lead = nx_text_byte(text, j);
+        lead = nx_text_byte_at(text, j);
         if (lead < 128) { return 0; }
       }
       if (lead < 128) {
-        if (nx_text_byte(text, j) != lead) { return 0; }
+        if (nx_text_byte_at(text, j) != lead) { return 0; }
         i = i + 1;
         j = j + 1;
       } else {
-        let width = 1;
+        let width: i64 = 1;
         let second = 0;
         let third = 0;
         let fourth = 0;
         if (lead >= 194) {
           if (lead <= 244) {
             if (key) {
-              second = nx_text_byte(prefix, i + 1);
-              third = nx_text_byte(prefix, i + 2);
-              fourth = nx_text_byte(prefix, i + 3);
+              second = nx_text_byte_at(prefix, i + 1);
+              third = nx_text_byte_at(prefix, i + 2);
+              fourth = nx_text_byte_at(prefix, i + 3);
             } else {
-              second = nx_text_byte(text, j + 1);
-              third = nx_text_byte(text, j + 2);
-              fourth = nx_text_byte(text, j + 3);
+              second = nx_text_byte_at(text, j + 1);
+              third = nx_text_byte_at(text, j + 2);
+              fourth = nx_text_byte_at(text, j + 3);
             }
             width = 2;
             if (lead >= 224) {
@@ -79,13 +87,13 @@ class StringPrefix {
           i = i + width;
           if (replacement) { key = false; }
           else {
-            if (nx_text_byte(text, j) != lead) { return 0; }
-            if (nx_text_byte(text, j + 1) != second) { return 0; }
+            if (nx_text_byte_at(text, j) != lead) { return 0; }
+            if (nx_text_byte_at(text, j + 1) != second) { return 0; }
             if (width >= 3) {
-              if (nx_text_byte(text, j + 2) != third) { return 0; }
+              if (nx_text_byte_at(text, j + 2) != third) { return 0; }
             }
             if (width == 4) {
-              if (nx_text_byte(text, j + 3) != fourth) { return 0; }
+              if (nx_text_byte_at(text, j + 3) != fourth) { return 0; }
             }
             j = j + width;
           }

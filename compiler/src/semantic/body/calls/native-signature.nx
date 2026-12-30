@@ -26,6 +26,9 @@ object NativeSignature {
 
   value(name: string): boolean {
     if (name == "nx_text_byte") { return this.define("string/int", "int"); }
+    if (name == "nx_text_byte_at") { return this.define("string/i64", "int"); }
+    if (name == "nx_text_size") { return this.define("string", "i64"); }
+    if (name == "nx_text_word") { return this.define("string/i64", "i64"); }
     if (name == "nx_llvm_check") { return this.define("string/string", "int"); }
     if (name == "nx_llvm_emit") { return this.define("string/string/string/string/int", "int"); }
     if (name == "nx_test_hits") { return this.define("int", "int"); }

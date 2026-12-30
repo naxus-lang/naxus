@@ -1,0 +1,6 @@
+// Metadata following the large-owner, free-list and spelling tables.
+struct TextArena {
+  indexed: u64;
+  ascii: u64;
+  used: u64;
+}

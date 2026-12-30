@@ -1,2 +1,8 @@
 // Read a borrowed byte, or -1 outside the view. No pointer escapes.
 extern function nx_text_byte(text: string, offset: int): int;
+// Byte positions inside a view can exceed the public scalar index width.
+extern function nx_text_byte_at(text: string, offset: i64): int;
+extern function nx_text_size(text: string): i64;
+// Read eight unaligned bytes without advancing, or return all bits set.
+// Callers check the available width before comparing arbitrary binary data.
+extern function nx_text_word(text: string, offset: i64): i64;

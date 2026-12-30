@@ -1,0 +1,101 @@
+import { nx_text_size, nx_text_byte_at, nx_text_word } from './text-ffi.nx';
+import { StringScalar } from './string-scalar.nx';
+
+class StringPositions {
+  constructor(private scalar: StringScalar) {}
+
+  // The high bit of each byte is independent of the machine byte order.
+  // A short tail returns all ones, so it cannot pass the ASCII test.
+  advance(text: string, pos: i64, remaining: i64): int {
+    if (remaining >= 8) {
+      let mask: i64 = -9187201950435737472;
+      let first = nx_text_word(text, pos);
+      if ((first & mask) == 0) {
+        if (remaining >= 32) {
+          let next = nx_text_word(text, pos + 8) | nx_text_word(text, pos + 16);
+          if (((next | nx_text_word(text, pos + 24)) & mask) == 0) { return 32; }
+        }
+        return 8;
+      }
+    }
+    if (nx_text_byte_at(text, pos) < 128) { return 1; }
+    return this.scalar.read(text, pos) % 8;
+  }
+
+  length(text: string): i64 {
+    let size = nx_text_size(text);
+    let count: i64 = 0;
+    let pos: i64 = 0;
+    for (; pos < size; ) {
+      let width = this.advance(text, pos, size - pos);
+      pos = pos + i64(width);
+      if (width >= 8) { count = count + i64(width); }
+      else { count = count + 1; }
+    }
+    return count;
+  }
+
+  // The endpoint is a boundary. An interior byte is never a scalar index.
+  seek(text: string, target: i64, bytes: boolean): i64 {
+    let size = nx_text_size(text);
+    if (target < 0) { return -1; }
+    if (target > size) { return -1; }
+    let index: i64 = 0;
+    let offset: i64 = 0;
+    for (; offset <= size; ) {
+      if (bytes) {
+        if (offset == target) { return index; }
+        if (offset > target) { return -1; }
+      } else {
+        if (index == target) { return offset; }
+      }
+      if (offset == size) { return -1; }
+      let remaining = target - index;
+      if (bytes) { remaining = target - offset; }
+      let width = this.advance(text, offset, remaining);
+      offset = offset + i64(width);
+      if (width >= 8) { index = index + i64(width); }
+      else { index = index + 1; }
+    }
+    return -1;
+  }
+
+  point(text: string, index: i64): int {
+    let offset = this.seek(text, index, false);
+    if (offset < 0) { return -1; }
+    let token = this.scalar.read(text, offset);
+    if (token < 0) { return -1; }
+    return token / 8;
+  }
+
+  // Count the bytes needed by an independent slice. Each malformed
+  // input byte expands to three. A real U+FFFD already uses three.
+  sliceSize(text: string, start: i64, end: i64): i64 {
+    if (start < 0) { return -1; }
+    if (end < start) { return -1; }
+    if (end > nx_text_size(text)) { return -1; }
+    let offset = this.seek(text, start, false);
+    if (offset < 0) { return -1; }
+    let count: i64 = 0;
+    let mask: i64 = -9187201950435737472;
+    for (let i = start; i < end; ) {
+      let ascii = false;
+      if (end - i >= 8) { ascii = (nx_text_word(text, offset) & mask) == 0; }
+      if (ascii) {
+        offset = offset + 8;
+        count = count + 8;
+        i = i + 8;
+      } else {
+        let token = this.scalar.read(text, offset);
+        if (token < 0) { return -1; }
+        let width = i64(token % 8);
+        offset = offset + width;
+        count = count + width;
+        if (token == 65533 * 8 + 1) { count = count + 2; }
+        i = i + 1;
+      }
+      if (count < 0) { return -1; }
+    }
+    return count;
+  }
+}

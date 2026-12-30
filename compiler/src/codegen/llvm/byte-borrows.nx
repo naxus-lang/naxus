@@ -1,0 +1,203 @@
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BodyEligibility } from './body-eligibility.nx';
+
+// Byte readers have no scalar cursor. Prove this across checked methods
+// before reserving locals or scheduling drops. A cycle, foreign call or
+// unresolved callee cannot establish the proof.
+class ByteBorrows {
+  constructor(private eligibility: BodyEligibility) {}
+
+  primitive(op: string): boolean {
+    if (op == "native:nx_text_size") { return true; }
+    if (op == "native:nx_text_byte") { return true; }
+    if (op == "native:nx_text_byte_at") { return true; }
+    if (op == "native:nx_text_word") { return true; }
+    return false;
+  }
+
+  scalar(kind: string): boolean {
+    if (kind == "int") { return true; }
+    if (kind == "i64") { return true; }
+    if (kind == "boolean") { return true; }
+    return false;
+  }
+
+  step(values: List<CheckedValue>, start: int, end: int, i: int): boolean {
+    let v = values[i];
+    let op = v.op;
+    if (v.left == -3) { return this.scalar(v.typeName); }
+    if (op == "local") {
+      if (v.typeName != "string") { return this.scalar(v.typeName); }
+      if (v.left <= start) { return false; }
+      if (values[v.left].op != "parameter") { return false; }
+      for (let j = i + 1; j <= end; j = j + 1) {
+        if (values[j].right == i) { return false; }
+        if (values[j].left == i) { if (values[j].op != "load") { return false; } }
+      }
+      return true;
+    }
+    if (op == "store") {
+      if (v.left <= start) { return false; }
+      if (values[v.left].op != "local") { return false; }
+      return this.scalar(values[v.left].typeName);
+    }
+    if (op == "cast") {
+      if (this.scalar(v.typeName) == false) { return false; }
+      return this.scalar(values[v.left].typeName);
+    }
+    if (op == "service") { return true; }
+    if (op == "self") { return true; }
+    if (op == "truth") { return true; }
+    if (op.startsWith("text:")) { return false; }
+    if (op.startsWith("dec:")) { return false; }
+    if (this.eligibility.leafTextStep(op)) { return true; }
+    return this.eligibility.scalarStep(values, v);
+  }
+
+  reader(values: List<CheckedValue>, start: int, end: int, safe: List<int>): boolean {
+    if (start < 0) { return false; }
+    if (end - start > 512) { return false; }
+    if (values[start].op.startsWith("method:") == false) { return false; }
+    if (values[start].left >= 0) { return false; }
+    if (values[start].right >= 0) { return false; }
+    if (this.scalar(values[end].typeName) == false) { return false; }
+    let reads = false;
+    for (let i = start + 1; i < end; i = i + 1) {
+      let op = values[i].op;
+      if (op.startsWith("invoke:")) {
+        let target = "method:" + op.substring(7, op.length());
+        let found = false;
+        for (let k = 0; k < safe.length(); k = k + 1) {
+          if (values[safe[k]].op == target) { found = true; }
+        }
+        if (found == false) { return false; }
+        reads = true;
+      } else {
+        if (this.primitive(op)) { reads = true; }
+        else { if (this.step(values, start, end, i) == false) { return false; } }
+      }
+    }
+    return reads;
+  }
+
+  // All string loads have been forwarded to immutable parameters. Keep
+  // only a top-level, terminating guard: if (size(p) == 0) { return n; }.
+  // No conclusion from a nested branch or loop is valid after its join.
+  guardedParameter(values: List<CheckedValue>, branch: int, end: int): int {
+    if (branch + 4 >= end) { return -1; }
+    if (values[branch + 1].left != -3) { return -1; }
+    if (values[branch + 2].op != "return") { return -1; }
+    if (values[branch + 3].op != "else") { return -1; }
+    if (values[branch + 3].left != branch) { return -1; }
+    if (values[branch + 4].op != "end") { return -1; }
+    if (values[branch + 4].left != branch) { return -1; }
+    let test = values[values[branch].left];
+    if (test.op != "binary") { return -1; }
+    if (test.binary != BinaryOp.Equal) { return -1; }
+    if (values[test.right].left != -3) { return -1; }
+    if (values[test.right].op != "0") { return -1; }
+    let size = values[test.left];
+    if (size.op != "native:nx_text_size") { return -1; }
+    let input = values[values[size.left].left];
+    if (input.op != "forward") { return -1; }
+    return input.left;
+  }
+
+  firstParameter(values: List<CheckedValue>, arg: int): int {
+    let offset = values[arg];
+    if (offset.right < 0) { return -1; }
+    let index = values[offset.left];
+    if (index.left != -3) { return -1; }
+    if (index.op != "0") { return -1; }
+    let input = values[values[offset.right].left];
+    if (input.op != "forward") { return -1; }
+    return input.left;
+  }
+
+  firstBytes(values: List<CheckedValue>, start: int, end: int): void {
+    let nonempty = new List<int> {};
+    let depth = 0;
+    for (let i = start + 1; i < end; i = i + 1) {
+      let v = values[i];
+      if (v.op == "if") {
+        if (depth == 0) {
+          let parameter = this.guardedParameter(values, i, end);
+          if (parameter >= 0) { nonempty.add(parameter); }
+        }
+        depth = depth + 1;
+      }
+      if (v.op == "loop") { depth = depth + 1; }
+      if (v.op == "end") { depth = depth - 1; }
+      if (v.op == "repeat") { depth = depth - 1; }
+      if (v.op == "native:nx_text_byte_at") {
+        let parameter = this.firstParameter(values, v.left);
+        for (let j = 0; j < nonempty.length(); j = j + 1) {
+          if (parameter == nonempty[j]) {
+            values[i] = new CheckedValue { op: v.op, typeName: v.typeName, binary: v.binary, left: v.left, right: parameter };
+          }
+        }
+      }
+    }
+  }
+
+  // Preserve a read-only byte result as an SSA value. A mutable loop
+  // counter or an address use still requires its original stack slot.
+  immutableByte(values: List<CheckedValue>, slot: int, end: int): boolean {
+    let v = values[slot];
+    if (v.typeName != "int") { return false; }
+    if (v.left < 0) { return false; }
+    if (values[v.left].op != "native:nx_text_byte_at") { return false; }
+    for (let i = slot + 1; i <= end; i = i + 1) {
+      if (values[i].right == slot) { return false; }
+      if (values[i].left == slot) { if (values[i].op != "load") { return false; } }
+    }
+    return true;
+  }
+
+  forward(values: List<CheckedValue>): void {
+    let safe = new List<int> {};
+    let ends = new List<int> {};
+    // Normally callees precede callers. Bound additional passes so deep
+    // graphs keep their ordinary ownership path.
+    let changed = true;
+    for (let pass = 0; pass < 8; pass = pass + 1) {
+      if (changed) {
+        changed = false;
+        for (let i = 0; i < values.length(); i = i + 1) {
+          if (values[i].op == "finish") {
+            let start = values[i].left;
+            let known = false;
+            for (let k = 0; k < safe.length(); k = k + 1) {
+              if (safe[k] == start) { known = true; }
+            }
+            if (known == false) {
+              if (this.reader(values, start, i, safe)) {
+                safe.add(start);
+                ends.add(i);
+                changed = true;
+              }
+            }
+          }
+        }
+      }
+    }
+    for (let k = 0; k < safe.length(); k = k + 1) {
+      for (let i = safe[k] + 1; i < ends[k]; i = i + 1) {
+        let v = values[i];
+        if (v.op == "local") {
+          if (v.typeName == "string") {
+            values[i] = new CheckedValue { binary: BinaryOp.None, typeName: "string", op: "forward", left: v.left, right: -1 };
+          }
+          if (this.immutableByte(values, i, ends[k])) {
+            values[i] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "forward", left: v.left, right: -1 };
+          }
+        }
+        if (v.op == "load") {
+          if (values[v.left].op == "forward") { values[i] = values[v.left]; }
+        }
+      }
+      this.firstBytes(values, safe[k], ends[k]);
+    }
+  }
+}

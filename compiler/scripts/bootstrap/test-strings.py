@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 from instrument import instrument
 from prefix import test as test_prefix
+from text_readers import check as check_readers
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = (("debug", ()), ("release", ("--release",)))
@@ -222,3 +223,4 @@ if __name__ == "__main__":
         for target in ("native", "js"):
             verify(sdk / "bin/naxus", Path(tmp).resolve() / target, target)
         test_prefix(sdk, Path(tmp).resolve())
+        check_readers(sdk, Path(tmp).resolve() / "private")

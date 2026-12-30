@@ -1,4 +1,5 @@
 import { ConstantLoops } from './constant-loops.nx';
+import { ByteBorrows } from './byte-borrows.nx';
 import { LiteralQueries } from './literal-queries.nx';
 import { LocalValues } from './local-values.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
@@ -6,11 +7,12 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { RecordEmitter } from './record-emitter.nx';
 
 class BodyPreparation {
-  constructor(private constants: ConstantLoops, private queries: LiteralQueries, private locals: LocalValues, private records: RecordEmitter) {}
+  constructor(private constants: ConstantLoops, private queries: LiteralQueries, private locals: LocalValues, private records: RecordEmitter, private bytes: ByteBorrows) {}
 
   // Finish all transformations before collecting row and cleanup metadata.
   optimize(values: List<CheckedValue>, split: boolean, borrowedReturns: List<int>): void {
     let queries = this.queries.eligible(values);
+    let byteViews = false;
     let depth = 0;
     for (let pos = 0; pos < values.length(); pos = pos + 1) {
       let item = values[pos];
@@ -26,7 +28,10 @@ class BodyPreparation {
           this.optimizeText(values, pos, item, split, depth);
         }
       }
-      if (item.op == "native:nx_uart_write") { this.borrowText(values, pos); }
+      if (item.op.startsWith("native:")) {
+        if (item.op == "native:nx_uart_write") { this.borrowText(values, pos); }
+        if (this.bytes.primitive(item.op)) { byteViews = true; }
+      }
       if (item.op == "map:new") { this.locals.map(values, pos); }
       if (item.op == "region:map") { this.locals.map(values, pos); }
       if (item.op == "atomic slot") {
@@ -35,6 +40,7 @@ class BodyPreparation {
         }
       }
     }
+    if (byteViews) { this.bytes.forward(values); }
   }
 
   // The board borrows its argument synchronously. Forward an unmodified

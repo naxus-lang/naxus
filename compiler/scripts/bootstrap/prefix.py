@@ -139,7 +139,9 @@ def exercise(sdk, work, member=None, legacy=False):
             assert run(work, exe) == ("1\n" if name == "text" else "")
             if not legacy:
                 symbols = run(work, "nm", exe)
-                for key in (IMPL, "naxus_string_starts_with", "nx_text_byte"):
+                for key in (IMPL, "naxus_string_starts_with", "nx_text_byte", "nx_text_size", "nx_text_word",
+                            "StringPositions.", "StringSearch.", "StringScalar.", "StringSlice.", "StringStorage.",
+                            "OwnedSlice.", "BorrowedSlice.", "nx_view_"):
                     assert key not in ir and key not in symbols, (name, key)
         print(mode, len(CASES), "constant and runtime prefix pairs, invalid inputs and unused controls passed")
     return profiles

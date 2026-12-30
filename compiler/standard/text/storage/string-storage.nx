@@ -1,0 +1,222 @@
+import { TextBuffer } from './text-buffer.nx';
+import { TextArena } from './text-arena.nx';
+import { nx_alloc_bytes, nx_release_bytes, nx_load_word, nx_store_word,
+         nx_store_byte, nx_copy_bytes, nx_zero_bytes, nx_load_byte, nx_equal_bytes } from './memory-ffi.nx';
+
+// Only the isolated Native unit supplies addresses. A view is borrowed for
+// one call. A nonzero result of create, duplicate, join or take is owned.
+class StringStorage {
+  open(): u64 {
+    return nx_zero_bytes(u64(0), this.payload(u64(0)) + u64(33554432));
+  }
+
+  // The caller has already released all outstanding owners. The pinned
+  // short views and the free lists belong to the same allocation.
+  close(arena: u64): void {
+    if (arena != u64(0)) { nx_release_bytes(u64(0), arena); }
+  }
+
+  // LP64 tables, followed by the metadata and a single aligned payload.
+  // Each of the 16 large slots is an address and a reference count.
+  bins(arena: u64): u64 { return arena + u64(sizeOf<u64>()) * u64(32); }
+  small(arena: u64): u64 { return this.bins(arena) + u64(sizeOf<u64>()) * u64(19); }
+  metadata(arena: u64): u64 { return this.small(arena) + u64(sizeOf<u64>()) * u64(256); }
+  payload(arena: u64): u64 { return this.metadata(arena) + u64(sizeOf<TextArena>()); }
+
+  shared(arena: u64, p: u64): boolean {
+    if (arena == u64(0)) { return false; }
+    if (p < this.payload(arena)) { return false; }
+    return p - this.payload(arena) < u64(33554432);
+  }
+
+  // Only inspect the side table, never bytes preceding a foreign view.
+  largeSlot(arena: u64, owner: u64): u64 {
+    let start = arena;
+    let step = u64(sizeOf<u64>()) * u64(2);
+    for (let i = u64(0); i < u64(16); i = i + u64(1)) {
+      let slot = start + i * step;
+      if (nx_load_word(slot) == owner) { return slot; }
+    }
+    return u64(0);
+  }
+
+  retain(refs: u64): boolean {
+    let count = nx_load_word(refs);
+    if (count == u64(-1)) { return false; }
+    nx_store_word(refs, count + u64(1));
+    return true;
+  }
+
+  decrement(refs: u64): boolean {
+    let count = nx_load_word(refs) - u64(1);
+    nx_store_word(refs, count);
+    return count == u64(0);
+  }
+
+  data(p: u64): u64 { return nx_load_word(p + u64(offsetOf<TextBuffer>("data"))); }
+
+  length(p: u64): u64 {
+    if (p == u64(0)) { return u64(0); }
+    return nx_load_word(p + u64(offsetOf<TextBuffer>("bytes")));
+  }
+
+  // A free slot stores the next item in its data word. Each live item
+  // has one reference word immediately before its normal view header.
+  bin(bytes: u64): int {
+    let overhead = u64(sizeOf<TextBuffer>()) + u64(sizeOf<u64>());
+    let index = 5;
+    for (let capacity = u64(32); capacity <= bytes + overhead; capacity = capacity + capacity) {
+      index = index + 1;
+    }
+    return index;
+  }
+
+  reserve(arena: u64, bytes: u64): u64 {
+    let word = u64(sizeOf<u64>());
+    if (bytes >= u64(262144) - u64(sizeOf<TextBuffer>()) - word) { return u64(0); }
+    let index = this.bin(bytes);
+    let slot = this.bins(arena) + word * u64(index);
+    let item = nx_load_word(slot);
+    if (item != u64(0)) {
+      nx_store_word(slot, this.data(item + word));
+    } else {
+      let capacity = u64(1) << index;
+      let cursor = this.metadata(arena) + u64(offsetOf<TextArena>("used"));
+      let used = nx_load_word(cursor);
+      if (capacity > u64(33554432) - used) { return u64(0); }
+      item = this.payload(arena) + used;
+      nx_store_word(cursor, used + capacity);
+    }
+    nx_store_word(item, u64(1));
+    return item + word;
+  }
+
+  create(arena: u64, bytes: u64): u64 {
+    let header = u64(sizeOf<TextBuffer>());
+    if (bytes > u64(-1) - header - u64(1)) { return u64(0); }
+    let owner = u64(0);
+    if (arena != u64(0)) { owner = this.reserve(arena, bytes); }
+    if (owner == u64(0)) {
+      owner = nx_alloc_bytes(u64(0), header + bytes + u64(1), u64(alignOf<TextBuffer>()));
+      if (owner == u64(0)) { return owner; }
+      if (arena != u64(0)) {
+        if (bytes >= u64(262144)) {
+          let slot = this.largeSlot(arena, u64(0));
+          if (slot != u64(0)) {
+            nx_store_word(slot, owner);
+            nx_store_word(slot + u64(sizeOf<u64>()), u64(1));
+          }
+        }
+      }
+    }
+    let begin = owner + header;
+    nx_store_word(owner + u64(offsetOf<TextBuffer>("data")), begin);
+    nx_store_word(owner + u64(offsetOf<TextBuffer>("bytes")), bytes);
+    nx_store_byte(begin + bytes, u64(0));
+    return owner;
+  }
+
+  copy(arena: u64, bytes: u64, count: u64): u64 {
+    let owner = this.create(arena, count);
+    if (owner != u64(0)) {
+      if (count != u64(0)) { nx_copy_bytes(this.data(owner), bytes, count); }
+    }
+    return owner;
+  }
+
+  shortCopy(arena: u64, data: u64, count: u64): u64 {
+    let key = count * u64(37);
+    if (count != u64(0)) {
+      key = key + nx_load_byte(data) * u64(11) + nx_load_byte(data + count - u64(1));
+    }
+    let word = u64(sizeOf<u64>());
+    let slot = this.small(arena) + (key & u64(255)) * word;
+    let hit = nx_load_word(slot);
+    if (hit != u64(0)) {
+      if (this.length(hit) == count) {
+        if (nx_equal_bytes(this.data(hit), data, count) != 0) {
+          if (this.retain(hit - word)) { return hit; }
+        }
+      }
+    }
+    let owner = this.copy(arena, data, count);
+    if (hit == u64(0)) {
+      if (this.shared(arena, owner)) {
+        if (this.retain(owner - word)) { nx_store_word(slot, owner); }
+      }
+    }
+    return owner;
+  }
+
+  duplicate(arena: u64, view: u64): u64 {
+    if (view == u64(0)) { return u64(0); }
+    let data = this.data(view);
+    if (data == u64(0)) { return this.create(arena, u64(0)); }
+    let count = this.length(view);
+    if (arena != u64(0)) {
+      if (this.shared(arena, view)) {
+        if (this.retain(view - u64(sizeOf<u64>()))) { return view; }
+      } else {
+        if (count >= u64(262144)) {
+          let slot = this.largeSlot(arena, view);
+          if (slot != u64(0)) {
+            if (this.retain(slot + u64(sizeOf<u64>()))) { return view; }
+          }
+        }
+        if (count <= u64(31)) { return this.shortCopy(arena, data, count); }
+      }
+    }
+    return this.copy(arena, data, count);
+  }
+
+  join(arena: u64, left: u64, right: u64): u64 {
+    let n = this.length(left);
+    let m = this.length(right);
+    if (n > u64(-1) - m) { return u64(0); }
+    let owner = this.create(arena, n + m);
+    if (owner == u64(0)) { return owner; }
+    let target = this.data(owner);
+    if (n != u64(0)) { nx_copy_bytes(target, this.data(left), n); }
+    if (m != u64(0)) { nx_copy_bytes(target + n, this.data(right), m); }
+    return owner;
+  }
+
+  take(slot: u64): u64 {
+    if (slot == u64(0)) { return u64(0); }
+    let owner = nx_load_word(slot);
+    nx_store_word(slot, u64(0));
+    return owner;
+  }
+
+  // Return true only for the last reference to a heap allocation.
+  retire(arena: u64, owner: u64): boolean {
+    if (owner == u64(0)) { return false; }
+    if (arena != u64(0)) {
+      let word = u64(sizeOf<u64>());
+      if (this.shared(arena, owner)) {
+        let item = owner - word;
+        if (this.decrement(item)) {
+          let indexed = this.metadata(arena) + u64(offsetOf<TextArena>("indexed"));
+          if (nx_load_word(indexed) == owner) { nx_store_word(indexed, u64(0)); }
+          let index = this.bin(this.length(owner));
+          let bin = this.bins(arena) + word * u64(index);
+          nx_store_word(owner + u64(offsetOf<TextBuffer>("data")), nx_load_word(bin));
+          nx_store_word(bin, item);
+        }
+        return false;
+      }
+      if (this.length(owner) >= u64(262144)) {
+        let slot = this.largeSlot(arena, owner);
+        if (slot != u64(0)) {
+          if (this.decrement(slot + word) == false) { return false; }
+          nx_store_word(slot, u64(0));
+        }
+      }
+    }
+    return true;
+  }
+
+  release(arena: u64, owner: u64): void {
+    if (this.retire(arena, owner)) { nx_release_bytes(u64(0), owner); }
+  }
+}

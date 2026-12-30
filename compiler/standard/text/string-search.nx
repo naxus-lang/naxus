@@ -1,0 +1,122 @@
+import { nx_text_byte_at, nx_text_size, nx_text_word } from './text-ffi.nx';
+import { StringScalar } from './string-scalar.nx';
+
+class StringSearch {
+  constructor(private scalar: StringScalar) {}
+
+  // Equality deliberately compares bytes, including embedded zeroes.
+  equal(text: string, key: string): boolean {
+    let n = nx_text_size(text);
+    if (n != nx_text_size(key)) { return false; }
+    if (n == 0) { return true; }
+    let i: i64 = 0;
+    for (; n - i >= 32; i = i + 32) {
+      let diff = nx_text_word(text, i) ^ nx_text_word(key, i);
+      diff = diff | (nx_text_word(text, i + 8) ^ nx_text_word(key, i + 8));
+      diff = diff | (nx_text_word(text, i + 16) ^ nx_text_word(key, i + 16));
+      diff = diff | (nx_text_word(text, i + 24) ^ nx_text_word(key, i + 24));
+      if (diff != 0) { return false; }
+    }
+    for (; n - i >= 8; i = i + 8) {
+      if (nx_text_word(text, i) != nx_text_word(key, i)) { return false; }
+    }
+    for (; i < n; i = i + 1) {
+      if (nx_text_byte_at(text, i) != nx_text_byte_at(key, i)) { return false; }
+    }
+    return true;
+  }
+
+  ends(text: string, key: string): boolean {
+    let i = nx_text_size(text);
+    let j = nx_text_size(key);
+    for (; j > 0; ) {
+      if (i == 0) { return false; }
+      let last = nx_text_byte_at(key, j - 1);
+      if (last < 128) {
+        if (last != nx_text_byte_at(text, i - 1)) { return false; }
+        i = i - 1;
+        j = j - 1;
+      } else {
+        let a = this.scalar.previous(text, i);
+        let b = this.scalar.previous(key, j);
+        if (a / 8 != b / 8) { return false; }
+        i = i - i64(a % 8);
+        j = j - i64(b % 8);
+      }
+    }
+    return true;
+  }
+
+  matches(text: string, offset: i64, key: string): boolean {
+    let i = offset;
+    let size = nx_text_size(key);
+    let j: i64 = 0;
+    for (; j < size; ) {
+      let a = this.scalar.read(text, i);
+      if (a < 0) { return false; }
+      let b = this.scalar.read(key, j);
+      if (a / 8 != b / 8) { return false; }
+      i = i + i64(a % 8);
+      j = j + i64(b % 8);
+    }
+    return true;
+  }
+
+  // Maintain a scalar window. A hash hit always requires a full comparison.
+  index(text: string, key: string): i64 {
+    let size = nx_text_size(key);
+    if (size == 0) { return 0; }
+    // An ASCII byte never occurs within a multibyte scalar. Short ASCII
+    // needles need only a forward scan, including across malformed input.
+    if (size <= 2) {
+      let one = nx_text_byte_at(key, 0);
+      let two = nx_text_byte_at(key, 1);
+      if (one < 128) {
+        if (two < 128) {
+          let n = nx_text_size(text);
+          let pos: i64 = 0;
+          let ordinal: i64 = 0;
+          for (; pos < n; ordinal = ordinal + 1) {
+            let byte = nx_text_byte_at(text, pos);
+            if (byte == one) {
+              if (size == 1) { return ordinal; }
+              if (two == nx_text_byte_at(text, pos + 1)) { return ordinal; }
+            }
+            if (byte < 128) { pos = pos + 1; }
+            else { pos = pos + i64(this.scalar.read(text, pos) % 8); }
+          }
+          return -1;
+        }
+      }
+    }
+    let expected: i64 = 0;
+    let actual: i64 = 0;
+    let power: i64 = 1;
+    let left: i64 = 0;
+    let right: i64 = 0;
+    let j: i64 = 0;
+    for (; j < size; ) {
+      let a = this.scalar.read(text, right);
+      if (a < 0) { return -1; }
+      let b = this.scalar.read(key, j);
+      if (j > 0) { power = power * 1000003; }
+      actual = actual * 1000003 + i64(a / 8);
+      expected = expected * 1000003 + i64(b / 8);
+      right = right + i64(a % 8);
+      j = j + i64(b % 8);
+    }
+    let index: i64 = 0;
+    for (; index >= 0; index = index + 1) {
+      if (actual == expected) {
+        if (this.matches(text, left, key)) { return index; }
+      }
+      let next = this.scalar.read(text, right);
+      if (next < 0) { return -1; }
+      let first = this.scalar.read(text, left);
+      actual = (actual - power * i64(first / 8)) * 1000003 + i64(next / 8);
+      left = left + i64(first % 8);
+      right = right + i64(next % 8);
+    }
+    return -1;
+  }
+}

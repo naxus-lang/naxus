@@ -1,0 +1,47 @@
+import { nx_text_byte_at, nx_text_size } from './text-ffi.nx';
+import { TextChunk } from './text-chunk.nx';
+import { StringScalar } from './string-scalar.nx';
+
+class StringSlice {
+  constructor(private scalar: StringScalar) {}
+
+  // Copy from a checked byte boundary up to another checked boundary.
+  // Stop before a scalar that would straddle the output buffer. The next
+  // call resumes at the first unconsumed input byte without rescanning.
+  copy(text: string, start: i64, end: i64): TextChunk {
+    let data = new Array<u8, 4096> {};
+    let pos = start;
+    let n = 0;
+    if (start < 0) { pos = -1; }
+    if (start > end) { pos = -1; }
+    if (end > nx_text_size(text)) { pos = -1; }
+    if (pos >= 0) {
+      for (; pos < end; ) {
+        let token = this.scalar.read(text, pos);
+        let width = token % 8;
+        if (pos + i64(width) > end) {
+          return new TextChunk { data: data, size: 0, next: -1 };
+        }
+        if (token == 65533 * 8 + 1) {
+          if (data.length() - n < 3) {
+            return new TextChunk { data: data, size: n, next: pos };
+          }
+          data[n] = u8(239);
+          data[n + 1] = u8(191);
+          data[n + 2] = u8(189);
+          n = n + 3;
+        } else {
+          if (data.length() - n < width) {
+            return new TextChunk { data: data, size: n, next: pos };
+          }
+          for (let i = 0; i < width; i = i + 1) {
+            data[n] = u8(nx_text_byte_at(text, pos + i64(i)));
+            n = n + 1;
+          }
+        }
+        pos = pos + i64(width);
+      }
+    }
+    return new TextChunk { data: data, size: n, next: pos };
+  }
+}

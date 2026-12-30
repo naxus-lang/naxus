@@ -380,7 +380,13 @@ class NativeBindings {
       }
     }
     if (bytes >= 0) {
-      if (graph.path(file).endsWith("/@naxus/text/string-prefix.nx") == false) { return false; }
+      // Private view operations belong to the resolved text package. A
+      // matching file name in another package cannot import the intrinsics.
+      let binding = graph.path(bytes);
+      let directory = binding.substring(0, binding.length() - "text-ffi.nx".length());
+      let caller = graph.path(file);
+      if (caller.startsWith(directory) == false) { return false; }
+      if (caller.substring(directory.length(), caller.length()).contains("/")) { return false; }
       if (this.inspect(graph, file, bytes, members, false) == false) { return false; }
     }
     if (tests >= 0) {

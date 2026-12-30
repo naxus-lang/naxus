@@ -101,11 +101,29 @@ class RuntimeDeclarations {
     return native + strings + drop;
   }
 
+  viewLength(): string {
+    return "%size = getelementptr { ptr, i64 }, ptr %view, i32 0, i32 1 %len = load i64, ptr %size ";
+  }
+
+  viewSize(): string {
+    return "define internal i64 @nx_text_size(ptr %view) alwaysinline { " + this.viewLength() + "ret i64 %len } ";
+  }
+
+  // No alignment or readable terminator is required. Check the start
+  // before using the remaining count, including for negative offsets.
+  wordLoad(): string {
+    let s = "define internal i64 @nx_text_word(ptr %view, i64 %index) alwaysinline { " + this.viewLength();
+    s = s + "%inside = icmp ule i64 %index, %len %left = sub i64 %len, %index %room = icmp uge i64 %left, 8 ";
+    s = s + "%valid = and i1 %inside, %room br i1 %valid, label %read, label %end read: ";
+    s = s + "%data = load ptr, ptr %view %address = getelementptr i8, ptr %data, i64 %index ";
+    return s + "%word = load i64, ptr %address, align 1 ret i64 %word end: ret i64 -1 } ";
+  }
+
   // A checked, non-owning byte load. Decoding and comparison policy live
   // in the standard library. Do not read the trailing zero of a C string.
   byteLoad(): string {
     let s = "define internal i64 @nx_text_byte(ptr %view, i64 %index) alwaysinline { ";
-    s = s + "%size = getelementptr { ptr, i64 }, ptr %view, i32 0, i32 1 %len = load i64, ptr %size ";
+    s = s + this.viewLength();
     s = s + "%valid = icmp ult i64 %index, %len br i1 %valid, label %read, label %end read: ";
     s = s + "%data = load ptr, ptr %view %address = getelementptr i8, ptr %data, i64 %index ";
     return s + "%byte = load i8, ptr %address %value = zext i8 %byte to i64 ret i64 %value end: ret i64 -1 } ";

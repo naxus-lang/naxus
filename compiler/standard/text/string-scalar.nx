@@ -1,0 +1,52 @@
+import { nx_text_byte_at } from './text-ffi.nx';
+
+// Borrow a length-delimited UTF-8 view. Keep the input width beside the
+// scalar: an invalid byte and EF BF BD compare equal but advance differently.
+class StringScalar {
+  read(text: string, offset: i64): int {
+    let a = nx_text_byte_at(text, offset);
+    if (a < 0) { return -1; }
+    if (a < 128) { return a * 8 + 1; }
+    let bad = 65533 * 8 + 1;
+    if (a < 194) { return bad; }
+    if (a > 244) { return bad; }
+    let b = nx_text_byte_at(text, offset + 1);
+    if (b < 128) { return bad; }
+    if (b > 191) { return bad; }
+    if (a < 224) { return ((a - 192) * 64 + b - 128) * 8 + 2; }
+    if (a == 224) { if (b < 160) { return bad; } }
+    if (a == 237) { if (b >= 160) { return bad; } }
+    let c = nx_text_byte_at(text, offset + 2);
+    if (c < 128) { return bad; }
+    if (c > 191) { return bad; }
+    let tail = (b - 128) * 64 + c - 128;
+    if (a < 240) { return ((a - 224) * 4096 + tail) * 8 + 3; }
+    if (a == 240) { if (b < 144) { return bad; } }
+    if (a == 244) { if (b >= 144) { return bad; } }
+    let d = nx_text_byte_at(text, offset + 3);
+    if (d < 128) { return bad; }
+    if (d > 191) { return bad; }
+    return (((a - 240) * 4096 + tail) * 64 + d - 128) * 8 + 4;
+  }
+
+  // A truncated candidate that spans the old boundary cannot be its
+  // predecessor. The last byte then represents one replacement scalar.
+  previous(text: string, end: i64): int {
+    if (end <= 0) { return -1; }
+    let offset = end - 1;
+    let more = true;
+    for (; more; ) {
+      more = false;
+      if (offset > 0) {
+        if (end - offset < 4) {
+          let b = nx_text_byte_at(text, offset);
+          if (b >= 128) { if (b < 192) { offset = offset - 1; more = true; } }
+        }
+      }
+    }
+    let token = this.read(text, offset);
+    if (token < 0) { return -1; }
+    if (offset + i64(token % 8) != end) { return 65533 * 8 + 1; }
+    return token;
+  }
+}

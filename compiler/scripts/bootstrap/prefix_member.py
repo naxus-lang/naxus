@@ -16,13 +16,13 @@ class App {
 # adapted. No string data is decoded in the test harness.
 BRIDGE = """define i64 @naxus_string_starts_with(ptr %text, ptr %key) {
   %a = icmp eq ptr %text, null
-  %b = icmp eq ptr %key, null
-  %missing = or i1 %a, %b
+  %view = select i1 %a, ptr null, ptr %key
+  %missing = icmp eq ptr %view, null
   br i1 %missing, label %absent, label %compare
 absent:
   ret i64 0
 compare:
-  %r = call i32 @StringPrefix.matches$.string.string(ptr null, ptr %text, ptr %key, ptr null)
+  %r = call i32 @StringPrefix.matches$.string.string(ptr null, ptr %text, ptr %key, ptr null) alwaysinline
   %wide = sext i32 %r to i64
   ret i64 %wide
 }
@@ -40,12 +40,20 @@ def candidate(compiler, work, packages):
     assert "@naxus_string_starts_with" not in ir
     body = ir.split(header)[1].split("define ")[0]
     callees = set(re.findall(r'call [^ ]+ @([^ (]+)\(', body))
-    assert callees == {"nx_text_byte", "llvm.trap"}, callees
+    assert callees == {"nx_text_size", "nx_text_byte", "llvm.trap"}, callees
+    assert "%cursor" not in body and "alloca ptr" not in body
+    # Both zero offsets are dominated by the corresponding empty return.
+    # All subsequent loads still have to check their own bounds.
+    assert body.count(" = load i8, ptr %data.") == 2
+    assert "call i64 @nx_text_byte(" in body
     assert body.count("call ") == len(re.findall(r'call [^ ]+ @[^ (]+\(', body))
     assert not re.search(r'label %(oom|propagate|bounds)\b', body.split("propagate:")[0])
     assert ir.count("define internal i64 @nx_text_byte(") == 1
     byte_load = ir.split("define internal i64 @nx_text_byte(")[1].split("define ")[0]
     assert "call " not in byte_load and "invoke " not in byte_load
+    assert ir.count("define internal i64 @nx_text_size(") == 1
+    size = ir.split("define internal i64 @nx_text_size(")[1].split("define ")[0]
+    assert "call " not in size and "invoke " not in size
     assert ir.count("define i32 @main(") == 1
     member = work / "prefix.ll"
     member.write_text(ir.replace("define i32 @main(", "define internal i32 @main(") + "\n" + BRIDGE)

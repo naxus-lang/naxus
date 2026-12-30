@@ -10,6 +10,8 @@ import { BinaryOp } from './binary-op.nx';
 // op and its final integer type in typeName. No source digits reach a backend.
 // Native text calls have a single argument chain in left. TextCodecs
 // interprets right = -1 as unknown and right = -2 - bits as a checked set.
+// For a first byte proven in bounds by LLVM body preparation, a nonnegative
+// right on native:nx_text_byte_at identifies the immutable view parameter.
 // Other negative operands mark missing children. The LLVM emitter allocates slots
 // before emitting instructions, including locals declared inside a loop.
 struct CheckedValue { binary: BinaryOp; typeName: string; op: string; left: int; right: int; }

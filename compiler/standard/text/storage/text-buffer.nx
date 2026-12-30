@@ -1,0 +1,6 @@
+// Private LP64 view. The owned form keeps the payload after this header.
+// A borrowed view only promises the indicated bytes, never a terminator.
+struct TextBuffer {
+  data: u64;
+  bytes: u64;
+}

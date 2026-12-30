@@ -1,0 +1,5 @@
+// ABI adapters in the isolated unit enter StringPositions and StringScalar
+// with a borrowed view. They have no external runtime implementation.
+extern "C" function nx_view_seek(view: u64, index: i64): i64;
+extern "C" function nx_view_measure(view: u64, start: i64, end: i64): i64;
+extern "C" function nx_view_scalar(view: u64, offset: i64): i32;

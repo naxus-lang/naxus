@@ -1,0 +1,7 @@
+// The output owns these bytes. The input position is independent of the
+// number of bytes written when a malformed byte becomes U+FFFD.
+struct TextChunk {
+  data: Array<u8, 4096>;
+  size: int;
+  next: i64;
+}

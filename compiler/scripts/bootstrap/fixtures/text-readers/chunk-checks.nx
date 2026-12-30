@@ -1,0 +1,34 @@
+import { nx_text_byte_at, nx_text_size, nx_text_word } from './text-ffi.nx';
+import { StringSlice } from './string-slice.nx';
+
+class ChunkChecks {
+  constructor(private slices: StringSlice) {}
+
+  boundaries(text: string): boolean {
+    if (nx_text_byte_at(text, -1) != -1) { return false; }
+    if (nx_text_byte_at(text, 4294967296) != -1) { return false; }
+    if (nx_text_word(text, -1) != -1) { return false; }
+    if (nx_text_word(text, 4294967296) != -1) { return false; }
+    if (nx_text_word(text, nx_text_size(text) - 7) != -1) { return false; }
+    return true;
+  }
+
+  compare(text: string, start: i64, end: i64, expected: string): boolean {
+    let pos = start;
+    let written: i64 = 0;
+    for (; pos <= end; ) {
+      let chunk = this.slices.copy(text, pos, end);
+      if (chunk.next < pos) { return false; }
+      if (chunk.next > end) { return false; }
+      let data = chunk.data;
+      for (let i = 0; i < chunk.size; i = i + 1) {
+        if (int(data[i]) != nx_text_byte_at(expected, written)) { return false; }
+        written = written + 1;
+      }
+      if (chunk.next == end) { return written == nx_text_size(expected); }
+      if (chunk.next == pos) { return false; }
+      pos = chunk.next;
+    }
+    return false;
+  }
+}

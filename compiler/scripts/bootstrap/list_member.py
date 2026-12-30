@@ -46,7 +46,7 @@ def exports():
         yield "naxus_list_" + name, signature, method, len(signature) - 1
 
 
-def bridge(name, signature, method, count):
+def bridge(name, signature, method, count, owner="ListStorage"):
     result = TYPES[signature[0]]
     params = [TYPES[t] for t in signature[1:]]
     fields = ", ".join(f"{ty} %a{i}" for i, ty in enumerate(params))
@@ -61,7 +61,7 @@ def bridge(name, signature, method, count):
             value = f"%v{i}"
         args.append("i64 " + value)
     args.append("ptr %error")
-    symbol = "ListStorage." + method + "$" + ".u64" * count
+    symbol = owner + "." + method + "$" + ".u64" * count
     native = "i64" if result == "ptr" else result
     assign = "" if result == "void" else "%r = "
     lines.append(f"{assign}call {native} @{symbol}({', '.join(args)})")

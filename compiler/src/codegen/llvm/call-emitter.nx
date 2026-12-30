@@ -55,6 +55,14 @@ class CallEmitter {
   }
 
   nativeCall(v: CheckedValue, values: List<CheckedValue>, operands: List<string>, rows: List<string>, name: string, id: string): string {
+    // ByteBorrows records a nonempty parameter for a proven zero offset.
+    if (v.op == "native:nx_text_byte_at") {
+      if (v.right >= 0) {
+        let data = "%data." + id;
+        let byte = "%byte." + id;
+        return data + " = load ptr, ptr " + operands[v.right] + " " + byte + " = load i8, ptr " + data + " " + name + " = zext i8 " + byte + " to i32 ";
+      }
+    }
     let args = "";
     let before = "";
     for (let k = v.left; k >= 0; k = values[k].right) {
@@ -79,6 +87,8 @@ class CallEmitter {
       args = text + args;
     }
     let symbol = v.op.substring(7, v.op.length());
+    // Both offset spellings have the same i64 ABI after argument widening.
+    if (symbol == "nx_text_byte_at") { symbol = "nx_text_byte"; }
     if (v.typeName == "Array:u8:4096") {
       return "store [4096 x i8] zeroinitializer, ptr " + name + " call void @" + symbol + "(ptr " + name + ", i64 4096, " + args + ") ";
     }

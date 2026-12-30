@@ -1,0 +1,150 @@
+// Test the private Native unit without linking any C string implementation.
+#include "../../runtime/naxus_string.h"
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+
+extern void *text_open(void);
+extern void text_close(void *);
+extern NaxusString *text_create(void *, size_t);
+extern NaxusString *text_duplicate(void *, const NaxusString *);
+extern NaxusString *text_join(void *, const NaxusString *, const NaxusString *);
+extern NaxusString *text_take(NaxusString **);
+extern void text_release(void *, NaxusString *);
+extern NaxusString *text_cut(const NaxusString *, int64_t, int64_t);
+extern NaxusString *text_borrowed_cut(const NaxusString *, int64_t, int64_t);
+typedef NaxusString *(*Cut)(const NaxusString *, int64_t, int64_t);
+
+static void check(NaxusString *s, const char *expected, size_t n) {
+    assert(s && s->data == (const char *)(s + 1));
+    assert(s->len == n && !memcmp(s->data, expected, n) && !s->data[n]);
+}
+
+static int scratch(void) {
+    void *arena = text_open();
+    if (!arena) return 1;
+    int failed = 1;
+    char data[] = "abc";
+    NaxusString input = {data, 3};
+    NaxusString *first = text_duplicate(arena, &input);
+    NaxusString *again = text_duplicate(arena, &input);
+    assert(first == again);
+    data[1] = 'd';
+    NaxusString *collision = text_duplicate(arena, &input);
+    check(first, "abc", 3);
+    check(collision, "adc", 3);
+    text_release(arena, first);
+    text_release(arena, again);
+    text_release(arena, collision);
+
+    NaxusString *pair = text_join(arena, &input, &input);
+    assert(pair == collision);
+    NaxusString *alias = text_duplicate(arena, pair);
+    assert(pair == alias);
+    text_release(arena, pair);
+    check(alias, "adcadc", 6);
+    text_release(arena, alias);
+    assert(live == 1);
+
+    // Slots 0..15 share their allocations. Overflow gets an independent
+    // copy. Closing the context releases its pinned spellings in one go.
+    NaxusString *large[17] = {0};
+    for (int i = 0; i < 17; i++) {
+        large[i] = text_create(arena, 262144);
+        if (!large[i]) goto release;
+        memset((void *)large[i]->data, i, large[i]->len);
+        NaxusString *other = text_duplicate(arena, large[i]);
+        if (!other) goto release;
+        assert((i < 16) == (large[i] == other));
+        check(other, large[i]->data, 262144);
+        text_release(arena, other);
+    }
+    failed = 0;
+release:
+    for (int i = 0; i < 17; i++) text_release(arena, large[i]);
+    assert(live == 1);
+    text_close(arena);
+    assert(!live);
+    return failed;
+}
+
+static int slices(Cut cut) {
+    char data[] = "a\0日𐐀\xffz";
+    NaxusString source = {data, sizeof data - 1};
+    NaxusString *part = cut(&source, 1, 5);
+    if (!part) return 1;
+    memset(data, 0, sizeof data);
+    check(part, "\0日𐐀�", 11);
+    text_release(NULL, part);
+    assert(!live);
+    return 0;
+}
+
+static void boundaries(Cut cut) {
+    char data[8196];
+    memset(data, 'a', sizeof data);
+    memcpy(data + 4095, "𐐀", 4);
+    NaxusString source = {data, sizeof data};
+    assert(!cut(&source, -1, 1));
+    assert(!cut(&source, 1, 0));
+    assert(!cut(&source, 0, 8194));
+    NaxusString *empty = cut(&source, 8193, 8193);
+    check(empty, "", 0);
+    text_release(NULL, empty);
+    NaxusString *full = cut(&source, 0, 8193);
+    check(full, data, sizeof data);
+    text_release(NULL, full);
+    NaxusString *ascii = cut(&source, 1, 4094);
+    check(ascii, data + 1, 4093);
+    text_release(NULL, ascii);
+    NaxusString bad = {"x\xff\xfe" "日\0�\xc0z", 12};
+    NaxusString *replaced = cut(&bad, 1, 8);
+    check(replaced, "��日\0��z", 17);
+    text_release(NULL, replaced);
+    assert(!live);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "scratch")) return scratch();
+    if (argc == 2 && !strcmp(argv[1], "slice")) return slices(text_cut);
+    if (argc == 2 && !strcmp(argv[1], "borrowed")) return slices(text_borrowed_cut);
+    if (argc == 2 && !strcmp(argv[1], "bounds")) {
+        boundaries(text_cut);
+        boundaries(text_borrowed_cut);
+        return 0;
+    }
+    char borrowed[] = "A\0日𐐀\xff";
+    NaxusString input = {borrowed, sizeof borrowed - 1};
+    NaxusString huge = {"", SIZE_MAX};
+    assert(!text_create(NULL, SIZE_MAX) && !text_duplicate(NULL, &huge));
+    assert(!text_join(NULL, &huge, &input) && !text_duplicate(NULL, NULL));
+    NaxusString *source = NULL, *copy = NULL, *joined = NULL, *moved = NULL, *empty = NULL;
+    int failed = 1;
+    source = text_duplicate(NULL, &input);
+    if (!source) goto release;
+    memset(borrowed, 'x', sizeof borrowed);
+    check(source, "A\0日𐐀\xff", sizeof borrowed - 1);
+    copy = text_duplicate(NULL, source);
+    if (!copy) goto release;
+    assert(copy != source);
+    joined = text_join(NULL, source, copy);
+    if (!joined) goto release;
+    text_release(NULL, source);
+    source = NULL;
+    moved = text_take(&copy);
+    assert(!copy && !text_take(&copy));
+    check(moved, "A\0日𐐀\xff", sizeof borrowed - 1);
+    check(joined, "A\0日𐐀\xff" "A\0日𐐀\xff", 2 * (sizeof borrowed - 1));
+    empty = text_join(NULL, NULL, NULL);
+    if (!empty) goto release;
+    check(empty, "", 0);
+    failed = 0;
+release:
+    text_release(NULL, source);
+    text_release(NULL, copy);
+    text_release(NULL, moved);
+    text_release(NULL, joined);
+    text_release(NULL, empty);
+    assert(!live);
+    return failed;
+}

@@ -1,0 +1,51 @@
+import { StringSearch } from '@naxus/text/string-search';
+import { StringPositions } from '@naxus/text/string-positions';
+import { ChunkChecks } from '@naxus/text/chunk-checks';
+
+class App {
+  constructor(private search: StringSearch, private positions: StringPositions, private chunks: ChunkChecks) {}
+
+  // Calls in this method are the reference side. The package itself must
+  // not reference the public operation under test, even indirectly.
+  verify(text: string, key: string): int {
+    if (this.chunks.boundaries(text) == false) { return 15; }
+    if (this.search.equal(text, key)) {
+      if (text != key) { return 1; }
+    } else { if (text == key) { return 2; } }
+    if (this.search.ends(text, key)) {
+      if (text.endsWith(key) == false) { return 3; }
+    } else { if (text.endsWith(key)) { return 4; } }
+    if (this.search.index(text, key) != i64(text.indexOf(key))) { return 5; }
+    if (this.positions.length(text) != i64(text.length())) { return 6; }
+    for (let i = -1; i <= text.byteLength() + 1; i = i + 1) {
+      if (this.positions.seek(text, i64(i), false) != i64(text.byteOffset(i))) { return 7; }
+      if (this.positions.seek(text, i64(i), true) != i64(text.scalarIndex(i))) { return 8; }
+      if (this.positions.point(text, i64(i)) != text.codePointAt(i)) { return 9; }
+    }
+    if (this.positions.sliceSize(text, -1, 0) != -1) { return 10; }
+    if (this.positions.sliceSize(text, 1, 0) != -1) { return 11; }
+    if (this.positions.sliceSize(text, 0, i64(text.length()) + 1) != -1) { return 12; }
+    for (let a = 0; a <= text.length(); a = a + 1) {
+      for (let b = a; b <= text.length(); b = b + 1) {
+        let copy = text.substring(a, b);
+        if (this.positions.sliceSize(text, i64(a), i64(b)) != i64(copy.byteLength())) { return 13; }
+        let start = this.positions.seek(text, i64(a), false);
+        let end = this.positions.seek(text, i64(b), false);
+        if (this.chunks.compare(text, start, end, copy) == false) { return 14; }
+      }
+    }
+    return 0;
+  }
+
+  run() {
+    if (this.verify("A日𐐀", "日𐐀") != 0) { return 1.0; }
+    if (this.verify("", "") != 0) { return 2.0; }
+    if (this.verify("é", "é") != 0) { return 3.0; }
+    if (this.verify("𐐀a𐐀", "a") != 0) { return 4.0; }
+    let long = "a";
+    for (let i = 0; i < 12; i = i + 1) { long = long + long; }
+    let mixed = long + "𐐀" + long;
+    if (this.chunks.compare(mixed, 1, 8196, mixed.substring(1, 8193)) == false) { return 5.0; }
+    return 0.0;
+  }
+}

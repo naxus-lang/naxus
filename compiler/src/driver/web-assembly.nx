@@ -82,6 +82,19 @@ class WebAssembly {
     if (this.verified.exact(stage + "/native", 0) != binary) { return ""; }
     if (this.host(packageRoot, stage, bundle) == false) { return ""; }
     if (this.write(stage + "/public/main.mjs", script) == false) { return ""; }
+    for (let j = 0; j < bundle.screenSize(); j = j + 2) {
+      let url = "/screen-" + bundle.screenPart(j) + ".mjs";
+      for (let k = 0; k < bundle.count(); k = k + 1) {
+        if (bundle.url(k) == url) {
+          console.log("public file conflicts with generated module", bundle.path(k));
+          return "";
+        }
+      }
+      let path = stage + "/public" + url;
+      if (this.info.isMissing(path) == false) { return ""; }
+      if (this.write(path, bundle.screenPart(j + 1)) == false) { return ""; }
+      if (this.verified.exact(path, 1) != bundle.screenPart(j)) { return ""; }
+    }
     if (bundle.mapText() != "") {
       if (this.write(stage + "/main.mjs.map", bundle.mapText()) == false) { return ""; }
     }

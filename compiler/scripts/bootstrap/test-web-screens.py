@@ -7,6 +7,7 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import urlopen
@@ -145,11 +146,19 @@ def compare(sdk, app, mode, flags):
     write(src / "shell.html", OUTLET)
     write(main, ROUTED)
     added = build()
-    assert b"Child" in added[0] and "/next" in added[2]
+    def factory(code):
+        chunk, = (binary.parent / ".naxus-web/public").glob("screen-*.mjs")
+        content = chunk.read_bytes()
+        assert chunk.name == "screen-" + digest(content) + ".mjs"
+        assert digest(content).encode() in code
+        return content
+
+    assert b'"Child"' in factory(added[0]) and b'"Child"' not in added[0] and "/next" in added[2]
     write(src / "app-routes.nx", TABLE.replace("/next", "/second"))
     write(src / "home.html", "<p>Changed</p>")
     changed = build()
-    assert changed[0] != added[0] and b"Changed" in changed[0] and b"Child</p>" not in changed[0]
+    assert changed[0] != added[0] and b'"Changed"' in factory(changed[0])
+    assert b'"Child"' not in factory(changed[0]) and b"Child</p>" not in changed[0]
     assert "/second" in changed[2] and "/next" not in changed[2]
     assert build(warm=True) == changed
     run(sdk, app, "clean")
@@ -254,6 +263,8 @@ def diagnostics(sdk, app):
     write(main, ROUTED)
     write(src / "app-routes.nx", TABLE.replace('pages: [\n  { path: "/", component: Home },\n  { path: "/next", component: Home }\n]', 'HomeRoute: Home, notFound: Home'))
     reject("expected pages")
+    write(src / "app-routes.nx", TABLE.replace("component: Home", "component: Home, lazy: 1"))
+    reject("expected literal true or false for lazy")
     write(src / "app-routes.nx", TABLE)
     write(main, ROUTED.replace("root: Frame, ", "").replace("import { Shell as Frame } from './shell.nx';", ""))
     reject("routes require explicit root")
@@ -476,3 +487,5 @@ if __name__ == "__main__":
             assert (output / "web-screens").is_file() and (output / "main.mjs").is_file()
             assert not (output / "main.mjs.map").exists()
             subprocess.run(["node", HERE / "route-links.mjs", sdk], check=True, timeout=15)
+            if args.comparison:
+                subprocess.run([sys.executable, "-B", HERE / "test-route-links.py", sdk], check=True, timeout=240)

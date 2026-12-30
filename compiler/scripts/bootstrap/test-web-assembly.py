@@ -30,7 +30,14 @@ def verify(app, mode):
     assert ("main.mjs.map" in files) == (mode == "debug")
     if mode == "debug":
         assert files["main.mjs.map"] == (out / "main.mjs.map").read_bytes()
-    assert all(name in {"dto", "native", "web-v1", "index.html", "main.mjs.map",
+    pages = {line.split()[2] for line in files["web-v1"].decode().splitlines() if line.startswith("page ")}
+    pages.discard("-")
+    chunks = {name for name in files if name.startswith("public/screen-")}
+    assert len(chunks) == len(pages) > 0, (chunks, pages)
+    for name in chunks:
+        digest = sha256(files[name]).hexdigest()
+        assert name == f"public/screen-{digest}.mjs" and digest.encode() in files["public/main.mjs"]
+    assert all(name in chunks or name in {"dto", "native", "web-v1", "index.html", "main.mjs.map",
                         "public/main.mjs", "public/img/box.png", "public/favicon.ico",
                         "public/site.css", "i18n/en.json"} for name in files), files.keys()
     return files
@@ -99,15 +106,26 @@ def exercise(sdk, app, mode):
         run(sdk, app, "clean", error="unmanaged output")
         assert prior == snapshot(out)
 
+    # The screen has a content-addressed URL. Substitute its prior body
+    # at the current path to check the same mixed-generation failure.
+    original, = [key for key in first if key.startswith("public/screen-")]
+    current, = [key for key in final if key.startswith("public/screen-")]
+    assert original != current
     for name in final:
         target = root / name
         saved = target.rename(app / "retained")
         reject()
-        if first[name] != final[name]:
-            target.write_bytes(first[name])
+        previous = first[original if name == current else name]
+        if previous != final[name]:
+            target.write_bytes(previous)
             reject()
             target.unlink()
         saved.rename(target)
+    collision = app / current
+    write(collision, "unrelated")
+    run(sdk, app, "build", *flags, error="conflicts with generated module")
+    assert collision.read_text() == "unrelated" and snapshot(root) == good
+    collision.unlink()
     foreign = root / "public/extra.js"
     foreign.write_bytes(b"unmanaged")
     reject()

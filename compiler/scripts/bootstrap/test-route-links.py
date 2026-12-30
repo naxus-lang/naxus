@@ -107,6 +107,87 @@ def build(sdk, app, count, mode="release"):
     return module, table
 
 
+def modules(app, mode="release"):
+    root = app / "out" / mode / ".naxus-web/public"
+    version = (root.parent / ".version").read_text().splitlines()
+    assert version[0] == "web-set-v1 " + mode
+    listed = {line for line in version if " /public/screen-" in line}
+    main = (root / "main.mjs").read_bytes()
+    result = {}
+    for path in root.glob("screen-*.mjs"):
+        content = path.read_bytes()
+        digest = sha256(content).hexdigest()
+        assert path.name == "screen-" + digest + ".mjs"
+        listed.remove(digest + " /public/" + path.name)
+        assert digest.encode() in main
+        result[path.name] = content
+    assert not listed
+    return result
+
+
+def lazy(sdk, root):
+    app = root / "distinct"
+    src = app / "src"
+    entry = app / "out/release/main.mjs"
+    base = entry.read_bytes()
+    old = modules(app)
+    assert len(old) == 320 and b"Profile 317" not in base and b"Article " not in base
+    routes = src / "app-routes.nx"
+    original = routes.read_text()
+    routes.write_text(original.replace("component: Profile317", "component: Profile317, lazy: true"))
+    same, table = build(sdk, app, 320)
+    assert same == base and old == modules(app)
+    shell = src / "shell.nx"
+    shell.write_text(SHELL.replace("this.count + 1", "this.count + 2"))
+    edited, same_routes = build(sdk, app, 320)
+    assert edited != base and same_routes == table and modules(app) == old
+    shell.write_text(SHELL)
+    profile = src / "Profile317.html"
+    text = profile.read_text()
+    profile.write_text("<p>Updated 317</p>")
+    changed, names = build(sdk, app, 320)
+    delta = modules(app)
+    assert table == names and changed != base
+    assert len(delta) == len(old) and len(delta.keys() & old.keys()) == 319
+    assert sum(b"Updated 317" in content for content in delta.values()) == 1
+    WEB["run"](sdk, app, "clean")
+    assert build(sdk, app, 320) == (changed, table) and modules(app) == delta
+    routes.write_text(original)
+    profile.write_text(text)
+    assert build(sdk, app, 320) == (base, table) and modules(app) == old
+
+    app = root / "grouped"
+    fixture(app, 320, different=True)
+    routes = app / "src/app-routes.nx"
+    pages = routes.read_text()
+    pages = pages.replace('"/profile0", component: Profile0', '"/profile0", component: Profile0, lazy: false')
+    pages = pages.replace('{ path: "/profile1", component: Profile1 },', '''{ path: "/group", children: [
+      { path: "one", component: Profile1, lazy: false },
+      { path: "two", component: Profile2, lazy: true }
+    ] },''').replace('{ path: "/profile2", component: Profile2 },', '')
+    # A real layout must be callable before its child is mounted. One
+    # eager sibling joins the parent even when the other child is chosen.
+    pages = pages.replace('{ path: "/profile3", component: Profile3 },', """{ path: "/layout", component: Profile3, children: [
+      { path: "one", component: Profile4 },
+      { path: "two", component: Profile5, lazy: false }
+    ] },""").replace('{ path: "/profile4", component: Profile4 },', '')
+    write(app / "src/Profile3.nx", WEB["SHELL"].replace('selector: "app-root", ', '')
+          .replace("Shell", "Profile3").replace("shell.html", "Profile3.html"))
+    write(app / "src/Profile3.html", '<button (click)="increment()">{{ count }}</button><router-outlet></router-outlet>')
+    pages = "import { ArticleGuard } from './article-guard.nx';\n" + pages.replace(
+        "component: Article,", "component: Article, canMatch: [ArticleGuard],")
+    routes.write_text(pages)
+    first, table = build(sdk, app, 320)
+    original = modules(app)
+    assert len(original) == 320
+    routes.write_text(pages.replace('"/profile317"', '"/articles/102"'))
+    changed, updated = build(sdk, app, 320)
+    assert changed != first and updated != table and "/articles/102" in updated
+    assert modules(app) == original
+    WEB["run"](sdk, app, "clean")
+    assert build(sdk, app, 320) == (changed, updated) and modules(app) == original
+
+
 def incremental(sdk, app):
     """Change only view text, then a competing route. Compare warm and clean output."""
     fixture(app, 3, guarded=True)
@@ -148,6 +229,8 @@ def prepare(sdk, root):
         fixture(app, count, different=name == "distinct", guarded=name == "guarded")
         build(sdk, app, count)
     incremental(sdk, root / "incremental")
+    if (sdk / "packages/@naxus/router/lazy.mjs").is_file():
+        lazy(sdk, root)
 
 
 DEV = runpy.run_path(str(HERE / "test-dev.py"))
@@ -166,12 +249,17 @@ def browser(chrome, work, products, on_event=None):
         def do_GET(self):
             module = self.path.rsplit("/", 1)[-1]
             app = active[0]
+            assembly = app / "out/release/.naxus-web"
             if module.endswith(".mjs"):
-                data = (app / "out/release" / module).read_bytes()
+                public = assembly / "public" if assembly.exists() else app / "out/release"
+                data = (public / module).read_bytes()
                 requests.append((app.name, module, sha256(data).hexdigest()))
                 mime = "text/javascript"
             elif "." not in module:
-                data = (app / "index.html").read_bytes() + b'<script type="module" src="/main.mjs"></script>'
+                if assembly.exists():
+                    data = (assembly / "index.html").read_bytes()
+                else:
+                    data = (app / "index.html").read_bytes() + b'<script type="module" src="/main.mjs"></script>'
                 mime = "text/html"
             else:
                 self.send_error(404)
@@ -237,6 +325,10 @@ def coverage(chrome, work, root, before=False):
             counts()
             load(name)
             first = counts()
+            split = (root / "grouped").is_dir()
+            if split:
+                assert len(requests) == 2, requests
+                assert requests[1][1] in modules(apps[name])
             assert first == [200, 201], first
             ev("window.btn = i => document.querySelectorAll('button')[i].click(); btn(0)")
             until(lambda: ev("document.querySelector('button').textContent==='1'"))
@@ -271,6 +363,8 @@ def coverage(chrome, work, root, before=False):
             for _ in range(3):
                 command("HeapProfiler.collectGarbage")
             assert ev("removed.deref()===undefined")
+            if split:
+                assert len(requests) == 2, requests
             ev("document.querySelector('a').click()")
             until(lambda: ev("[...document.querySelectorAll('p')].filter(p=>p.textContent==='Article 2').length===2"))
             assert messages == (["article guard"] if name == "guarded" else []), messages
@@ -279,11 +373,82 @@ def coverage(chrome, work, root, before=False):
             ev("history.forward()")
             until(lambda: ev("location.pathname==='/articles/2' && document.querySelector('p').textContent==='Article 2'"))
             assert not errors, errors
+            if split:
+                assert len(requests) == 3 and len(set(requests)) == 3, requests
+                assert b"Article " in modules(apps[name])[requests[2][1]]
             if name == "guarded":
                 ev("btn(3)")
                 until(lambda: command("Runtime.getIsolateId") and errors)
                 assert len(errors) == 1 and "Shadowed route" in errors[0], errors
+        if split:
+            load("distinct", "/profile317")
+            assert len(requests) == 2 and ev("document.querySelector('p').textContent") == "Profile 317"
+            apps["grouped"] = root / "grouped"
+            chunks = modules(apps["grouped"])
+            load("grouped", "/layout/one")
+            assert len(requests) == 5, requests
+            fetched = b"".join(chunks[k] for _, k, _ in requests[1:])
+            assert b"Profile 4" in fetched and b"Profile 5" in fetched
+            assert ev("[...document.querySelectorAll('p')].map(p=>p.textContent)") == ["Profile 4"] * 2
+            counts()
+            ev("document.querySelector('router-outlet button').click()")
+            until(lambda: ev("document.querySelector('router-outlet button').textContent==='1'"))
+            assert ev("[...document.querySelectorAll('router-outlet button')].map(b=>b.textContent)") == ["1", "0"]
+            assert counts() == [0, 0] and not messages and not errors and len(requests) == 5
+            for path, text, expected in [("/", "Child", 2), ("/group/two", "Profile 2", 3)]:
+                load("grouped", path)
+                assert ev("document.querySelector('p').textContent") == text
+                assert len(requests) == expected + 1, requests
+                fetched = b"".join(chunks[k] for _, k, _ in requests[1:])
+                assert b"Profile 0" in fetched
+                assert (b"Profile 1" in fetched) == (expected == 3)
+                assert (b"Profile 2" in fetched) == (expected == 3)
+                counts()
+                ev("document.querySelector('button').click()")
+                until(lambda: ev("document.querySelector('button').textContent==='1'"))
+                assert counts() == [0, 0] and len(requests) == expected + 1
+            assert not messages and not errors
+            ev("document.querySelectorAll('button')[2].click()")
+            until(lambda: ev("document.querySelector('a').pathname==='/articles/2'"))
+            assert counts() == [1, 1] and not messages and len(requests) == 4
+            ev("document.querySelectorAll('button')[3].click()")
+            until(lambda: command("Runtime.getIsolateId") and errors)
+            assert len(errors) == 1 and "Shadowed route" in errors[0] and not messages
+            errors.clear()
+            ev("document.querySelectorAll('button')[1].click()")
+            until(lambda: ev("document.querySelector('a').pathname==='/articles/1'"))
+            ev("document.querySelector('a').click()")
+            until(lambda: ev("document.querySelector('p').textContent==='Article 1'"))
+            assert messages == ["article guard"] and len(requests) == 5 and not errors
+            print("320 factories, eager and deferred groups, direct URL, conflict and navigation passed")
         command("Profiler.stopPreciseCoverage")
+
+
+def development(sdk, chrome, root):
+    serve = runpy.run_path(str(HERE / "test-routing.py"))["serve"]
+    for debugger in (False, True):
+        app = root / ("debugger" if debugger else "hmr")
+        fixture(app, 3)
+        source = app / "src/shell.html"
+        write(source, "<h1>First</h1>" + HTML)
+        with serve(sdk, app, debugger=debugger) as url, DEV["tab"](chrome, root / (app.name + "-profile"), url) as ev:
+            def wait(text):
+                until(lambda: ev("document.querySelector('p')?.textContent") == text)
+            wait("Child")
+            if not debugger:
+                ev("document.querySelector('button').click()")
+                write(source, "<h1>Second</h1>" + HTML)
+                until(lambda: ev("document.querySelector('h1')?.textContent") == "Second")
+                assert ev("document.querySelector('button').textContent") == "1"
+            ev("document.querySelector('a').click()")
+            wait("Article 1")
+            previous = modules(app, "debug")
+            assert len(previous) == 3
+            write(app / "src/article.html", "<p>Edited {{ value }}</p>")
+            wait("Edited 1")
+            current = modules(app, "debug")
+            assert len(current) == 3 and len(current.keys() & previous.keys()) == 2
+    print("Delayed import after HMR and screen replacement with both development servers passed")
 
 
 if __name__ == "__main__":
@@ -300,3 +465,5 @@ if __name__ == "__main__":
             prepare(args.sdk.resolve(), root)
         if args.chrome:
             coverage(args.chrome, Path(folder) / "profile", root, args.before)
+            if (root / "grouped").is_dir():
+                development(args.sdk.resolve(), args.chrome, Path(folder) / "dev")

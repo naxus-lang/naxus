@@ -43,4 +43,80 @@ update(1, tuple);
 update(2, tuple);
 assert.equal(calls, 8);
 assert.equal(writes.length, 4);
+// Reusing individual route descriptors across generations must also
+// invalidate the candidate list, even when the destination is unchanged.
+ctx.nxRoutes = [...ctx.nxRoutes.slice(0, -1), ctx.nxPattern(["/b/fixed/:l0", null]), ctx.nxRoutes.at(-1)];
+assert.throws(() => update(2, tuple), /Shadowed route/);
+assert.equal(calls, 9);
+assert.equal(writes.length, 4);
 console.log("Link snapshots, route identity, i64, alternative and shadowed patterns passed");
+
+// Keep a request in flight while a more recent navigation wins. The slow
+// result must not push a second history entry or replace the active route.
+for (const guarded of [true, false]) {
+  const location = new URL("https://example.invalid/");
+  const history = {
+    pushes: [], state: null,
+    replaceState(state, _, url) { this.state = state; location.href = url; },
+    pushState(...args) { this.replaceState(...args); this.pushes.push(location.pathname); },
+  };
+  const nav = createContext({location, history, nxPages: []});
+  const policy = guarded ? "nxGuards" : "nxNavigation";
+  for (const file of ["runtime/js/nxHistory", "runtime/js/" + policy, "packages/@naxus/router/router",
+                      "packages/@naxus/router/lazy"]) {
+    runInContext(readFileSync(join(process.argv[2], file + ".mjs"), "utf8"), nav);
+  }
+  const loads = [];
+  let release;
+  function page(name, parent, eager, wait) {
+    const create = () => {};
+    create.load = () => {
+      loads.push(name);
+      delete create.load;
+      if (wait) return new Promise(resolve => { release = resolve; });
+      return Promise.resolve();
+    };
+    nav.nxPage(parent, create, 1, eager);
+    return nav.nxPages.at(-1);
+  }
+  const home = page("home", null, false);
+  page("initial", null, true);
+  const slow = page("slow", null, false, true);
+  page("child", slow, true);
+  const fast = page("fast", null, false);
+  const blocked = page("blocked", null, false);
+  let checks = 0;
+  blocked.canActivate = [() => { checks++; return false; }];
+  nav.nxRoutes = [["/", home.create, home], ["/slow", slow.create, slow], ["/fast", fast.create, fast],
+                  ["/blocked", blocked.create, blocked], ["", null]].map(nav.nxPattern);
+  await nav.nxScreens(nav.nxPages);
+  assert.deepEqual(loads, ["initial", "home"]);
+  assert.equal(nav.nxHref(3, []), "/blocked");
+  assert.equal(checks, 0);
+  if (guarded) {
+    nav.nxVisit(new URL("/blocked", location), false);
+    assert.equal(checks, 1);
+    assert.deepEqual(loads, ["initial", "home"]);
+  }
+  nav.nxVisit(new URL("/slow", location), false);
+  assert.deepEqual(loads, ["initial", "home", "slow", "child"]);
+  assert.equal(location.pathname, "/");
+  nav.nxVisit(new URL("/fast", location), false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(history.pushes, ["/fast"]);
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(history.pushes, ["/fast"]);
+  assert.equal(nav.nxInitialRoute().route.path, "/fast");
+  // An unavailable module must preserve both the current view and the URL.
+  // Simulate a browser traversal to a route never loaded in this document.
+  slow.create.load = () => Promise.reject(Error("Unavailable module"));
+  await assert.rejects(nav.nxVisit(new URL("/slow", location), false), /Unavailable module/);
+  assert.equal(location.pathname, "/fast");
+  location.pathname = "/slow";
+  await assert.rejects(nav.nxPop(), /Unavailable module/);
+  assert.equal(location.pathname, "/fast");
+  assert.equal(nav.nxInitialRoute().route.path, "/fast");
+  assert.deepEqual(history.pushes, ["/fast"]);
+}
+console.log("Deferred groups, denied routes and superseded navigations passed");

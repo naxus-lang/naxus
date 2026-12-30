@@ -2,7 +2,8 @@
 // registers its child slot as part of creation, never as another root.
 const nxOutlets = new Set();
 let nxChanging = false;
-let nxActive;
+let nxActive, nxLoad;
+let nxTicket = 0;
 
 function nxSelection(route) {
   const leaf = nxRoutes[route.index ?? nxRoutes.length - 1];
@@ -19,6 +20,21 @@ function nxSelection(route) {
 
 function nxInitialRoute() {
   return nxActive ??= nxTransition(undefined, false, true);
+}
+
+function nxPosition() {
+  return globalThis.navigation?.currentEntry?.index ?? history.state?.nxPosition;
+}
+
+function nxRestore() {
+  const distance = nxActive.position - nxPosition();
+  if (Number.isInteger(distance) && distance) {
+    nxActive.restoring = true;
+    history.go(distance);
+  } else {
+    history.replaceState(history.state, "", nxActive.href);
+    nxActive.position = nxPosition();
+  }
 }
 
 function nxCommit(url, replace, state) {
@@ -56,30 +72,53 @@ function nxSwitch(root, selection) {
   return focus;
 }
 
+function nxDisplay(next, moveFocus, url, replace) {
+  nxAccept(next, url, replace);
+  nxActive = next;
+  let focus, failure;
+  for (const slot of nxOutlets) {
+    if (!slot.parent.live) continue;
+    try {
+      const host = nxSwitch(slot, next);
+      focus ??= host;
+    } catch (error) { failure ??= error; }
+  }
+  if (focus && moveFocus) {
+    focus.focus({preventScroll: true});
+    window.scrollTo(0, 0);
+  }
+  if (failure) throw failure;
+}
+
 function nxLocation(moveFocus, url, replace) {
   if (nxChanging) throw Error("Reentrant navigation");
+  if (nxActive?.restoring) {
+    if (url) return;
+    nxActive.restoring = false;
+    if (nxActive.href === location.href) return;
+  }
+  const ticket = ++nxTicket;
   nxChanging = true;
   try {
     const next = nxTransition(url, replace, false);
     if (!next) return;
-    nxActive = next;
-    let focus, failure;
-    for (const slot of nxOutlets) {
-      if (!slot.parent.live) continue;
-      try {
-        const host = nxSwitch(slot, next);
-        focus ??= host;
-      } catch (error) { failure ??= error; }
-    }
-    if (focus && moveFocus) {
-      focus.focus({preventScroll: true});
-      window.scrollTo(0, 0);
-    }
-    if (failure) throw failure;
+    const ready = nxLoad?.(next, false);
+    if (!ready) return nxDisplay(next, moveFocus, url, replace);
+    const from = location.href;
+    return ready.then(() => {
+      if (ticket !== nxTicket || from !== location.href) return;
+      nxChanging = true;
+      try { nxDisplay(next, moveFocus, url, replace); }
+      finally { nxChanging = false; }
+    }, error => {
+      if (ticket !== nxTicket || from !== location.href) return;
+      if (!url && nxActive?.href) nxRestore();
+      throw error;
+    });
   } finally { nxChanging = false; }
 }
 
-function nxPop() { nxLocation(false); }
+function nxPop() { return nxLocation(false); }
 
 function nxOutlet(parent, host) {
   host.tabIndex = -1;
@@ -93,6 +132,7 @@ function nxOutlet(parent, host) {
     nxOutlets.delete(slot);
     if (!nxOutlets.size) {
       window.removeEventListener("popstate", nxPop);
+      nxTicket++;
       nxActive = undefined;
     }
     nxDestroy(slot.current);
@@ -106,7 +146,8 @@ function nxOutlet(parent, host) {
 }
 
 function nxVisit(url, replace) {
-  if (url.href !== location.href) nxLocation(true, url, replace);
+  if (url.href !== location.href) return nxLocation(true, url, replace);
+  else nxTicket++;
 }
 
 function nxLink(owner, node) {

@@ -1,0 +1,91 @@
+import { Sha256 } from '@naxus/io/sha256';
+import { JsPlan } from './js-plan.nx';
+import { JsLive } from './js-live.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
+
+// Split checked view factories at the IR boundary. The route table, typed
+// methods, service scopes and lifecycle order still belong to one application.
+class JsScreens {
+  constructor(private sha: Sha256) {}
+
+  id(n: int): string {
+    let numbers = new IntegerLiteral { text: "" };
+    return numbers.decimal(n);
+  }
+
+  split(plan: ViewPlan, file: int): boolean {
+    if (file == plan.entry()) { return false; }
+    let routed = false;
+    for (let i = 0; i < plan.pageCount(); i = i + 1) {
+      if (plan.page(i).screen == file) { routed = true; }
+    }
+    if (routed == false) { return false; }
+    // An ordinary component tag requires a synchronously callable factory.
+    for (let j = 0; j < plan.length(); j = j + 1) {
+      if (plan.part(j).child == file) { return false; }
+    }
+    return true;
+  }
+
+  helpers(links: JsPlan): string {
+    let names = "nxText,nxHandle,nxInputs,nxListen,nxElement,nxOutlet,nxHref,nxLink,";
+    for (let j = 0; j < links.count(); j = j + 1) {
+      let name = links.item(j).name;
+      if ("|nxChannel|nxBranch|nxRepeat|nxAttribute|nxProperty|nxChild|nxLiteral|".contains("|" + name + "|")) {
+        names = names + name + ",";
+      }
+      if (name == "nxInput") { names = names + "nxInput,nxWrite,"; }
+      if (name == "nxHydrate") { names = names + "nxLayout,nxSeed,nxEdited,nxChildWhenVisible,nxClaimControl,"; }
+      if (name == "forms/forms") { names = names + "NxGroup,NxControl,nxGroup,nxControl,"; }
+      if (name == "router/link") { names = names + "nxUpdateLink,"; }
+      if (name == "store-forms/connect") { names = names + "nxConnect,"; }
+      if (name == "store/selection") { names = names + "nxStore,"; }
+      if (name == "store-forms/product") { names = names + "nxProductStore,"; }
+    }
+    return names;
+  }
+
+  bindings(plan: ViewPlan, file: int, live: JsLive, values: List<CheckedValue>, links: JsPlan): string {
+    let names = ",";
+    for (let j = plan.base(file); j < plan.end(file); j = j + 1) {
+      let child = plan.part(j).child;
+      if (child >= 0) {
+        let key = "view" + this.id(live.file(child));
+        if (names.contains("," + key + ",") == false) { names = names + key + ","; }
+      }
+    }
+    let prefix = "method:" + plan.item(plan.find(file)).name + ".";
+    for (let k = 0; k < live.declarations(); k = k + 1) {
+      let i = live.declaration(k);
+      if (live.has(i)) {
+        if (values[i].op.startsWith("method:")) {
+          let include = values[i].op.startsWith(prefix);
+          let owner = live.step(i).owner;
+          if (owner >= 0) {
+            if (links.hasStore(plan.item(owner).file)) { include = true; }
+          }
+          if (include) { names = names + "m" + this.id(live.slot(i)) + ","; }
+        }
+      }
+    }
+    for (let k = 0; k < plan.count(); k = k + 1) {
+      let item = plan.item(k);
+      if (item.scope < 0) {
+        if (links.hasStore(item.file)) { names = names + "store" + this.id(live.file(item.file)) + ","; }
+      }
+    }
+    return names.substring(1, names.length());
+  }
+
+  factory(name: string, helpers: string, bindings: string, body: string, chunks: List<string>, lf: string): string {
+    let module = "export default ({" + helpers + "},{" + bindings + "})=>" + body + ";" + lf;
+    let digest = this.sha.text(module);
+    chunks.add(digest);
+    chunks.add(module);
+    let bind = "";
+    if (bindings != "") { bind = ",()=>({" + bindings + "})"; }
+    return "const " + name + "=nxLazy('" + digest + "'" + bind + ");" + lf;
+  }
+}

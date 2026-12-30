@@ -59,6 +59,10 @@ class Routes {
     if (target == "/__naxus/version") { this.http.reply("200 OK", "text/plain", version, ""); return 0; }
     if (target == "/__naxus/reload.js") { this.http.reply("200 OK", "text/javascript", this.reload(), ""); return 0; }
     if (page.moduleText() != "") {
+      if (target.startsWith("/out/debug/screen-")) {
+        let screen = page.screen(target);
+        if (screen != "") { this.http.reply("200 OK", "text/javascript", screen, ""); return 0; }
+      }
       if (target == "/out/debug/main.mjs") {
         this.http.reply("200 OK", "text/javascript", page.moduleText(), mapUrl);
         return 0;

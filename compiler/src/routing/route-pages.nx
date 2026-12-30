@@ -85,6 +85,7 @@ class RoutePages {
     let path = "";
     let screen = -1;
     let children = -1;
+    let lazy = true;
     for (let p = page.left; p >= 0; p = g.nodeAt(file, p).left) {
       let n = g.nodeAt(file, p).right;
       let field = g.nodeAt(file, n);
@@ -96,7 +97,9 @@ class RoutePages {
       if ("|canMatch|canActivate|canActivateChild|canDeactivate|".contains("|" + key + "|")) {
         if (this.guards(g, file, n, plan.pageCount(), key) == false) { return false; }
       } else {
-        if ("|path|component|children|params|render|".contains("|" + key + "|") == false) {
+        let option = "|path|component|children|params|render|".contains("|" + key + "|");
+        if (g.screens()) { if (key == "lazy") { option = true; } }
+        if (option == false) {
           return this.syntax.fail(g, file, n, "unsupported route option " + key);
         }
       }
@@ -117,6 +120,13 @@ class RoutePages {
         if (model < 0) { return this.syntax.fail(g, file, field.left, "expected imported route params"); }
       }
       if (key == "children") { children = n; }
+      if (key == "lazy") {
+        let expected = "expected literal true or false for lazy";
+        if (value.kind != NodeKind.Atom) { return this.syntax.fail(g, file, field.left, expected); }
+        let atom = g.wordAt(file, field.left);
+        if (atom == "false") { lazy = false; }
+        else { if (atom != "true") { return this.syntax.fail(g, file, field.left, expected); } }
+      }
       if (key == "render") {
         let expected = "expected RenderMode.Client or RenderMode.Server";
         if (value.kind != NodeKind.Field) { return this.syntax.fail(g, file, n, expected); }
@@ -152,7 +162,7 @@ class RoutePages {
     }
     let index = plan.pageCount();
     plan.addPage(new RoutePage { table: file, site: site, parent: parent, screen: screen, children: children,
-      path: path, server: server, params: model });
+      path: path, server: server, lazy: lazy, params: model });
     if (children >= 0) {
       let child = g.nodeAt(file, children).left;
       let item = g.nodeAt(file, child);

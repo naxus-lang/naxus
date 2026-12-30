@@ -23,7 +23,7 @@ class App {
     private files: Files, private updates: HotUpdates) {}
 
   update(page: Snapshot, inputs: List<string>, active: List<int>, before: string, failed: boolean, hot: HotState): int {
-    let next = new Snapshot { html: "", js: "", mapText: "", prior: "", patterns: "", generation: 0 };
+    let next = new Snapshot { used: 0, chunks: new List<HotText> {}, html: "", js: "", mapText: "", prior: "", patterns: "", generation: 0 };
     let paths = new List<string> {};
     let sites = new List<LiteralSite> {};
     let values = new List<HotText> {};
@@ -32,13 +32,22 @@ class App {
     if (ok) {
       this.watch.manifests(paths);
       if (hot.enabled()) {
-        if (this.updates.entry(next.page()) != "") { key = this.updates.shape(paths, sites, values); }
+        if (this.updates.entry(next.page()) != "") {
+          key = this.updates.shape(paths, sites, values);
+          // A not-yet-mounted screen may have no live literal to patch.
+          // Reload if any factory changed, including its literal contents.
+          if (key != "") {
+            for (let i = 0; i < next.screenSize(); i = i + 2) { key = key + "|" + next.screenPart(i); }
+          }
+        }
       }
     }
     if (this.watch.fingerprint(inputs, active, failed) != before) { return 2; }
     if (ok == false) { console.log("Build failed. Waiting for changes."); return 1; }
     this.watch.replace(inputs, active, paths);
     if (hot.enabled()) { this.updates.publish(hot, next, page.version() + 1, key, values); }
+    page.clearScreens();
+    for (let i = 0; i < next.screenSize(); i = i + 2) { page.addScreen(next.screenPart(i), next.screenPart(i + 1)); }
     page.publish(next.page(), next.moduleText(), next.map(), next.routes());
     if (next.moduleText() == "") { return 1; }
     return 0;
@@ -55,7 +64,7 @@ class App {
     }
     let hot = new HotState { session: epoch, client: client, shape: "", texts: new List<HotText> {},
       delta: "", maps: new List<HotText> {} };
-    let page = new Snapshot { html: "", js: "", mapText: "", prior: "", patterns: "", generation: 0 };
+    let page = new Snapshot { used: 0, chunks: new List<HotText> {}, html: "", js: "", mapText: "", prior: "", patterns: "", generation: 0 };
     let inputs = new List<string> {};
     let active = new List<int> {};
     let failed = true;

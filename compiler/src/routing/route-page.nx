@@ -8,5 +8,6 @@ struct RoutePage {
   children: int;
   path: string;
   server: boolean;
+  lazy: boolean;
   params: int;
 }

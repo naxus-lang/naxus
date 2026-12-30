@@ -6,6 +6,7 @@ object WebBundle {
   private hashes: List<string>;
   private schemas: string;
   private script: string;
+  private chunks: List<string>;
   private mapping: string;
   private table: string;
   private index: string;
@@ -33,6 +34,9 @@ object WebBundle {
     this.mapping = mapText;
     this.table = routes;
   }
+  addScreen(hash: string, content: string): void { this.chunks.add(hash); this.chunks.add(content); }
+  screenSize(): int { return this.chunks.length(); }
+  screenPart(i: int): string { return this.chunks[i]; }
   js(): string { return this.script; }
   mapText(): string { return this.mapping; }
   routes(): string { return this.table; }

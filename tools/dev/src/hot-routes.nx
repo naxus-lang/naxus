@@ -30,6 +30,19 @@ class HotRoutes {
     let base = "/__naxus/hmr/" + state.epoch() + "/";
     if (target.startsWith(base) == false) { return false; }
     let suffix = target.substring(base.length(), target.length());
+    // A literal-only HMR edit keeps the previously imported entry alive.
+    // Serve only the content-addressed chunks in the latest checked snapshot.
+    let split = suffix.indexOf("/out/debug/screen-");
+    if (split > 0) {
+      let n = this.config.number(suffix.substring(0, split), 2147483647);
+      if (n < 1) { return false; }
+      if (n > page.version()) { return false; }
+      if (this.numbers.decimal(n) != suffix.substring(0, split)) { return false; }
+      let screen = page.screen(suffix.substring(split, suffix.length()));
+      if (screen == "") { return false; }
+      this.http.reply("200 OK", "text/javascript", screen, "");
+      return true;
+    }
     if (suffix == version + "/out/debug/main.mjs") {
       if (page.moduleText() == "") { return false; }
       this.http.reply("200 OK", "text/javascript", page.moduleText(), base + version + "/main.mjs.map");

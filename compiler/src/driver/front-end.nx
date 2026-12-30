@@ -429,7 +429,8 @@ class FrontEnd {
             }
           }
         }
-        let output = this.js.emit(data, values, result, graph.tracing(), live, graph, views, stamps, links);
+        let chunks = new List<string> {};
+        let output = this.js.emit(data, values, result, graph.tracing(), live, graph, views, stamps, links, chunks);
         if (output.missingRoute >= 0) {
           let route = graph.route(output.missingRoute);
           this.renderer.display(graph, route.file, 0, "missing SSR version for route " + route.path);
@@ -445,6 +446,7 @@ class FrontEnd {
           }
           if (this.publicFiles.dictionaries(graph, bundle, options) == false) { this.renderer.render(graph); return this.finished(1); }
           bundle.contracts(this.screens.contracts(live, values));
+          for (let i = 0; i < chunks.length(); i = i + 2) { bundle.addScreen(chunks[i], chunks[i + 1]); }
           bundle.accept(generated, mapText, this.screens.routes(graph, views));
         }
       }

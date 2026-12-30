@@ -140,6 +140,7 @@ class JsViewInputs {
       else { links.need("nxNavigation", site); }
       links.need("nxHistory", site);
       links.need("router/router", site);
+      if (g.screens()) { links.need("router/lazy", site); }
     }
     return true;
   }

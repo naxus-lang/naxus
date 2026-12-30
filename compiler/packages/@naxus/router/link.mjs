@@ -1,5 +1,5 @@
 // A checked link can only be hidden by a more specific pattern. Keep the
-// candidate indices on the compiled route, never a history of visited URLs.
+// candidate indices on the checked table, never a history of visited URLs.
 function nxLinkCandidates(index) {
   const {parts, rank} = nxRoutes[index];
   const possible = [index];
@@ -21,7 +21,8 @@ function nxUpdateLink(last, slot, node, index, params, owner, snapshot) {
     while (i < params.length && params[i] === old.values[i]) i++;
     if (i === params.length) return;
   }
-  const choices = nxRoutes[index].choices ??= nxLinkCandidates(index);
+  const cache = nxRoutes.choices ??= [];
+  const choices = cache[index] ??= nxLinkCandidates(index);
   nxAttribute(last, slot, node, "href", nxHref(index, params, choices), owner);
   last[snapshot] = {table: nxRoutes, index, values: params.slice()};
 }

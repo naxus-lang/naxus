@@ -62,27 +62,7 @@ function nxPermitted(next) {
   return true;
 }
 
-function nxPosition() {
-  return globalThis.navigation?.currentEntry?.index ?? history.state?.nxPosition;
-}
-
-function nxRestore() {
-  const distance = nxActive.position - nxPosition();
-  if (Number.isInteger(distance) && distance) {
-    nxActive.restoring = true;
-    history.go(distance);
-  } else {
-    history.replaceState(history.state, "", nxActive.href);
-    nxActive.position = nxPosition();
-  }
-}
-
 function nxTransition(url, replace, initial) {
-  if (nxActive?.restoring) {
-    if (url) return;
-    nxActive.restoring = false;
-    if (nxActive.href === location.href) return;
-  }
   const next = nxGuardedRoute(url ?? location);
   if (!nxPermitted(next)) {
     if (!initial) {
@@ -98,10 +78,14 @@ function nxTransition(url, replace, initial) {
     if (state == null || Object.getPrototypeOf(state) === Object.prototype)
       history.replaceState({...state, nxPosition: 0}, "", location.href);
   }
+  next.position = nxPosition();
+  return next;
+}
+
+function nxAccept(next, url, replace) {
   if (url) {
     const state = globalThis.navigation?.currentEntry ? null : {nxPosition: (nxActive.position ?? 0) + 1};
     nxCommit(url, replace, state);
+    next.position = nxPosition();
   }
-  next.position = nxPosition();
-  return next;
 }

@@ -1,9 +1,33 @@
+import { HotText } from './hot-text.nx';
+
 object Snapshot {
   private html: string;
   private js: string;
   private mapText: string;
   private prior: string;
   private patterns: string;
+  private chunks: List<HotText>;
+
+  private used: int;
+
+  addScreen(path: string, content: string): void {
+    let i = this.used;
+    if (i == this.chunks.length()) { this.chunks.add(new HotText { text: path }); this.chunks.add(new HotText { text: content }); }
+    else { this.chunks[i] = new HotText { text: path }; this.chunks[i + 1] = new HotText { text: content }; }
+    this.used = i + 2;
+  }
+  screenSize(): int { return this.used; }
+  screenPart(i: int): string { return this.chunks[i].text; }
+  clearScreens(): void {
+    for (let i = 0; i < this.used; i = i + 1) { this.chunks[i] = new HotText { text: "" }; }
+    this.used = 0;
+  }
+  screen(path: string): string {
+    for (let i = 0; i < this.used; i = i + 2) {
+      if (this.chunks[i].text == path) { return this.chunks[i + 1].text; }
+    }
+    return "";
+  }
   routes(): string { return this.patterns; }
   private generation: int;
 

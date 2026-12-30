@@ -1,3 +1,4 @@
+import { JsScreens } from './js-screens.nx';
 import { JsScalar } from './js-scalar.nx';
 import { JsPlan } from './js-plan.nx';
 import { JsLive } from './js-live.nx';
@@ -14,7 +15,7 @@ import { JsLiteral } from 'tooling';
 // Input and handler identities are resolved before lowering. Never interpolate
 // raw expressions or source identifiers into JavaScript.
 class JsViews {
-  constructor(private stores: JsStores, private literal: JsLiteral, private symbols: JsSymbols, private scalar: JsScalar) {}
+  constructor(private screens: JsScreens, private stores: JsStores, private literal: JsLiteral, private symbols: JsSymbols, private scalar: JsScalar) {}
 
   id(n: int): string {
     let numbers = new IntegerLiteral { text: "" };
@@ -369,13 +370,18 @@ class JsViews {
     return nodes + bindings + children;
   }
 
-  emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, initial: List<string>, lf: string, sites: List<int>, links: JsPlan, stamps: List<string>): string {
-    let code = this.stores.emit(g, plan, values, live, initial, -1, lf, links);
+  emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, initial: List<string>, lf: string, sites: List<int>, links: JsPlan, stamps: List<string>, chunks: List<string>): string {
+    let helpers = "";
+    if (g.screens()) {
+      if (plan.pageCount() > 0) { helpers = this.screens.helpers(links); }
+    }
+    let output = this.stores.emit(g, plan, values, live, initial, -1, lf, links);
     for (let k = 0; k < plan.count(); k = k + 1) {
       let view = plan.item(k);
       let f = view.file;
       if (plan.enabled(f)) {
-        code = code + "function view" + this.id(live.file(f)) + "(c,inputs,outputs){" + lf;
+        let factory = "view" + this.id(live.file(f));
+        let code = "function " + factory + "(c,inputs,outputs){" + lf;
         if (view.scope >= 0) {
           code = code + "c.scopes={...c.scopes,s" + this.id(live.file(view.scope)) + ":{owner:c}};" + lf;
         }
@@ -422,8 +428,16 @@ class JsViews {
         }
         if (init >= 0) { code = code + "m" + this.id(init) + "(c);" + lf; }
         code = code + this.dom(g, plan, values, live, f, lf, -1, claim, sites, links) + "}" + lf;
+        if (helpers != "") {
+          if (this.screens.split(plan, f)) {
+            let bindings = this.screens.bindings(plan, f, live, values, links);
+            code = this.screens.factory(factory, helpers, bindings, code, chunks, lf);
+          }
+        }
+        output = output + code;
       }
     }
+    let code = output;
     if (g.routeCount() > 0) {
       if (g.hasServerRoutes()) {
         let ids = "";
@@ -454,7 +468,16 @@ class JsViews {
             guards = guards + this.guardList(g, plan, values, live, i, "canActivateChild");
             guards = guards + this.guardList(g, plan, values, live, i, "canDeactivate");
           }
-          code = code + "nxPages.push({parent:" + parent + ",create:" + create + ",segments:" + this.id(segments) + guards + "});" + lf;
+          let plain = g.screens();
+          if (guards != "") { plain = false; }
+          if (plain) {
+            let eager = "";
+            if (page.lazy == false) { eager = ",true"; }
+            code = code + "nxPage(" + parent + "," + create + "," + this.id(segments) + eager + ");" + lf;
+          } else {
+            if (page.lazy == false) { guards = guards + ",eager:true"; }
+            code = code + "nxPages.push({parent:" + parent + ",create:" + create + ",segments:" + this.id(segments) + guards + "});" + lf;
+          }
         }
       }
       code = code + "const nxRoutes=[" + lf;
@@ -466,6 +489,9 @@ class JsViews {
         code = code + "[" + this.literal.quote(edge.pattern) + "," + target + "]," + lf;
       }
       code = code + "].map(nxPattern);" + lf;
+      if (chunks.length() > 0) {
+        code = code + "const nxShared={" + helpers + "};" + lf + "await nxScreens(nxPages);" + lf;
+      }
     }
     return code + "const nxRoot=view" + this.id(live.file(plan.entry())) + ";" + lf;
   }

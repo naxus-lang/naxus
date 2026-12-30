@@ -198,6 +198,12 @@ def check(app, work, port, listener, good, other):
                     b"Content-Length: 0\r\n\r\n" % target)
         exchange(redirect, b"redirect", "token", b"once", b"code=once&client_secret=fixture-only", path=b"/token")
         recover()
+        # A same-origin HTTPS redirect must not replay a POST either.
+        for code in (307, 308):
+            redirect = (b"HTTP/1.1 %d Redirect\r\nLocation: https://localhost:%d/never\r\n"
+                        b"Content-Length: 0\r\n\r\n" % (code, target))
+            exchange(redirect, b"status", "token", b"once", prefix + b"once" + suffix, path=b"/token")
+            recover()
         chunked = (b"HTTP/1.1 200 OK\r\nContent-Type: Application/JSON; charset=UTF-8\r\n"
                    b"Transfer-Encoding: chunked\r\n\r\n")
         text = '["日"]'.encode()
@@ -205,7 +211,11 @@ def check(app, work, port, listener, good, other):
                   b"4\r\n" + text[3:] + b"\r\n0\r\n\r\n"), text)
         edge = b'["' + b"x" * (262144 - 4) + b'"]'
         exchange(response(edge), edge)
+        padding = 32768 - (len(response(extra=b"X: \r\n")) - len(OK))
+        exchange(response(extra=b"X: " + b"x" * padding + CRLF), OK)
         for raw, error in [
+            (response(extra=b"X: " + b"x" * (padding + 1) + CRLF), b"size"),
+            (response(extra=b"Content-Type: application/json\r\n"), b"protocol"),
             (response(mime=b"text/plain"), b"type"),
             (response(b'{"error":"private-value"}').replace(b"200 OK", b"403 Forbidden"), b"status"),
             (response(b"false"), b"protocol"),
@@ -217,6 +227,7 @@ def check(app, work, port, listener, good, other):
             (response(extra=b"Content-Encoding: gzip\r\n"), b"protocol"),
             (response(extra=b"Content-Length : 11\r\n"), b"protocol"),
             (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 262145\r\n\r\n", b"size"),
+            (response().replace(b"Length: 11", b"Length: 18446744073709551618"), b"size"),
             (b"HTTP/1.1 200 OK\r\nX: " + b"x" * 32768, b"size"),
             (chunked + b"40001\r\n", b"size"),
             (chunked + b"2\r\n{}\r\n0\r\nTrailer: x\r\n\r\n", b"protocol"),
@@ -294,6 +305,22 @@ def check_unused(work, sdk):
         assert not any("/@naxus/http-client/" in file for file in files)
 
 
+def check_provider(work, sdk, src):
+    # Leave the caller's SDK untouched. An absent provider must fail before
+    # linking a sending application, even when the listener also has TLS.
+    private = work / "sdk"
+    private.mkdir()
+    for folder in ("bin", "lib"):
+        (private / folder).symlink_to(sdk / folder, target_is_directory=True)
+    shutil.copytree(sdk / "packages", private / "packages")
+    shutil.copytree(sdk / "runtime", private / "runtime",
+                    ignore=shutil.ignore_patterns("naxus_request_net.txt"))
+    proc = TLS["LINKS"]["compile_app"](src, private, src / "missing", False)
+    assert proc.returncode == 1 and "invalid SDK runtime provider" in proc.stdout, proc
+    assert "request_net" in proc.stdout and "link\t" not in proc.stderr
+    return private
+
+
 def main(sdk):
     with TemporaryDirectory() as tmp, socket.socket() as listener:
         work = Path(tmp)
@@ -332,6 +359,7 @@ def main(sdk):
         # and validating configuration alone requires no network provider.
         TLS["configure"](src, TLS["LIMITS"] + " " + TLS["TLS"])
         compile_probe(src, sdk, src / "both", True, incoming=True)
+        private = check_provider(work, sdk, src)
         TLS["configure"](src, TLS["LIMITS"])
         (src / "probe.nx").write_text("""import { PublicJson, SignInHttps } from '@naxus/http-client';
 
@@ -354,7 +382,16 @@ class ProbeController {
   config() { return Http.ok(this.probe.config()); }
 }
 """)
-        compile_probe(src, sdk, src / "unused", False, outgoing=False)
+        compile_probe(src, private, src / "unused", False, outgoing=False)
+        for name, symbol in [("request-net-ffi", "RequestNet"), ("json-exchange", "JsonExchange")]:
+            spec = "@naxus/http-client/" + name
+            probe = src / "probe.nx"
+            original = probe.read_text()
+            probe.write_text(f"import {{ {symbol} }} from '{spec}';\n" + original)
+            proc = TLS["LINKS"]["compile_app"](src, sdk, src / name, False)
+            assert proc.returncode == 1 and f"unknown export {spec} {symbol}" in proc.stdout, proc
+            assert "link\t" not in proc.stderr
+            probe.write_text(original)
 
 
 if __name__ == "__main__":

@@ -135,12 +135,23 @@ static Json *parse_input(Context *c, const Text *input) {
 
 // Some routes consume no fields but still reject malformed JSON. Keep
 // the last typed decoder status intact and release this temporary tree now.
-Word nx_app_json_container(Context *c, Word raw) {
-    Json *doc = parse_input(c, text(raw));
+static int is_container(Json *doc) {
     if (!doc) return 0;
     int kind = naxus_json_value_kind(doc);
     naxus_json_free(doc);
     return kind == nx_json_kind[NX_RECORD] || kind == nx_json_kind[NX_ROWS];
+}
+
+Word nx_app_json_container(Context *c, Word raw) {
+    return is_container(parse_input(c, text(raw)));
+}
+
+// A complete, NUL-terminated UTF-8 frame owned by the caller. Use the same
+// input guard and parser as a handler without retaining any request state.
+int nx_json_container_text(const char *value) {
+    if (!value) return 0;
+    Text in = {value, strlen(value)};
+    return input_bytes(&in) && is_container(naxus_json_parse_value(value));
 }
 
 // Omitted text is distinct from JSON null (zero) and a decoded empty

@@ -439,6 +439,7 @@ async echo(socket: WebSocketConnection) {
 python3 -B compiler/scripts/bootstrap/test-web-sdk.py "$sdk"
 python3 -B compiler/scripts/bootstrap/test-applications.py "$sdk/bin/naxus-compiler" --installed --release
 python3 -B compiler/scripts/bootstrap/test-http-responses.py "$sdk"
+python3 -B compiler/scripts/bootstrap/test-outbound.py "$sdk"
 ```
 
 最初の 2 つの試験は一時 PostgreSQL クラスターを作成します。WebSocket には OpenSSL の libcrypto、DB には pg_config と libpq が必要です。DB サーバー側での実行中断には libpq 17 以上を使用します。

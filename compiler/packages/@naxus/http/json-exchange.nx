@@ -1,0 +1,308 @@
+import { JsonReply } from './json-reply.nx';
+import { nx_web_now, nx_web_wait_io, nx_web_peer_closed } from './request-io.nx';
+import { nx_sys_streams_ascii } from '@naxus/io/io-ffi';
+import { RequestNet, nx_request_net_open, nx_request_net_fd, nx_request_net_connect,
+         nx_request_net_write, nx_request_net_read, nx_request_net_available, nx_request_net_find,
+         nx_request_net_prefix, nx_request_net_take, nx_request_net_text, nx_json_container_text } from './request-net-ffi.nx';
+
+// A single request deadline covers DNS, the handshake, writes and every
+// response frame. No second connection, redirect, proxy or HTTP retry.
+object JsonExchange {
+  private until: i64;
+  private limit: int;
+  private end: string;
+
+  interrupted(): string {
+    let state = int(nx_web_peer_closed());
+    if (state == 12) { return "cancelled"; }
+    if (state != 0) { return "timeout"; }
+    if (nx_web_now() >= this.until) { return "timeout"; }
+    return "";
+  }
+
+  failure(reason: string): JsonReply {
+    let error = this.interrupted();
+    if (error == "") { error = reason; }
+    return new JsonReply { status: 0, body: "", error: error };
+  }
+
+  alphaNumeric(b: int): boolean {
+    if (b >= 48) { if (b <= 57) { return true; } }
+    if (b >= 65) { if (b <= 90) { return true; } }
+    if (b >= 97) { if (b <= 122) { return true; } }
+    return false;
+  }
+
+  target(host: string, port: int, path: string): boolean {
+    if (port < 1) { return false; }
+    if (port > 65535) { return false; }
+    let n = host.byteLength();
+    if (n > 253) { return false; }
+    let label = 0;
+    let hyphen = false;
+    for (let i = 0; i < n; i = i + 1) {
+      let b = host.codePointAt(i);
+      if (b == 46) {
+        if (label == 0) { return false; }
+        if (hyphen) { return false; }
+        label = 0;
+      } else {
+        hyphen = b == 45;
+        if (hyphen) { if (label == 0) { return false; } }
+        else { if (this.alphaNumeric(b) == false) { return false; } }
+        label = label + 1;
+        if (label > 63) { return false; }
+      }
+    }
+    if (label == 0) { return false; }
+    if (hyphen) { return false; }
+    let size = path.byteLength();
+    if (size > 8192) { return false; }
+    if (path.startsWith("/") == false) { return false; }
+    if (path.startsWith("//")) { return false; }
+    for (let i = 0; i < size; i = i + 1) {
+      let c = path.codePointAt(i);
+      if (c < 33) { return false; }
+      if (c > 126) { return false; }
+      if (c == 35) { return false; }
+      if (c == 92) { return false; }
+    }
+    return true;
+  }
+
+  decimal(n: int): string {
+    let value = n;
+    let digits = "0123456789";
+    let text = "";
+    for (; value > 0; value = value / 10) { text = digits.charAt(value % 10) + text; }
+    return text;
+  }
+
+  send(host: string, port: int, path: string, secure: boolean, form: string): JsonReply {
+    if (this.limit < 1) { return this.failure("invalid"); }
+    if (this.limit > 4194304) { return this.failure("invalid"); }
+    if (this.target(host, port, path) == false) { return this.failure("invalid"); }
+    let tls = 0;
+    let standard = 80;
+    if (secure) { tls = 1; standard = 443; }
+    let authority = host;
+    if (port != standard) { authority = host + ":" + this.decimal(port); }
+    let method = "GET ";
+    let fields = "";
+    if (form != "") {
+      if (secure == false) { return this.failure("invalid"); }
+      method = "POST ";
+      fields = "Content-Type: application/x-www-form-urlencoded" + this.end +
+               "Content-Length: " + this.decimal(form.byteLength()) + this.end;
+    }
+    let wire = method + path + " HTTP/1.1" + this.end + "Host: " + authority + this.end +
+               "Accept: application/json" + this.end + "Connection: close" + this.end + fields + this.end + form;
+    if (this.interrupted() != "") { return this.failure("io"); }
+    let peer = nx_request_net_open(host, CInt(port), CInt(tls));
+    if (peer == null) { return this.failure("io"); }
+    if (this.drive(peer, 0, "") == false) { return this.failure("io"); }
+    if (this.drive(peer, 1, wire) == false) { return this.failure("io"); }
+    return this.response(peer);
+  }
+
+  // Retry exactly the pending operation. TLS can request either direction.
+  drive(peer: NativeHandle<RequestNet>, operation: int, data: string): boolean {
+    for (; this.interrupted() == ""; ) {
+      let mode = -1;
+      if (operation == 0) { mode = int(nx_request_net_connect(peer)); }
+      if (operation == 1) { mode = int(nx_request_net_write(peer, data)); }
+      if (operation == 2) { mode = int(nx_request_net_read(peer)); }
+      if (mode == 0) { return true; }
+      if (mode < 0) { return false; }
+      if (int(nx_web_wait_io(nx_request_net_fd(peer), CInt(mode), this.until)) != 0) { return false; }
+    }
+    return false;
+  }
+
+  // Find a bounded delimiter without rescanning prior fragments. Consume it
+  // only on success. Never turn arbitrary partial bytes into a string.
+  frame(peer: NativeHandle<RequestNet>, token: string, cap: int): int {
+    let start = 0;
+    let width = token.byteLength();
+    for (; nx_web_now() < this.until; ) {
+      let n = int(nx_request_net_find(peer, token, CInt(start)));
+      if (n >= 0) { if (n + width > cap) { return -2; } return n; }
+      let count = int(nx_request_net_available(peer));
+      if (count >= cap) { return -2; }
+      start = count - width + 1;
+      if (start < 0) { start = 0; }
+      if (this.drive(peer, 2, "") == false) { return -1; }
+    }
+    return -1;
+  }
+
+  collect(peer: NativeHandle<RequestNet>, length: int): boolean {
+    for (let left = length; left > 0; ) {
+      let n = int(nx_request_net_available(peer));
+      if (n == 0) {
+        if (this.drive(peer, 2, "") == false) { return false; }
+        n = int(nx_request_net_available(peer));
+      }
+      if (n > left) { n = left; }
+      if (int(nx_request_net_take(peer, CInt(n), CInt(this.limit))) != 1) { return false; }
+      left = left - n;
+    }
+    return true;
+  }
+
+  // Saturate before multiplication. Oversized lengths never reach allocation.
+  number(text: string, base: int): int {
+    let n = 0;
+    let size = text.byteLength();
+    if (size == 0) { return -1; }
+    for (let i = 0; i < size; i = i + 1) {
+      let b = text.codePointAt(i);
+      let digit = -1;
+      if (b >= 48) { if (b <= 57) { digit = b - 48; } }
+      if (b >= 65) { if (b <= 70) { digit = b - 55; } }
+      if (b >= 97) { if (b <= 102) { digit = b - 87; } }
+      if (digit < 0) { return -1; }
+      if (digit >= base) { return -1; }
+      if (n > (this.limit - digit) / base) { return this.limit + 1; }
+      n = n * base + digit;
+    }
+    return n;
+  }
+
+  chunks(peer: NativeHandle<RequestNet>): string {
+    let total = 0;
+    let metadata = 0;
+    for (; metadata < 32768; ) {
+      let width = this.frame(peer, this.end, 32);
+      if (width < 1) { return "protocol"; }
+      let line = cCopy(nx_request_net_prefix(peer, CInt(width), CInt(2)));
+      let count = this.number(line, 16);
+      if (count < 0) { return "protocol"; }
+      if (count > this.limit - total) { return "size"; }
+      metadata = metadata + width + 4;
+      if (metadata > 32768) { return "size"; }
+      total = total + count;
+      if (this.collect(peer, count) == false) { return "io"; }
+      if (this.frame(peer, this.end, 2) != 0) { return "protocol"; }
+      let blank = cCopy(nx_request_net_prefix(peer, CInt(0), CInt(2)));
+      if (count == 0) { return ""; }
+    }
+    return "size";
+  }
+
+  space(b: int): boolean {
+    if (b == 9) { return true; }
+    return b == 32;
+  }
+
+  // Header fields must be ASCII. Only short recognized tokens are folded.
+  lower(value: string): string {
+    let size = value.byteLength();
+    if (size > 128) { return ""; }
+    let result = "";
+    for (let i = 0; i < size; i = i + 1) {
+      let b = value.codePointAt(i);
+      let c = value.charAt(i);
+      if (b >= 65) { if (b <= 90) { c = "abcdefghijklmnopqrstuvwxyz".charAt(b - 65); } }
+      result = result + c;
+    }
+    return result;
+  }
+
+  json(value: string): boolean {
+    if (value == "application/json") { return true; }
+    if (value == "application/json;charset=utf-8") { return true; }
+    if (value == "application/json; charset=utf-8") { return true; }
+    let quote = nx_sys_streams_ascii(34);
+    let quoted = "application/json; charset=" + quote + "utf-8" + quote;
+    if (value == quoted) { return true; }
+    return false;
+  }
+
+  response(peer: NativeHandle<RequestNet>): JsonReply {
+    let n = this.frame(peer, this.end + this.end, 32768);
+    if (n == -2) { return this.failure("size"); }
+    if (n < 0) { return this.failure("io"); }
+    let header = cCopy(nx_request_net_prefix(peer, CInt(n), CInt(4)));
+    if (header.length() != n) { return this.failure("protocol"); }
+    if (header.startsWith("HTTP/1.1 ") == false) { return this.failure("protocol"); }
+    if (n < 13) { return this.failure("protocol"); }
+    if (header.codePointAt(12) != 32) { return this.failure("protocol"); }
+    let length = -1;
+    let chunked = false;
+    let mime = "";
+    let first = 0;
+    let colon = -1;
+    let fields = header + this.end;
+    for (let i = 0; i <= n; i = i + 1) {
+      let b = fields.codePointAt(i);
+      if (b == 13) {
+        if (fields.codePointAt(i + 1) != 10) { return this.failure("protocol"); }
+        if (first != 0) {
+          if (colon <= first) { return this.failure("protocol"); }
+          let key = this.lower(fields.substring(first, colon));
+          let start = colon + 1;
+          let last = i;
+          let trim = start < last;
+          for (; trim; ) {
+            trim = this.space(fields.codePointAt(start));
+            if (trim) { start = start + 1; trim = start < last; }
+          }
+          trim = last > start;
+          for (; trim; ) {
+            trim = this.space(fields.codePointAt(last - 1));
+            if (trim) { last = last - 1; trim = last > start; }
+          }
+          let value = fields.substring(start, last);
+          if (key == "content-length") {
+            if (length != -1) { return this.failure("protocol"); }
+            length = this.number(value, 10);
+            if (length < 0) { return this.failure("protocol"); }
+          }
+          if (key == "content-type") {
+            if (mime != "") { return this.failure("protocol"); }
+            mime = this.lower(value);
+            if (mime == "") { return this.failure("type"); }
+          }
+          if (key == "transfer-encoding") {
+            if (chunked) { return this.failure("protocol"); }
+            if (this.lower(value) != "chunked") { return this.failure("protocol"); }
+            chunked = true;
+          }
+          if (key == "content-encoding") { return this.failure("protocol"); }
+        }
+        i = i + 1;
+        first = i + 1;
+        colon = -1;
+      } else {
+        if (b > 126) { return this.failure("protocol"); }
+        if (b < 32) { if (b != 9) { return this.failure("protocol"); } }
+        if (first > 0) {
+          if (colon < 0) {
+            if (b == 58) { colon = i; }
+            else { if (b <= 32) { return this.failure("protocol"); } }
+          }
+        }
+      }
+    }
+    let status = this.number(header.substring(9, 12), 10);
+    if (status < 100) { return this.failure("protocol"); }
+    if (status > 599) { return this.failure("protocol"); }
+    if (status != 200) { return new JsonReply { status: status, body: "", error: "status" }; }
+    if (this.json(mime) == false) { return new JsonReply { status: status, body: "", error: "type" }; }
+    if (chunked) {
+      if (length != -1) { return this.failure("protocol"); }
+      let error = this.chunks(peer);
+      if (error != "") { return this.failure(error); }
+    } else {
+      if (length > this.limit) { return this.failure("size"); }
+      if (length <= 0) { return this.failure("protocol"); }
+      if (this.collect(peer, length) == false) { return this.failure("io"); }
+    }
+    if (int(nx_request_net_available(peer)) != 0) { return this.failure("protocol"); }
+    let body = cCopy(nx_request_net_text(peer));
+    if (int(nx_json_container_text(body)) != 1) { return this.failure("protocol"); }
+    if (this.interrupted() != "") { return this.failure("io"); }
+    return new JsonReply { status: status, body: body, error: "" };
+  }
+}

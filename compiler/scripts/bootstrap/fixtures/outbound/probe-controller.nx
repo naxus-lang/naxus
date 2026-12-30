@@ -1,0 +1,28 @@
+import { Controller, Get, Post, HttpRequest } from '@naxus/http';
+import { Probe } from './probe.nx';
+
+@Controller("/api")
+class ProbeController {
+  constructor(private probe: Probe) {}
+
+  @Get("/health")
+  health() { return Http.ok("ok"); }
+
+  @Get("/keys")
+  keys() { return Http.ok(this.probe.keys()); }
+
+  @Post("/token")
+  token(req: HttpRequest) { return Http.ok(this.probe.token(req.body)); }
+
+  @Get("/name")
+  name() { return Http.ok(this.probe.wrongName()); }
+
+  @Get("/invalid")
+  invalid() { return Http.ok(this.probe.invalid()); }
+
+  @Get("/public")
+  read() { return Http.ok(this.probe.read()); }
+
+  @Get("/local")
+  local() { return Http.ok(this.probe.local()); }
+}

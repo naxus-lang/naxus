@@ -1,0 +1,73 @@
+import { FormField } from './form-field.nx';
+import { JsonReply } from './json-reply.nx';
+import { JsonExchange } from './json-exchange.nx';
+import { nx_web_now } from './request-io.nx';
+import { EncodedText } from '@naxus/io/encoded-text';
+import { nx_io_encode, nx_sys_lines_crlf, nx_sys_streams_ascii } from '@naxus/io/io-ffi';
+
+// Create a separate endpoint for each configured resource. No URL,
+// method, headers or transport mode are taken from an incoming request.
+object SignInHttps {
+  private host: string;
+  private port: int;
+  private path: string;
+
+  getJson(): JsonReply {
+    let call = new JsonExchange { until: nx_web_now() + 5000, limit: 262144, end: nx_sys_lines_crlf() };
+    return call.send(this.host, this.port, this.path, true, "");
+  }
+
+  literal(b: int): boolean {
+    if (b >= 65) { if (b <= 90) { return true; } }
+    if (b >= 97) { if (b <= 122) { return true; } }
+    if (b >= 48) { if (b <= 57) { return true; } }
+    if (b == 45) { return true; }
+    if (b == 46) { return true; }
+    if (b == 95) { return true; }
+    return b == 126;
+  }
+
+  // Percent-escape bytes, including reserved characters and UTF-8. Keep
+  // the growing temporary small even when all input bytes need escaping.
+  encode(text: string): string {
+    let hex = "0123456789ABCDEF";
+    let encoded = "";
+    let part = "";
+    let stream = new EncodedText { handle: nx_io_encode(text, 0) };
+    let done = false;
+    for (; done == false; ) {
+      match (stream.read()) {
+        .Eof => { done = true; }
+        .Data(chunk) => {
+          for (let i = 0; i < chunk.size; i = i + 1) {
+            let b = int(chunk.data[i]);
+            if (b == 32) { part = part + "+"; }
+            else {
+              if (this.literal(b)) { part = part + nx_sys_streams_ascii(b); }
+              else { part = part + "%" + hex.charAt(b / 16) + hex.charAt(b % 16); }
+            }
+            if (part.byteLength() >= 128) { encoded = encoded + part; part = ""; }
+          }
+        }
+      }
+    }
+    return encoded + part;
+  }
+
+  postForm(fields: List<FormField>): JsonReply {
+    let call = new JsonExchange { until: nx_web_now() + 5000, limit: 262144, end: nx_sys_lines_crlf() };
+    if (fields.length() == 0) { return call.failure("invalid"); }
+    if (fields.length() > 64) { return call.failure("size"); }
+    let body = "";
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let item = fields[i];
+      if (item.name == "") { return call.failure("invalid"); }
+      if (item.name.byteLength() > 256) { return call.failure("size"); }
+      if (item.value.byteLength() > 16384) { return call.failure("size"); }
+      if (i > 0) { body = body + "&"; }
+      body = body + this.encode(item.name) + "=" + this.encode(item.value);
+      if (body.byteLength() > 16384) { return call.failure("size"); }
+    }
+    return call.send(this.host, this.port, this.path, true, body);
+  }
+}

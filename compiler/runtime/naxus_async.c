@@ -3,6 +3,10 @@
 // A release/acquire handoff publishes worker results. Mixed waits use a pipe.
 #define _POSIX_C_SOURCE 200809L
 #include "naxus_async.h"
+#ifdef NX_REQUEST_NET
+#define NX_ASYNC_NET 1
+#define NX_ASYNC_TLS 1
+#endif
 #ifdef NX_WEB
 #include "naxus_web.h"
 #endif
@@ -64,6 +68,10 @@ struct Job {
   Lines *reader;
 #ifdef NX_ASYNC_NET
   struct Network *net;
+#ifdef NX_REQUEST_NET
+  // Only request-owned DNS work uses a private completion descriptor.
+  void (*notify_request)(Job *);
+#endif
 #endif
 };
 typedef struct {
@@ -310,6 +318,9 @@ static void file_job(Job *j) {
 }
 #ifdef NX_ASYNC_NET
 #include "naxus_net.h"
+#ifdef NX_REQUEST_NET
+#include "naxus_request_net.h"
+#endif
 #endif
 static void *worker(void *arg) {
   Loop *l = arg;
@@ -334,6 +345,12 @@ static void *worker(void *arg) {
     pthread_mutex_lock(&l->lock);
     l->outstanding--;
     j->done = 1;
+#ifdef NX_REQUEST_NET
+    if (j->notify_request) {
+      j->notify_request(j);
+      continue;
+    }
+#endif
     // After publication the executor can consume and release j immediately.
     atomic_store_explicit(&j->published, 1, memory_order_release);
     if (l->notify) {
@@ -396,6 +413,13 @@ static int submit(Job *j) {
     }
   }
   pthread_mutex_lock(&loop.lock);
+#ifdef NX_REQUEST_NET
+  // Timed out DNS lookups still count until getaddrinfo returns.
+  if (j->notify_request && loop.outstanding >= 64) {
+    pthread_mutex_unlock(&loop.lock);
+    return -1;
+  }
+#endif
   // Count both queued and running jobs. A sequential reader needs one
   // worker. If expansion fails the existing threads drain the queue.
   if (loop.outstanding >= (size_t)loop.started &&

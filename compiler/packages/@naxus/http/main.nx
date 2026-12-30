@@ -1,4 +1,5 @@
 import { Module } from '@naxus/app';
+import { OutboundModule } from './outbound-module.nx';
 import { RequestIoModule } from './request-io-module.nx';
 import { HttpCompose } from './http-compose.nx';
 import { HttpServer } from './http-server.nx';
@@ -21,6 +22,6 @@ import { HttpConnectionScope } from './http-connection-scope.nx';
 import { Sse } from './sse.nx';
 import { WebSocket } from './web-socket.nx';
 
-@Module({ exports: [RequestIoModule, HttpCompose, HttpServer, ProvideHttp, HttpOptions, HttpsOptions, Controller, Head, CookieOptions, Get, Post, Put, Delete, HttpRequest, HttpResponse,
+@Module({ exports: [RequestIoModule, OutboundModule, HttpCompose, HttpServer, ProvideHttp, HttpOptions, HttpsOptions, Controller, Head, CookieOptions, Get, Post, Put, Delete, HttpRequest, HttpResponse,
   HttpRouter, UseRouter, HttpRequestScope, HttpConnectionScope, Sse, WebSocket] })
 class HttpModule {}

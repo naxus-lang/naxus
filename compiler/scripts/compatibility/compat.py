@@ -376,6 +376,7 @@ WORKSPACE = {
     # The JS probe deliberately shadows the SDK reader with a local service.
     "fixtures/http-integer": "!> クラス名が重複しています: JsonInteger",
     "fixtures/http-response": "Http.ok は未対応",
+    "fixtures/outbound": "probe.nx\n45\n31\nstruct リテラルには少なくとも 1 フィールドが必要です",
     "fixtures/instance-server": "@Available",
     "fixtures/pg-migration": "List の借用",
     # PgSql imports PgData. Rust expects ';' before the field initializer (ADR 0033).

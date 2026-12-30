@@ -99,6 +99,39 @@ def compare(sdk, root, main, reader, suite):
     print("CLI, editor and reuse: saved and unsaved app, module, alias, custom decorator, suite, recovery")
 
 
+def document_paths(sdk, root):
+    # Reuse a resolved document within a request, never across requests.
+    link = root / "current.nx"
+    overlay = root / "buffer"
+    daemon = Session(sdk, "--reuse", cwd=root)
+    try:
+        for name, source, edited in [("first", READER, BAD), ("second", BAD, READER)]:
+            project = root / name
+            project.mkdir()
+            (project / "naxus.toml").write_text(MANIFEST)
+            (project / "main.nx").write_text(APP)
+            reader = project / "reader.nx"
+            reader.write_text(source)
+            link.symlink_to(reader)
+            overlay.write_text(edited)
+            error = [str(reader), "2", "24", "expected int result"]
+            saved = diagnostic(invoke(project, sdk / "bin/naxus", "check"))
+            assert saved == (error if source == BAD else []), saved
+            for path in (link.name, reader, None):
+                args = ["editor", link.name, "diagnostics", 0]
+                if path:
+                    args.extend([path, overlay])
+                result = invoke(root, sdk / "bin/naxus-editor", *args)
+                assert daemon.run(*args) == result, (name, path, result)
+                expected = edited if path else source
+                assert diagnostic(result) == (error if expected == BAD else []), result
+            assert reader.read_text() == source
+            link.unlink()
+    finally:
+        daemon.close()
+    print("relative document, aliased overlay and retargeted project")
+
+
 def partial(sdk, root, main):
     # Inspection can answer from just the declaration. An unrelated
     # dependency must still be read and rejected on the very next request.
@@ -294,6 +327,7 @@ def verify(sdk, root):
     reader.write_text(READER)
     suite.write_text(SUITE)
     compare(sdk, root, main, reader, suite)
+    document_paths(sdk, root)
     partial(sdk, root, main)
     environment(sdk, root, main, suite)
     module_targets(sdk, root)

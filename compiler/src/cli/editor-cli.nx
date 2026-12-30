@@ -33,10 +33,12 @@ class EditorCli {
     if (file == "") { return 1; }
     for (let i = 4; i < args.length(); i = i + 2) {
       if (i + 1 >= args.length()) { return 2; }
-      options.add("buffer/" + this.paths.canonical(args[i]));
+      let target = file;
+      if (args[i] != args[1]) { target = this.paths.canonical(args[i]); }
+      options.add("buffer/" + target);
       options.add(args[i + 1]);
     }
-    let root = this.input.project(file, options);
+    let root = this.input.project(file, options, true);
     if (root == "") { return 1; }
     let entry = this.input.entry(root, "", file, "editor", options);
     if (entry == "") { return 1; }

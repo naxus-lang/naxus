@@ -10,15 +10,18 @@ class AnalysisInput {
   constructor(private config: Manifest, private resolver: PackageGraph, private paths: Path,
               private targets: ModuleTarget, private numbers: Numbers, private policy: AnalysisPolicy) {}
 
-  project(path: string, options: List<string>): string {
+  // An editor document has already been resolved for this request.
+  // Explicit CLI paths can still be relative or pass through a symlink.
+  project(path: string, options: List<string>, canonical: boolean): string {
     let dir = ".";
     if (path != "") { dir = this.paths.parent(path); }
-    let root = this.config.discover(dir);
+    if (canonical == false) { dir = this.paths.canonical(dir); }
+    let root = this.config.discoverCanonical(dir);
     if (root != "") {
       if (this.config.read(root, options) == false) { console.log("invalid naxus.toml", root); return ""; }
     } else {
       if (path == "") { console.log("missing naxus.toml"); return ""; }
-      root = this.paths.canonical(dir);
+      root = dir;
       options.add("/root");
       options.add(root);
     }
@@ -64,7 +67,7 @@ class AnalysisInput {
       }
     }
     if (suite) {
-      path = this.paths.canonical(path);
+      if (command != "editor") { path = this.paths.canonical(path); }
       options.add("/suite");
       options.add(path);
     }

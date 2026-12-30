@@ -39,6 +39,8 @@ def check(files):
         assert not re.search(r"\b(ModuleBuild|ModuleCheck|PublicModules|AnalysisEntry|Loader)\b"
                              r"|\.resolve(Project)?\(|\.config\.entry\(|\.contains\(\"Module\"\)", adapter), name
     assert "this.resolver.resolveProject(" in files["driver/analysis-input.nx"]
+    assert "this.config.discoverCanonical(dir)" in files["driver/analysis-input.nx"], "repeated realpath"
+    assert "this.input.project(file, options, true)" in files["cli/editor-cli.nx"], "repeated realpath"
     assert "this.modules.attribute(graph, 0)" in policy
     assert not re.search(r'"(editor|check|project)"', policy.split("  plan(")[1]), "request-specific entry"
     for name, code in files.items():
@@ -123,6 +125,10 @@ if __name__ == "__main__":
          'if (command != "editor") { attr = this.modules.attribute(graph, 0); }', "request-specific entry"),
         ("cli/editor-cli.nx", "let mode = args[2];",
          'if (args[1].endsWith(".test.nx")) { return 0; } let mode = args[2];', "duplicate entry"),
+        ("driver/analysis-input.nx", "this.config.discoverCanonical(dir)",
+         "this.config.discover(dir)", "repeated realpath"),
+        ("cli/editor-cli.nx", "this.input.project(file, options, true)",
+         "this.input.project(file, options, false)", "repeated realpath"),
         ("driver/front-end.nx", "if (plan.entry == AnalysisEntry.Module)",
          'if (command == "editor") { plan.entry = AnalysisEntry.Application; } '
          'if (plan.entry == AnalysisEntry.Module)', "duplicate entry"),

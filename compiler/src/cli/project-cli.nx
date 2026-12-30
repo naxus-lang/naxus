@@ -38,7 +38,7 @@ class ProjectCli {
   // workspace dependencies relative to the requested entry, not cwd.
   explicit(args: List<string>, packages: string, level: int): int {
     let options = new List<string> {};
-    let root = this.input.project(args[1], options);
+    let root = this.input.project(args[1], options, false);
     if (root == "") { return 1; }
     if (packages.endsWith("/packages")) {
       options.add("/dependency-sdk");
@@ -86,7 +86,7 @@ class ProjectCli {
     let dest = build.dest;
     let mode = build.mode;
     let incremental = build.incremental;
-    let root = this.input.project(entry, options);
+    let root = this.input.project(entry, options, false);
     if (root == "") { return 1; }
     if (cmd == "clean") {
       let members = new List<string> {};

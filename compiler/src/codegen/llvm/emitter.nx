@@ -42,10 +42,10 @@ class Emitter {
           methods.add(values[j]);
           if (values[j].op == "raise") { ioError = true; }
         }
-        native = this.body.emit(methods, -1);
+        native = this.body.application(methods, values[root].right);
         if (native == "") { return ""; }
       }
-      return this.application.emit(values, end, native, ioError);
+      return this.application.emit(values, end, native, ioError, values[root].right >= 0);
     }
     let parts = new List<string> {};
     return this.body.configured(values, root, false, false, parts, false, workers, timed, policy, callbacks);

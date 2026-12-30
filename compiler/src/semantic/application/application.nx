@@ -151,22 +151,6 @@ class Application {
     return g.declaration(app).available == 2;
   }
 
-  apiControllers(g: SourceGraph, controllers: List<int>): void {
-    for (let k = g.firstImport(0); k >= 0; k = g.nextImport(k)) {
-      let edge = g.edge(k);
-      if (edge.path.startsWith(".")) {
-        let file = edge.target;
-        if (g.path(file).endsWith(".test.nx") == false) {
-          if (g.path(file).endsWith(".spec.nx") == false) {
-            if (this.decl.attribute(g, file, this.decl.root(g, file), "Controller") >= 0) {
-              controllers.add(file);
-            }
-          }
-        }
-      }
-    }
-  }
-
   provider(g: SourceGraph, f: int, call: int, out: List<CheckedValue>): int {
     let provider = g.wordAt(f, call);
     let arg = this.decl.single(g, f, g.nodeAt(f, call).left);
@@ -205,6 +189,33 @@ class Application {
   integer(text: string): string {
     let literal = new IntegerLiteral { text: text };
     return literal.normalize();
+  }
+
+  // The dispatch pass below walks backwards. Preserve the relative order
+  // of explicit imports around a custom router, even as new files appear.
+  // Only files already admitted by package discovery can enter this list.
+  apiControllers(g: SourceGraph, controllers: List<int>): boolean {
+    if (g.controllerCount() == 0) { return true; }
+    if (g.controllerCount() == 1) { controllers.add(g.controller(0)); return true; }
+    for (let i = 0; i < g.controllerCount(); i = i + 1) {
+      let file = g.controller(i);
+      let direct = false;
+      for (let k = g.firstImport(0); k >= 0; k = g.nextImport(k)) {
+        if (g.edge(k).target == file) { direct = true; }
+      }
+      if (direct == false) { controllers.add(file); }
+    }
+    for (let k = g.firstImport(0); k >= 0; k = g.nextImport(k)) {
+      let target = g.edge(k).target;
+      if (g.controllerAttribute(target) >= 0) {
+        let seen = false;
+        for (let j = 0; j < controllers.length(); j = j + 1) {
+          if (controllers[j] == target) { seen = true; }
+        }
+        if (seen == false) { controllers.add(target); }
+      }
+    }
+    return true;
   }
 
   module(g: SourceGraph, f: int, attr: int, controllers: List<int>, out: List<CheckedValue>, depth: int): int {
@@ -280,7 +291,15 @@ class Application {
       if (path.contains("/:") != dynamic) { return 0; }
     }
     for (let j = 0; j < out.length(); j = j + 1) {
-      if (out[j].op == "route") { if (out[j].typeName == verb + " " + path) { return -1; } }
+      if (out[j].op == "route") {
+        if (out[j].typeName == verb + " " + path) {
+          let current = this.decl.inner(g, f, decorated);
+          let name = g.tokenAt(f, g.nodeAt(f, current).token);
+          let previous = g.tokenAt(out[j].left, g.nodeAt(out[j].left, out[j].right).token);
+          this.diagnostics.range(g, f, name.start, name.end, "duplicate HTTP route " + verb + " " + path);
+          return this.diagnostics.range(g, out[j].left, previous.start, previous.end, "previous HTTP route " + verb + " " + path);
+        }
+      }
     }
     let method = this.decl.inner(g, f, decorated);
     this.ir.emit(out, verb + " " + path, "route", f, method);
@@ -363,6 +382,7 @@ class Application {
   routes(g: SourceGraph, f: int, dynamic: boolean, customPhase: boolean, out: List<CheckedValue>): int {
     let root = this.decl.root(g, f);
     let annotation = this.decl.attribute(g, f, root, "Controller");
+    if (annotation < 0) { annotation = g.controllerAttribute(f); }
     let prefix = this.decl.literal(g.wordAt(f, this.decl.argument(g, f, annotation)));
     let router = -1;
     let custom = this.decl.attribute(g, f, root, "UseRouter");
@@ -489,7 +509,7 @@ class Application {
           }
         } else { controllers.add(target); }
       }
-      if (site == false) { if (controllers.length() < 1) { return -1; } }
+      if (site == false) { if (serve != -2) { if (controllers.length() < 1) { return -1; } } }
       let router = g.named("HttpRouter");
       if (router < 0) { return -1; }
       let fixed = this.option(g, router, "fixedFirst");
@@ -512,9 +532,103 @@ class Application {
       this.ir.emit(out, "void", "result", miss, -1);
       if (this.body.send(g, out) < 0) { return -1; }
     }
+    if (serve == -2) { return 0; }
     let end = this.methods.attach(g, out);
     if (end < 0) { return -1; }
     return this.ir.emit(out, "Application", "application", end, -1);
+  }
+
+  // Retain zero-based operands in each section. Only the checked method
+  // from this SDK is a host entry. User-defined listen methods are ordinary.
+  combine(g: SourceGraph, service: List<CheckedValue>, native: List<CheckedValue>, root: int): int {
+    if (root < 0) { return -1; }
+    if (native[root].typeName != "double") { return this.diagnostics.error(g, 0, 0, "expected numeric API exit status"); }
+    let end = service.length();
+    let server = g.apiServer();
+    let call = "invoke:" + g.symbol(server, "HttpServer") + ".listen$.int";
+    for (let k = 0; k < native.length(); k = k + 1) {
+      let value = native[k];
+      if (value.op == call) { value.op = "invoke:.api.listen"; }
+      service.add(value);
+    }
+    return this.ir.emit(service, "Application", "application", end, root);
+  }
+
+  // A literal listener with no other injected service, member or statement
+  // has no application state to construct or release. Keep this form on the
+  // existing dispatch-only path. Every other entry uses the normal body.
+  literalListener(g: SourceGraph, run: int): string {
+    if (g.controllerCount() == 0) { return ""; }
+    let app = g.nodeAt(0, this.decl.root(g, 0));
+    // Availability has already consumed @ApiApplication. Any remaining
+    // class decorator must still go through ordinary semantic checking.
+    if (app.kind != NodeKind.Class) { return ""; }
+    let entry = g.nodeAt(0, run);
+    if (entry.kind != NodeKind.Method) { return ""; }
+    let signature = g.nodeAt(0, entry.left);
+    if (signature.kind != NodeKind.Signature) { return ""; }
+    if (signature.token >= 0) { return ""; }
+    if (signature.left >= 0) { return ""; }
+    if (signature.right >= 0) { return ""; }
+    let server = -1;
+    for (let p = this.decl.body(g, 0); p >= 0; p = g.nodeAt(0, p).left) {
+      let member = g.nodeAt(0, p).right;
+      if (member != run) {
+        if (server >= 0) { return ""; }
+        let ctor = g.nodeAt(0, member);
+        if (ctor.kind != NodeKind.Constructor) { return ""; }
+        server = this.decl.single(g, 0, ctor.left);
+        if (server < 0) { return ""; }
+        let param = g.nodeAt(0, server);
+        if (param.right >= 0) { return ""; }
+        if (g.nodeAt(0, param.left).kind != NodeKind.Type) { return ""; }
+        if (g.nodeAt(0, param.left).left >= 0) { return ""; }
+        if (g.importedFile(0, g.wordAt(0, param.left)) != g.apiServer()) { return ""; }
+      }
+    }
+    if (server < 0) { return ""; }
+    let last = this.decl.single(g, 0, g.nodeAt(0, entry.right).left);
+    if (last < 0) { return ""; }
+    let statement = g.nodeAt(0, last);
+    if (statement.kind != NodeKind.Return) { return ""; }
+    if (statement.left < 0) { return ""; }
+    let call = g.nodeAt(0, statement.left);
+    if (call.kind != NodeKind.Invoke) { return ""; }
+    if (g.wordAt(0, statement.left) != "listen") { return ""; }
+    let field = g.nodeAt(0, call.left);
+    if (field.kind != NodeKind.Field) { return ""; }
+    if (g.wordAt(0, call.left) != g.wordAt(0, server)) { return ""; }
+    if (g.nodeAt(0, field.left).kind != NodeKind.Atom) { return ""; }
+    if (g.wordAt(0, field.left) != "this") { return ""; }
+    let arg = this.decl.single(g, 0, call.right);
+    if (arg < 0) { return ""; }
+    if (g.nodeAt(0, arg).kind != NodeKind.Atom) { return ""; }
+    return this.integer(g.wordAt(0, arg));
+  }
+
+  injected(g: SourceGraph, typeName: string): boolean {
+    let target = g.named(typeName);
+    if (target < 0) { return false; }
+    for (let file = 0; file < g.size(); file = file + 1) {
+      let valid = g.loaded(file);
+      if (valid) {
+        let root = this.decl.inner(g, file, this.decl.root(g, file));
+        if (root < 0) { valid = false; }
+        else { if (g.nodeAt(file, root).kind != NodeKind.Class) { valid = false; } }
+      }
+      if (valid) {
+        for (let i = this.decl.body(g, file); i >= 0; i = g.nodeAt(file, i).left) {
+          let member = g.nodeAt(file, g.nodeAt(file, i).right);
+          if (member.kind == NodeKind.Constructor) {
+            for (let k = member.left; k >= 0; k = g.nodeAt(file, k).left) {
+              let param = g.nodeAt(file, g.nodeAt(file, k).right);
+              if (g.importedFile(file, g.wordAt(file, param.left)) == target) { return true; }
+            }
+          }
+        }
+      }
+    }
+    return false;
   }
 
   check(g: SourceGraph, out: List<CheckedValue>): int {
@@ -529,6 +643,31 @@ class Application {
     }
     if (run < 0) { return -2; }
     if (g.nodeAt(0, method).kind != NodeKind.Method) { return -2; }
+    // Explicit providers retain their existing TLS and pool validation.
+    // The ordinary API path needs neither a literal port nor a specific
+    // final statement. Build the dispatch plan, then check the entry body.
+    if (this.api(g)) {
+      if (g.apiServer() >= 0) {
+        let literal = this.literalListener(g, run);
+        if (literal != "") {
+          g.setEntry(method);
+          return this.lower(g, run, method, "web", literal, -1, out);
+        }
+        if (this.injected(g, "HttpsOptions") == false) {
+          if (this.injected(g, "PgPoolSettings") == false) {
+            if (this.injected(g, "HttpServer")) {
+              g.setEntry(method);
+              let dispatch = this.lower(g, run, method, "web", "0", -2, out);
+              if (dispatch < 0) {
+                if (g.errorCount() > 0) { return -1; }
+                return this.diagnostics.error(g, 0, 0, "unsupported provider configuration");
+              }
+              return -3;
+            }
+          }
+        }
+      }
+    }
     let op = "";
     let port = "";
     let serve = -1;

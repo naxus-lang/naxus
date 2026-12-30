@@ -7,6 +7,11 @@ import { NodeKind } from '../syntax/ast/node-kind.nx';
 class Availability {
   constructor(private renderer: DiagnosticRenderer, private paths: Path) {}
 
+  directory(g: SourceGraph, packages: string): string {
+    if (g.sdk() == "") { g.setSdk(this.paths.canonical(packages)); }
+    return g.sdk();
+  }
+
   kind(name: string): int {
     if (name == "Web") { return 1; }
     if (name == "Api") { return 2; }
@@ -22,13 +27,19 @@ class Availability {
     if (root.kind != NodeKind.Decorated) { return "Cli"; }
     let selected = "";
     let annotation = "";
-    let base = this.paths.canonical(packages) + "/@naxus/app/";
+    let base = this.directory(g, packages) + "/@naxus/app/";
     for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
       let attr = g.nodeAt(file, p).right;
       let name = g.wordAt(file, attr);
       let target = g.importedFile(file, name);
       let kind = "";
       if (target < 0) {
+        if (file == 0) {
+          if (name == "Application") {
+            this.invalid(g, file, attr, "unsupported application decorator @Application");
+            return "";
+          }
+        }
         if (name == "WebApplication") { kind = "Web"; }
         if (name == "ApiApplication") { kind = "Api"; }
         if (name == "DesktopApplication") { kind = "Desktop"; }
@@ -90,7 +101,7 @@ class Availability {
     let mask = 0;
     let annotation = "";
     let root = g.declarationRoot(file);
-    let platform = this.paths.canonical(packages) + "/@naxus/platform/";
+    let platform = this.directory(g, packages) + "/@naxus/platform/";
     for (let i = 0; i <= root; i = i + 1) {
       let wrapper = g.nodeAt(file, i);
       let head = -1;
@@ -201,6 +212,16 @@ class Availability {
     return path;
   }
 
+  // Derive the required entry from the resolved availability mask, not
+  // from a list of host types. A multi-kind dependency has no unique entry.
+  required(path: string, mask: int): string {
+    if (path.contains(" -> @naxus/") == false) { return ""; }
+    if (mask == this.kind("Web")) { return " (requires @WebApplication)"; }
+    if (mask == this.kind("Api")) { return " (requires @ApiApplication)"; }
+    if (mask == this.kind("Desktop")) { return " (requires @DesktopApplication)"; }
+    return "";
+  }
+
   // An unused import is not a call. Follow constructor injection from App.
   injected(g: SourceGraph, file: int, app: int, route: string, seen: List<int>): boolean {
     for (let s = 0; s < seen.length(); s = s + 1) { if (seen[s] == file) { return true; } }
@@ -220,7 +241,8 @@ class Availability {
             if (g.localName(k) == ty) {
               let next = route + " -> " + edge.path + "/" + g.spelling(edge.declaration);
               if ((edge.available & app) == 0) {
-                this.invalid(g, file, typeNode, "unavailable dependency " + this.injectedPath(g, k, app, route));
+                let trail = this.injectedPath(g, k, app, route);
+                this.invalid(g, file, typeNode, "unavailable dependency " + trail + this.required(trail, edge.available));
                 return false;
               }
               if (this.injected(g, edge.target, app, next, seen) == false) { return false; }

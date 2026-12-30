@@ -90,6 +90,13 @@ class RequestMethods {
       starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}, owned: new List<ServiceObject> {}
     };
     let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
+    if (this.collect(g, service, first, signatures, cache, out) < 0) { return -1; }
+    for (let j = 0; j < out.length(); j = j + 1) { service.add(out[j]); }
+    return end;
+  }
+
+  collect(g: SourceGraph, service: List<CheckedValue>, first: int, signatures: SignatureIndex, cache: CheckedBodies, out: List<CheckedValue>): int {
+    let end = service.length();
     let bound = false;
     for (let i = first; i < end; i = i + 1) {
       let call = service[i];
@@ -120,7 +127,6 @@ class RequestMethods {
         }
       }
     }
-    for (let j = 0; j < out.length(); j = j + 1) { service.add(out[j]); }
     return end;
   }
 }

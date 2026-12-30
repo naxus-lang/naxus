@@ -1,0 +1,92 @@
+import { Files } from '@naxus/io/files';
+import { FileInfo } from '@naxus/io/file-info';
+import { Path } from '@naxus/path/path';
+import { Lexer } from '../syntax/lexer/lexer.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { SourceGraph } from './source-graph.nx';
+import { SourceParser } from './source-parser.nx';
+import { Manifest } from 'tooling';
+
+// Candidate enumeration is local to one API package. Do not synthesize
+// imports into App: an undecorated file contributes no public names.
+class ApiSources {
+  constructor(private files: Files, private info: FileInfo, private paths: Path,
+              private config: Manifest, private lexer: Lexer, private parser: SourceParser) {}
+
+  collect(dir: string, paths: List<string>, depth: int): boolean {
+    if (depth > 64) { return false; }
+    let entries = this.files.list(dir);
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let item = entries[i];
+      let name = item.name;
+      let path = dir + "/" + name;
+      let own = item.isSymlink == false;
+      if (name.startsWith(".")) { own = false; }
+      if (own) {
+        if (item.isDirectory) {
+          if (name == "out") { own = false; }
+          if (name == "node_modules") { own = false; }
+          if (this.info.isMissing(path + "/naxus.toml") == false) { own = false; }
+          if (own) { if (this.collect(path, paths, depth + 1) == false) { return false; } }
+        }
+        if (item.isFile) {
+          if (name.endsWith(".test.nx")) { own = false; }
+          if (name.endsWith(".spec.nx")) { own = false; }
+          if (own) { if (name.endsWith(".nx")) { paths.add(path); } }
+        }
+      }
+    }
+    return true;
+  }
+
+  // Only open candidates through the ordinary loader. An editor buffer
+  // takes priority, including when it adds or removes the first annotation.
+  candidate(path: string, options: List<string>): boolean {
+    let input = path;
+    for (let i = 0; i < options.length(); i = i + 2) {
+      if (this.parser.matches(options[i], "buffer/", path)) { input = options[i + 1]; }
+    }
+    let text = this.files.readText(input);
+    for (let i = 0; i < options.length(); i = i + 2) {
+      if (this.parser.matches(options[i], "source/", path)) { text = options[i + 1]; }
+    }
+    if (text.contains("Controller") == false) { return false; }
+    if (text.contains("import") == false) { return false; }
+    if (text.contains("@") == false) { return false; }
+    let tokens = this.lexer.tokenize(text);
+    let alias = "Controller";
+    for (let k = 0; k + 1 < tokens.length(); k = k + 1) {
+      let next = tokens[k + 1];
+      if (tokens[k].kind == TokenKind.At) {
+        let name = text.substring(next.start, next.end);
+        if (name == alias) { return true; }
+        if (name == "Controller") { return true; }
+      }
+      if (next.kind == TokenKind.As) {
+        let name = tokens[k];
+        if (text.substring(name.start, name.end) == "Controller") {
+          if (k + 2 < tokens.length()) {
+            let local = tokens[k + 2];
+            alias = text.substring(local.start, local.end);
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  root(g: SourceGraph, options: List<string>): string {
+    return this.config.get(options, "/root", this.paths.parent(g.path(0)));
+  }
+
+  controller(g: SourceGraph, file: int, base: string): int {
+    let node = g.nodeAt(file, g.declarationRoot(file));
+    if (node.kind != NodeKind.Decorated) { return -1; }
+    for (let k = node.left; k >= 0; k = g.nodeAt(file, k).left) {
+      let attr = g.nodeAt(file, k).right;
+      if (g.standard(file, g.wordAt(file, attr), base) == "Controller") { return attr; }
+    }
+    return -1;
+  }
+}

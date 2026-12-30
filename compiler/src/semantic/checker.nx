@@ -7,6 +7,7 @@ import { MethodLoad } from './body/evaluation/method-load.nx';
 import { MethodJob } from './body/evaluation/method-job.nx';
 import { MethodBatch } from './body/evaluation/method-batch.nx';
 import { SignatureIndex } from './body/signature-index.nx';
+import { RequestMethods } from './application/request-methods.nx';
 import { Application } from './application/application.nx';
 import { Projection } from './application/projection.nx';
 import { BinaryOp } from '../ir/binary-op.nx';
@@ -24,7 +25,7 @@ import { SourceGraph } from '../source/source-graph.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 
 class Checker {
-  constructor(private bodies: BodyAnalysis, private planner: MethodBatch, private application: Application, private projection: Projection, private scopes: ScopeDependencies, private diagnostics: Diagnostics, private handlers: Handlers, private objects: ObjectMethods, private layouts: Layouts) {}
+  constructor(private bodies: BodyAnalysis, private planner: MethodBatch, private application: Application, private requests: RequestMethods, private projection: Projection, private scopes: ScopeDependencies, private diagnostics: Diagnostics, private handlers: Handlers, private objects: ObjectMethods, private layouts: Layouts) {}
 
   word(source: string, token: Token): string { return source.substring(token.start, token.end); }
 
@@ -179,13 +180,22 @@ class Checker {
     return this.resolveEntry(graph, file, name, values, workers, timed, cache, preserveCalls, -1, -1, -1);
   }
 
-  resolveEntry(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>, workers: int, timed: boolean,
+  resolveEntry(graph: SourceGraph, file: int, name: string, checked: List<CheckedValue>, workers: int, timed: boolean,
       cache: CheckedBodies, preserveCalls: boolean, origin: int, caller: int, site: int): int {
     if (file == 0) {
       if (this.scopes.check(graph) == false) { return -1; }
-      let app = this.application.check(graph, values);
+      let app = this.application.check(graph, checked);
+      if (app == -3) {
+        let methods = new List<CheckedValue> {};
+        return this.entryBody(graph, file, name, methods, workers, timed, cache, preserveCalls, origin, caller, site, true, checked);
+      }
       if (app != -2) { return app; }
     }
+    return this.entryBody(graph, file, name, checked, workers, timed, cache, preserveCalls, origin, caller, site, false, checked);
+  }
+
+  entryBody(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>, workers: int, timed: boolean,
+      cache: CheckedBodies, preserveCalls: boolean, origin: int, caller: int, site: int, startup: boolean, checked: List<CheckedValue>): int {
     let source = graph.source(file);
     let tokens = graph.tokens(file);
     let nodes = graph.nodes(file);
@@ -251,7 +261,9 @@ class Checker {
           }
           if (nodes[first.left].kind == NodeKind.Invoke) {
             // Retain calls needed to propagate application-kind limits.
-            if (preserveCalls) { useBody = true; }
+            let retain = preserveCalls;
+            if (startup) { retain = true; }
+            if (retain) { useBody = true; }
             else {
               let folded = this.projection.fold(graph, selected, first.left, nodes[body].left);
               if (folded != "") {
@@ -266,6 +278,7 @@ class Checker {
       }
     }
     if (helpers) { useBody = true; }
+    if (startup) { useBody = true; }
     if (useBody) {
       if (file != 0) { return this.diagnostics.error(graph, file, offset, "unsupported service body"); }
       let entryType = "";
@@ -331,13 +344,18 @@ class Checker {
         if (this.objects.readMethods(graph, signatures, cache, file, "Object:App", fields, values, selected, false) == false) { return -1; }
       }
       if (this.objects.serviceObjects(graph, signatures, cache, fields, values) == false) { return -1; }
+      if (startup) {
+        if (this.requests.collect(graph, checked, 0, signatures, cache, values) < 0) { return -1; }
+      }
       let isAsync = 0;
       if (nodes[selected].kind == NodeKind.AsyncMethod) { isAsync = 1; }
       let syntax = new BodySyntax { source: source, words: tokenWords, tokens: tokens, reason: "", offset: offset };
       let target = new BodyTarget { owner: "", entryIndex: selected, sequence: body,
         resultType: entryType, asynchronous: isAsync };
       let declarations = new List<int> {};
-      return this.bodies.check(graph, file, target, signatures, declarations, fields, nodes, syntax, values);
+      let entryResult = this.bodies.check(graph, file, target, signatures, declarations, fields, nodes, syntax, values);
+      if (startup) { return this.application.combine(graph, checked, values, entryResult); }
+      return entryResult;
     }
     // A literal return needs no runtime service values, but the constructor
     // still imports concrete bodies. Keep validation out of the live stream.

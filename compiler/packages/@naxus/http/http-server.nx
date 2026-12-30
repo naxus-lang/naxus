@@ -1,9 +1,10 @@
 import { Available, ApplicationKind } from '@naxus/platform';
-import { Routes } from './routes.nx';
-import { HttpRequest } from './http-request.nx';
-import { HttpResponse } from './http-response.nx';
-import { ProvideHttp } from './provide-http.nx';
+import { HttpRouter } from './http-router.nx';
 
 @Available(ApplicationKind.Api)
-@Routes()
-class HttpServer {}
+class HttpServer {
+  // The compiler binds the SDK listener to the checked controller table.
+  listen(port: int): double {
+    return 1.0;
+  }
+}

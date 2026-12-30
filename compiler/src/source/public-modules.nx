@@ -1,5 +1,5 @@
 import { PublicRoute } from './public-route.nx';
-import { Path } from '@naxus/path/path';
+import { Availability } from './availability.nx';
 import { SourceGraph } from './source-graph.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { TokenKind } from '../syntax/lexer/token-kind.nx';
@@ -8,7 +8,7 @@ import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
 // Walk direct bindings, never the global type table. Each public name
 // keeps the original edge so re-exports do not introduce new types.
 class PublicModules {
-  constructor(private renderer: DiagnosticRenderer, private paths: Path) {}
+  constructor(private renderer: DiagnosticRenderer, private availability: Availability) {}
 
   // Entry naming runs before imports have been bound. A possible alias
   // only defers the name check. collect verifies the resolved SDK owner.
@@ -66,7 +66,7 @@ class PublicModules {
     }
     let promise = inherited;
     if (masks[file] != 0) { promise = allowed; }
-    let base = this.paths.canonical(packages) + "/@naxus/app/";
+    let base = this.availability.directory(g, packages) + "/@naxus/app/";
     if (g.standard(file, g.wordAt(file, attr), base) != "Module") { return this.error(g, file, attr, "expected standard Module import"); }
     let args = g.nodeAt(file, attr).left;
     let items = -1;
@@ -104,6 +104,24 @@ class PublicModules {
     }
     if (parent == "") {
       if (exports == false) { return this.error(g, file, attr, "package entry requires exports"); }
+      // App.run is also an application entry without a kind decorator.
+      // Report the same conflicting declaration in the editor and the CLI.
+      let entry = g.nodeAt(file, g.declarationRoot(file)).right;
+      if (g.wordAt(file, entry) == "App") {
+        for (let seq = g.nodeAt(file, entry).left; seq >= 0; seq = g.nodeAt(file, seq).left) {
+          let member = g.nodeAt(file, seq).right;
+          if (g.nodeAt(file, member).kind == NodeKind.Decorated) { member = g.nodeAt(file, member).right; }
+          let kind = g.nodeAt(file, member).kind;
+          let method = kind == NodeKind.Method;
+          if (kind == NodeKind.AsyncMethod) { method = true; }
+          if (kind == NodeKind.Generator) { method = true; }
+          if (method) {
+            if (g.wordAt(file, member) == "run") {
+              return this.error(g, file, attr, "application cannot export a module");
+            }
+          }
+        }
+      }
       path = "/";
     } else {
       if (hasPath == false) { return this.error(g, file, attr, "re-exported module requires path"); }

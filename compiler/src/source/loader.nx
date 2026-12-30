@@ -1,3 +1,4 @@
+import { ApiSources } from './api-sources.nx';
 import { ScreenImports } from './screen-imports.nx';
 import { Sha256 } from '@naxus/io/sha256';
 import { NativeInterface } from './native-interface.nx';
@@ -21,7 +22,7 @@ import { Declaration } from './declaration.nx';
 import { SourceGraph } from './source-graph.nx';
 
 class Loader {
-  constructor(private screens: ScreenImports, private sha: Sha256, private interfaces: NativeInterface, private calls: ApplicationCalls, private availability: Availability, private modules: PublicModules, private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser, private shared: PackageSyntax) {}
+  constructor(private api: ApiSources, private screens: ScreenImports, private sha: Sha256, private interfaces: NativeInterface, private calls: ApplicationCalls, private availability: Availability, private modules: PublicModules, private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser, private shared: PackageSyntax) {}
 
   declareType(graph: SourceGraph, id: int, source: string, token: Token, options: List<string>): boolean {
     let name = source.substring(token.start, token.end);
@@ -115,6 +116,32 @@ class Loader {
 
   // App.run constraints are applied only after the driver has selected
   // an application or the generated test runner on the resolved graph.
+  apiControllers(graph: SourceGraph, packages: string, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, masks: List<int>): boolean {
+    let root = this.api.root(graph, options);
+    let paths = new List<string> {};
+    if (this.api.collect(root, paths, 0) == false) {
+      this.renderer.display(graph, 0, 0, "API source directory too deep");
+      return false;
+    }
+    let base = this.availability.directory(graph, packages) + "/@naxus/http/";
+    for (let i = 0; i < paths.length(); i = i + 1) {
+      let path = paths[i];
+      let file = graph.find(path);
+      if (file < 0) {
+        if (this.api.candidate(path, options)) {
+          file = this.load(graph, path, packages, 1, options, syntax, image, false, -1, 0, masks);
+          if (file < 0) { return false; }
+        }
+      }
+      if (file > 0) {
+        let attr = this.api.controller(graph, file, base);
+        if (attr >= 0) { graph.registerController(file, attr); }
+      }
+    }
+    graph.assignHttpServer(graph.find(base + "http-server.nx"));
+    return true;
+  }
+
   application(graph: SourceGraph, packages: string): boolean {
     let application = this.availability.application(graph, 0, packages, true);
     if (application == "") { return false; }
@@ -128,6 +155,13 @@ class Loader {
     }
     if (constrained) {
       if (this.availability.injected(graph, 0, this.availability.kind(application), application, seen) == false) { return false; }
+      // Discovered controllers are additional dependency roots. A service
+      // unavailable to this application must fail even without an App import.
+      for (let j = 0; j < graph.controllerCount(); j = j + 1) {
+        let file = graph.controller(j);
+        let route = application + " -> " + graph.wordAt(file, graph.nodeAt(file, graph.declarationRoot(file)).right);
+        if (this.availability.injected(graph, file, this.availability.kind(application), route, seen) == false) { return false; }
+      }
     }
     return true;
   }
@@ -447,8 +481,15 @@ class Loader {
         if (graph.nodeAt(id, graph.declarationRoot(id)).kind == NodeKind.Decorated) {
           let app = this.availability.application(graph, id, packages, false);
           if (app == "") { return -1; }
+          if (app == "Api") {
+            if (this.apiControllers(graph, packages, options, syntax, image, masks) == false) { return -1; }
+          }
           if (app != "Cli") {
-            if (this.modules.attribute(graph, id) >= 0) { console.log("application cannot export a module"); return -1; }
+            let publication = this.modules.attribute(graph, id);
+            if (publication >= 0) {
+              this.modules.error(graph, id, publication, "application cannot export a module");
+              return -1;
+            }
           }
         }
         masks[id] = this.availability.declared(graph, id, packages);

@@ -679,6 +679,7 @@ object SourceGraph {
   // A directory may gain its first file without any prior edge changing.
   // Distinct spellings of the same file need fresh resolution as well.
   directInputs(): boolean {
+    if (this.httpServer != 0) { return false; }
     if (this.publicationCount() > 0) { return false; }
     if (this.inputs.length() != this.paths.length()) { return false; }
     for (let e = 0; e < this.edges.length(); e = e + 1) {
@@ -781,6 +782,35 @@ object SourceGraph {
     }
     return false;
   }
+  // Each front-end invocation builds a new graph for one SDK. Resolve
+  // that directory once, shared by every availability and export check.
+  private sdkDirectory: string;
+  sdk(): string { return this.sdkDirectory; }
+  setSdk(path: string): void { this.sdkDirectory = path; }
+
+  private httpServer: int;
+  // Zero is reserved for a non-API graph. An API with no listener still
+  // depends on the directory, including before the first controller appears.
+  assignHttpServer(file: int): void {
+    this.httpServer = file + 1;
+    if (file < 0) { this.httpServer = -1; }
+  }
+  apiServer(): int { return this.httpServer - 1; }
+
+  private controllers: List<int>;
+  registerController(file: int, annotation: int): void {
+    this.controllers.add(file);
+    this.controllers.add(annotation);
+  }
+  controllerCount(): int { return this.controllers.length() / 2; }
+  controller(i: int): int { return this.controllers[i * 2]; }
+  controllerAttribute(file: int): int {
+    for (let j = 0; j < this.controllers.length(); j = j + 2) {
+      if (this.controllers[j] == file) { return this.controllers[j + 1]; }
+    }
+    return -1;
+  }
+
   private routes: List<RouteTarget>;
   addRoute(edge: RouteTarget): void { this.routes.add(edge); }
   hasServerRoutes(): boolean {

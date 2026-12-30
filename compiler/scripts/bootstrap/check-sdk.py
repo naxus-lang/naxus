@@ -32,6 +32,8 @@ def main():
     check("test-web-assembly.py", args.destination)
     check("test-web-styles.py", args.destination)
     check("test-web-rendering.py", args.destination)
+    check("test-api-controllers.py", args.destination)
+    check("test-entry-diagnostics.py", args.destination)
     check("test-public-modules.py", args.destination)
     check("test-native-values.py", args.destination)
     check("test-native-requirements.py", args.destination)

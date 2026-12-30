@@ -79,10 +79,20 @@ class BodyEmitter {
   }
 
   configured(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean, workers: int, timed: boolean, policy: ExternalPolicy, callbacks: boolean): string {
+    return this.assemble(values, root, coverage, split, parts, hosted, workers, timed, policy, callbacks, root < 0);
+  }
+
+  // API request methods retain their owned returns and failure boundaries,
+  // including when this module also contains the ordinary startup frame.
+  application(values: List<CheckedValue>, root: int): string {
+    let parts = new List<string> {};
+    return this.assemble(values, root, false, false, parts, false, 1, false, ExternalPolicy.Default, false, true);
+  }
+
+  assemble(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean, workers: int, timed: boolean, policy: ExternalPolicy, callbacks: boolean, request: boolean): string {
     let borrowedReturns = new List<int> {};
     // A request owns returned strings until the response is complete.
     // Its callers cannot participate in the borrowed-return optimization.
-    let request = root < 0;
     let independent = split;
     if (request) { independent = true; }
     // Callers outside the instruction stream always receive owned results.
@@ -1050,8 +1060,8 @@ class BodyEmitter {
     header = this.writer.joinPieces(globals, 0, globals.length()) + header;
     // Some LLVM readers require complete row types for by-value arguments.
     definitions = definitions + imported;
-    // An application supplies its own entry and failure handling.
-    if (request) {
+    // A dispatch-only application supplies its own entry.
+    if (root < 0) {
       if (ordered.length() > 0) { return this.writer.module(header + definitions, ordered, ordered.length()); }
       if (methods.length() == 0) { return ""; }
       return this.writer.module(header + definitions, methods, methods.length());

@@ -96,7 +96,7 @@ class ApplicationEmitter {
     return code + "save: %number = extractvalue " + ty + " %value, 1 store i64 %number, ptr %out ret i32 1 bad: ret i32 0 } ";
   }
 
-  emit(values: List<CheckedValue>, end: int, native: string, ioError: boolean): string {
+  emit(values: List<CheckedValue>, end: int, native: string, ioError: boolean, startupBody: boolean): string {
     let names = new List<string> {};
     let declared = new List<string> {};
     let queue = "";
@@ -246,6 +246,13 @@ class ApplicationEmitter {
     }
     if (needsAbort) { header = "declare void @nx_app_abort(ptr) " + header; }
     let body = native + adapter + "define i64 @nx_application_body(ptr %ctx) { entry: " + slots + code + "ret i64 0 " + failure + "} ";
+    if (startupBody) {
+      let dec = "declare ptr @nx_app_dispatch(ptr, ptr, ptr) declare double @nx_web_serve(double, ptr, ptr) ";
+      dec = dec + "declare void @nx_web_bind(ptr) declare void @nx_web_limits(i64, i64, i64, i64) ";
+      let hook = "@instance = internal global i8 0 define internal double @.api.listen(ptr %self, i64 %number, ptr %failed) { ";
+      hook = hook + "%port = sitofp i64 %number to double %exit = call double @nx_web_serve(double %port, ptr @instance, ptr @nx_app_dispatch) ret double %exit } ";
+      return header + dec + body + hook;
+    }
     if (server == "") {
       return header + body + "declare i64 @nx_app_invoke(ptr, ptr) define i32 @main() { %word = call i64 @nx_app_invoke(ptr null, ptr null) %status = trunc i64 %word to i32 ret i32 %status }";
     }

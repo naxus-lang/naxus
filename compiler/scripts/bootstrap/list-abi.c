@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <signal.h>
+#include <setjmp.h>
 
 typedef struct {
     void *items;
@@ -336,6 +337,60 @@ static void region_lifetime(void) {
     naxus_list_string_free(copy);
 }
 
+// The five scalar and boxed entry points share only the header prefix.
+// A refused reserve must leave the original allocation and its owner intact.
+static int reserve_one(size_t kind, void *list, size_t count) {
+    switch (kind) {
+        case 0: return naxus_list_int_reserve(list, count);
+        case 1: return naxus_list_bool_reserve(list, count);
+        case 2: return naxus_list_f64_reserve(list, count);
+        case 3: return naxus_list_string_reserve(list, count);
+        default: return naxus_list_boxed_reserve(list, count);
+    }
+}
+
+static void reserve_lifetime(void) {
+    Arena arena = {0};
+    NxRegion region = {.context = &arena, .allocate = allocate};
+    void *lists[] = {naxus_list_int_in(&region, 1, 0, 0), naxus_list_bool_in(&region, 1, 0, 0),
+                     naxus_list_f64_in(&region, 1, 0, 0), naxus_list_string_in(&region, 1, 0, 0),
+                     naxus_list_ptr_in(&region, 1, 0, 8)};
+    assert(naxus_list_int_push(lists[0], LLONG_MIN));
+    assert(naxus_list_bool_push(lists[1], 1));
+    assert(naxus_list_f64_push(lists[2], -0.0));
+    assert(naxus_list_string_push_cstr(lists[3], "保持"));
+    const char *text = naxus_list_string_get_cstr(lists[3], 0);
+    int *row = box(13);
+    assert(naxus_list_ptr_push(lists[4], row));
+    for (size_t i = 0; i < 5; ++i) {
+        struct { void *items; size_t length, capacity; NxRegion *region; } before, after;
+        memcpy(&before, lists[i], sizeof(before));
+        assert(before.length == 1 && before.capacity == 1 && before.region == &region);
+        arena.deny = 1;
+        assert(reserve_one(i, lists[i], 0) == 1 && reserve_one(i, lists[i], 1) == 1);
+        assert(reserve_one(i, lists[i], 2) == 0);
+        assert(reserve_one(i, lists[i], SIZE_MAX) == (i == 1 ? 0 : -1));
+        memcpy(&after, lists[i], sizeof(after));
+        assert(after.items == before.items && after.region == &region);
+        assert(after.length == 1 && after.capacity == 1);
+        arena.deny = 0;
+        size_t used = arena.used;
+        assert(reserve_one(i, lists[i], 9) == 1 && arena.used == used + 1);
+        memcpy(&after, lists[i], sizeof(after));
+        assert(after.items != before.items && after.region == &region);
+        assert(after.length == 1 && after.capacity == 9);
+        assert(!memcmp(after.items, before.items, i == 1 ? 1 : 8));
+    }
+    assert(text == naxus_list_string_get_cstr(lists[3], 0) && !strcmp(text, "保持"));
+    assert(naxus_list_ptr_get(lists[4], 0) == row && *row == 13);
+    naxus_list_int_free(lists[0]);
+    naxus_list_bool_free(lists[1]);
+    naxus_list_f64_free(lists[2]);
+    naxus_list_string_free(lists[3]);
+    naxus_list_ptr_free(lists[4], NULL);
+    for (size_t i = 0; i < arena.used; ++i) free(arena.blocks[i]);
+}
+
 static void scalars(void) {
     void *a = naxus_list_int_in(NULL, 1, 0, 0);
     void *b = naxus_list_bool_in(NULL, 1, 0, 0);
@@ -357,6 +412,24 @@ static void scalars(void) {
     void *ac = naxus_list_int_clone(a, NULL);
     void *bc = naxus_list_bool_clone(b, NULL);
     void *fc = naxus_list_f64_clone(f, NULL);
+    // Capacity follows the clone's own growth sequence, independent of
+    // the source reservation. Compare bytes, including floating NaNs.
+    void *sources[] = {a, b, f};
+    void *copies[] = {ac, bc, fc};
+    const size_t widths[] = {sizeof(Wide), sizeof(char), sizeof(double)};
+    for (size_t i = 0; i < 3; ++i) {
+        struct { void *items; size_t length, capacity; NxRegion *region; } src, dst;
+        memcpy(&src, sources[i], sizeof(src));
+        memcpy(&dst, copies[i], sizeof(dst));
+        assert(src.capacity == 70 && dst.capacity == 32 && dst.length == src.length);
+        assert(!dst.region && dst.items != src.items);
+        assert(!memcmp(dst.items, src.items, widths[i] * dst.length));
+    }
+    char untouched = 71;
+    double other = 0.25;
+    assert(!naxus_list_bool_get(bc, -1, &untouched) && untouched == 71);
+    assert(!naxus_list_f64_get(fc, 32, &other) && other == 0.25);
+    assert(naxus_list_f64_set(fc, -1, -2.0) && naxus_list_int_set(ac, 32, -1));
     Wide i; char j; double k;
     assert(naxus_list_int_pop(ac, &i) && i == 9007199254740993LL);
     assert(naxus_list_bool_get(bc, 1, &j) && !j);
@@ -371,6 +444,39 @@ static void scalars(void) {
 
 // Allocate exactly n slots so that reading a whole group past a short
 // tail is visible to ASan. A second match distinguishes first from last.
+// Exercise the last partial copy, an exact multiple and its successor.
+// A source allocation ends at the logical end, so ASan catches overreads.
+static void clone_boundaries(void) {
+    void *(*copy[])(void *, Clone) = {
+        naxus_list_int_clone, naxus_list_f64_clone, naxus_list_bool_clone};
+    void (*drop[])(void *) = {naxus_list_int_free, naxus_list_f64_free, naxus_list_bool_free};
+    const size_t widths[] = {sizeof(Wide), sizeof(double), sizeof(char)};
+    for (size_t k = 0; k < 3; ++k) {
+        for (size_t bytes = 64; bytes <= 65536; bytes *= 2) {
+            const size_t middle = bytes / widths[k];
+            for (size_t n = middle - 1; n <= middle + 1; ++n) {
+                const size_t size = n * widths[k];
+                unsigned char *input = malloc(size);
+                assert(input);
+                for (size_t i = 0; i < size; ++i) {
+                    input[i] = (unsigned char)((i * 13 + i / 251) & (widths[k] == 1 ? 1 : 255));
+                }
+                Rows src = {.items = input, .length = n, .capacity = n};
+                void *dup = copy[k](&src, NULL);
+                assert(dup);
+                struct { void *items; size_t length, capacity; NxRegion *region; } dst;
+                memcpy(&dst, dup, sizeof(dst));
+                assert(dst.length == n && dst.capacity >= n && !dst.region);
+                assert(dst.items && dst.items != input && !memcmp(dst.items, input, size));
+                input[size - 1] ^= 1;
+                assert(((unsigned char *)dst.items)[size - 1] != input[size - 1]);
+                free(input);
+                drop[k](dup);
+            }
+        }
+    }
+}
+
 static void scan(void) {
     const Wide needle = LLONG_MIN + 7;
     for (int n = 0; n <= 17; ++n) {
@@ -539,10 +645,11 @@ cleanup:
 // Clone has no recoverable error channel. Observe its fatal allocation
 // failure in a separate process, including whether it acquired a row.
 #ifdef NX_ALLOC_PROFILE
-static volatile sig_atomic_t copied;
-static void clone_failed(int sig) {
-    _Exit(sig == SIGABRT ? 70 + copied : 1);
+static sigjmp_buf copy_abort;
+static void copy_failed(int sig) {
+    siglongjmp(copy_abort, sig);
 }
+static volatile sig_atomic_t copied;
 static void *observe_clone(void *row) {
     static int dest;
     copied = 1;
@@ -553,17 +660,51 @@ static void *observe_clone(void *row) {
 
 int main(int argc, char **argv) {
 #ifdef NX_ALLOC_PROFILE
+    if (argc == 3 && !strcmp(argv[1], "scalar-failure")) {
+        Wide words[9] = {1, 2, 3};
+        double numbers[9] = {-0.0, NAN, 1.5};
+        char flags[9] = {0, 1};
+        int kind = atoi(argv[2]);
+        assert(kind >= 0 && kind < 3);
+        void *data[] = {words, numbers, flags};
+        void *(*copy[])(void *, Clone) = {
+            naxus_list_int_clone, naxus_list_f64_clone, naxus_list_bool_clone};
+        void (*drop[])(void *) = {naxus_list_int_free, naxus_list_f64_free, naxus_list_bool_free};
+        Rows src = {.items = data[kind], .length = 9, .capacity = 9};
+        if (sigsetjmp(copy_abort, 1)) _Exit(live ? 73 : 72);
+        if (signal(SIGABRT, copy_failed) == SIG_ERR) return 2;
+        void *dup = copy[kind](&src, NULL);
+        assert(dup);
+        size_t length;
+        memcpy(&length, (char *)dup + offsetof(Rows, length), sizeof(length));
+        assert(length == 9);
+        drop[kind](dup);
+        _Exit(live ? 73 : 0);
+    }
+    if (argc == 2 && !strcmp(argv[1], "text-failure")) {
+        char *items[] = {"1", "二", "", "4", "5", "6", "7", "8", "9"};
+        Rows src = {.items = items, .length = 9, .capacity = 9};
+        // Inspect the allocation counter outside the signal handler.
+        if (sigsetjmp(copy_abort, 1)) _Exit(live ? 73 : 72);
+        if (signal(SIGABRT, copy_failed) == SIG_ERR) return 2;
+        void *dup = naxus_list_string_clone(&src, NULL);
+        assert(dup && naxus_list_string_len(dup) == 9);
+        naxus_list_string_free(dup);
+        _Exit(live ? 73 : 0);
+    }
     if (argc == 2 && !strcmp(argv[1], "clone-failure")) {
         int value = 9;
         void *items[] = {&value};
         Rows src = {.items = items, .length = 1, .capacity = 1};
-        if (signal(SIGABRT, clone_failed) == SIG_ERR) return 2;
+        if (sigsetjmp(copy_abort, 1)) _Exit(copied ? 71 : live ? 73 : 70);
+        if (signal(SIGABRT, copy_failed) == SIG_ERR) return 2;
         naxus_list_ptr_clone(&src, observe_clone);
         return 3;
     }
 #endif
     if (argc == 2 && !strcmp(argv[1], "scan")) {
         scan();
+        clone_boundaries();
         relocate();
         return 0;
     }
@@ -571,12 +712,13 @@ int main(int argc, char **argv) {
         failures();
         return 0;
     }
-    const size_t cases[][2] = {{1,1}, {4,4}, {8,8}, {12,4}, {32,16}, {64,32}, {128,64}};
+    const size_t cases[][2] = {{1,1}, {4,4}, {8,8}, {12,4}, {24,8}, {32,16}, {64,32}, {128,64}};
     empty();
     for (size_t i = 0; i < sizeof(cases)/sizeof(*cases); ++i) packed(cases[i][0], cases[i][1]);
     boxed();
     boxed_region();
     region_lifetime();
+    reserve_lifetime();
     scalars();
     strings();
     puts("ok");

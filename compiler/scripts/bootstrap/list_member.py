@@ -13,7 +13,19 @@ READ = "naxus_list_ptr_get"
 UNITS = {"list-read": READ, "list-length": "naxus_list_ptr_len",
          "list-replace": "naxus_list_ptr_replace",
          "list-append": "naxus_list_ptr_push", "list-try-append": "naxus_list_ptr_try_push",
-         "list-drop": "naxus_list_ptr_free", "list-clone": "naxus_list_ptr_clone"}
+         "list-drop": "naxus_list_ptr_free", "list-clone": "naxus_list_ptr_clone",
+         "list-value-push": "naxus_list_value_push",
+         "list-string-clone": "naxus_list_string_clone",
+         "list-pop": "naxus_list_ptr_pop", "list-take": "naxus_list_ptr_take_at",
+         "list-string-get": "naxus_list_string_get_cstr",
+         "list-string-len": "naxus_list_string_len",
+         "list-ptr-new": "naxus_list_ptr_new", "list-ptr-in": "naxus_list_ptr_in"}
+UNITS.update({f"list-{kind}-{op}": f"naxus_list_{kind}_{op}"
+              for kind in ("int", "bool", "f64")
+              for op in ("new", "in", "free", "len", "get", "set", "clone", "pop", "push")})
+
+UNITS.update({f"list-{kind}-reserve": f"naxus_list_{kind}_reserve"
+              for kind in ("int", "bool", "f64", "string")})
 
 # C ABI only. The first character is the result. Trailing arguments not
 # present on the Naxus side are reserved layout or clone callback slots.
@@ -51,11 +63,12 @@ def exports():
         yield "naxus_list_" + name, signature, method, len(signature) - 1
 
 
-def bridge(name, signature, method, count, owner="ListStorage"):
+def bridge(name, signature, method, count, owner="ListStorage", *, alignment=None):
     result = TYPES[signature[0]]
     params = [TYPES[t] for t in signature[1:]]
     fields = ", ".join(f"{ty} %a{i}" for i, ty in enumerate(params))
-    lines = [f"define {result} @{name}({fields}) {{",
+    align = f" align {alignment}" if alignment else ""
+    lines = [f"define {result} @{name}({fields}){align} {{",
              "%error = alloca { i1, ptr, i64, i32, i1 }", "store i1 false, ptr %error"]
     args = ["ptr null"]
     for i, ty in enumerate(params[:count]):
@@ -118,7 +131,10 @@ def checked(work, compiler, source, public):
         visit("ListStorage." + method + "$" + ".u64" * count, [])
     assert visited == set(graph)
     module = work / "bridge.ll"
-    module.write_text(ir + "\n" + "\n".join(bridge(*args) for args in bindings))
+    # Keep List entry points on a common instruction boundary when each
+    # archive member is linked separately, including unoptimized links.
+    entries = (bridge(*args, alignment=16) for args in bindings)
+    module.write_text(ir + "\n" + "\n".join(entries))
     return module
 
 
@@ -179,6 +195,16 @@ def list_lowering(public):
     # allocator off the stack of a successful append with spare capacity.
     args[0] = args[0].replace("-passes=", "-passes=forceattrs,")
     args.append("-force-attribute=ListStorage.growAndAppend$.u64.u64.u64:noinline")
+    args.append("-force-attribute=ListStorage.growScalar$.u64.u64.u64.u64:noinline")
+    args.append("-force-attribute=ListStorage.growByte$.u64.u64:noinline")
+    args.append("-force-attribute=ListStorage.growStorage$.u64.u64.u64.u64:alwaysinline")
+    # The shared growth method has a read-only failure flag after inlining.
+    # Promote the private parameter before folding its constant false input.
+    args[0] += (",cgscc(argpromotion),function(sroa,instcombine,simplifycfg),"
+                "ipsccp,deadargelim,function(instcombine,simplifycfg),globaldce,verify")
+    # Keep allocation and growth off the reserved packed-row path.
+    for helper in ("expandRows", "boxRow"):
+        args.append(f"-force-attribute=ListStorage.{helper}$.u64.u64.u64.u64:noinline")
     # Give inline header helpers the same treatment as raw-memory.c.
     for name in ("nx_zero", "nx_storage", "nx_valid_alignment", "nx_release"):
         args.append("-force-attribute=" + name + ":alwaysinline")
@@ -196,11 +222,15 @@ def development_units(sdk, work, *, compiler=None, source=SOURCE):
                         "-internalize-public-api-list=" + symbol, "-S", unit, "-o", path], check=True)
         ir = path.read_text()
         assert set(re.findall(r'define [^@]*@(naxus_list_\w+)\(', ir)) == {symbol}
-        if key in ("list-read", "list-length"):
+        if key in ("list-read", "list-length", "list-int-get") or key.endswith("-len"):
             # Read-only units depend on neither the heap nor other operations.
             assert ir.count("define ") == 1
             body = ir.split("define ")[1].split("}")[0]
             assert not re.search(r"\b(call|invoke|store|atomicrmw|cmpxchg)\b", body)
+        if key in ("list-append", "list-try-append", "list-value-push"):
+            # A reserved append does not need to save an error object for
+            # an allocator call in a disjoint branch.
+            assert not re.search(r"\balloca\b", ir.split("@" + symbol + "(")[1].split("\n}")[0])
         paths[key + ".ll"] = path
     return paths
 

@@ -102,6 +102,8 @@ int naxus_list_string_push_cstr(void *list, const char *cstr) {
     return 1;
 }
 
+// Development SDKs link these operations from separate ListStorage members.
+#ifndef NAXUS_STANDARD_LIST_ROWS
 long long naxus_list_string_len(void *list) {
     NaxusListString *l = (NaxusListString *)list;
     if (l == NULL) {
@@ -182,6 +184,7 @@ long long naxus_list_int_get(void *list, long long index) {
     }
     return l->items[(size_t)index];
 }
+#endif
 
 typedef struct NaxusListPtr {
     void **items;
@@ -207,6 +210,7 @@ static int valid_row_layout(size_t stride, size_t align) {
     return stride && nx_valid_alignment(align) && !(stride & (align - 1));
 }
 
+#ifndef NAXUS_STANDARD_LIST_ROWS
 void *naxus_list_ptr_in(NxRegion *region, size_t capacity, size_t stride, size_t align) {
     NaxusListPtr *l;
     if (stride && !valid_row_layout(stride, align)) return NULL;
@@ -230,10 +234,6 @@ void *naxus_list_ptr_new(void) {
     return calloc(1, sizeof(NaxusListPtr));
 }
 
-#ifdef NAXUS_STANDARD_LIST_ROWS
-// The boxed fallback uses the checked append operation.
-extern int naxus_list_ptr_try_push(void *list, void *ptr);
-#else
 void naxus_list_ptr_free(void *list, void (*drop_fields)(void *)) {
     NaxusListPtr *l = list;
     if (l == NULL) {
@@ -278,7 +278,6 @@ int naxus_list_ptr_try_push(void *list, void *ptr) {
 int naxus_list_ptr_push(void *list, void *ptr) {
     return naxus_list_ptr_try_push(list, ptr);
 }
-#endif
 
 // Copy the source before retiring any storage: row may be inside l->data.
 int naxus_list_value_push(void *list, const void *row, size_t size, size_t align) {
@@ -329,9 +328,6 @@ static void *owned_row(NaxusListPtr *l, size_t i) {
     return memcpy(row, l->data + i * l->stride, l->stride);
 }
 
-// The development SDK supplies the checked ListBuffer operations in
-// separate archive members. Standalone builds keep their C definitions.
-#ifndef NAXUS_STANDARD_LIST_ROWS
 long long naxus_list_ptr_len(void *list) {
     NaxusListPtr *l = (NaxusListPtr *)list;
     if (l == NULL) {
@@ -444,6 +440,7 @@ int naxus_list_int_remove(void *list, long long value) {
     return 0;
 }
 
+#ifndef NAXUS_STANDARD_LIST_ROWS
 int naxus_list_int_pop(void *list, long long *out) {
     NaxusListInt *l = list;
     if (l == NULL || l->len == 0) {
@@ -461,6 +458,7 @@ int naxus_list_int_set(void *list, long long index, long long value) {
     l->items[(size_t)index] = value;
     return 0;
 }
+#endif
 
 typedef struct NaxusListF64 {
     double *items;
@@ -469,6 +467,7 @@ typedef struct NaxusListF64 {
     NxRegion *region;
 } NaxusListF64;
 
+#ifndef NAXUS_STANDARD_LIST_ROWS
 void *naxus_list_f64_in(NxRegion *region, size_t capacity, size_t stride, size_t align) {
     NaxusListF64 *l;
     size_t width = sizeof(*l->items);
@@ -536,6 +535,7 @@ int naxus_list_f64_set(void *list, long long index, double value) {
     l->items[(size_t)index] = value;
     return 0;
 }
+#endif
 
 int naxus_list_f64_remove(void *list, double value) {
     NaxusListF64 *l = list;
@@ -554,6 +554,7 @@ int naxus_list_f64_remove(void *list, double value) {
     return 0;
 }
 
+#ifndef NAXUS_STANDARD_LIST_ROWS
 int naxus_list_f64_pop(void *list, double *out) {
     NaxusListF64 *l = list;
     if (l == NULL || l->len == 0) {
@@ -562,6 +563,7 @@ int naxus_list_f64_pop(void *list, double *out) {
     *out = l->items[--l->len];
     return 1;
 }
+#endif
 
 typedef struct NaxusListBool {
     char *items;
@@ -570,6 +572,7 @@ typedef struct NaxusListBool {
     NxRegion *region;
 } NaxusListBool;
 
+#ifndef NAXUS_STANDARD_LIST_ROWS
 void *naxus_list_bool_in(NxRegion *region, size_t capacity, size_t stride, size_t align) {
     NaxusListBool *l;
     size_t width = sizeof(*l->items);
@@ -637,6 +640,7 @@ int naxus_list_bool_set(void *list, long long index, char value) {
     l->items[(size_t)index] = value;
     return 0;
 }
+#endif
 
 int naxus_list_bool_remove(void *list, char value) {
     NaxusListBool *l = list;
@@ -655,6 +659,7 @@ int naxus_list_bool_remove(void *list, char value) {
     return 0;
 }
 
+#ifndef NAXUS_STANDARD_LIST_ROWS
 int naxus_list_bool_pop(void *list, char *out) {
     NaxusListBool *l = list;
     if (l == NULL || l->len == 0) {
@@ -674,7 +679,6 @@ void *naxus_list_ptr_pop(void *list) {
     return row;
 }
 
-#ifndef NAXUS_STANDARD_LIST_ROWS
 void *naxus_list_ptr_replace(void *list, long long index, void *ptr) {
     NaxusListPtr *l = list;
     void *old;
@@ -691,7 +695,6 @@ void *naxus_list_ptr_replace(void *list, long long index, void *ptr) {
     l->items[(size_t)index] = ptr;
     return old;
 }
-#endif
 
 static void ptr_remove_at(NaxusListPtr *l, size_t index) {
     memmove(&l->items[index], &l->items[index + 1], (l->len - index - 1) * sizeof(*l->items));
@@ -714,70 +717,76 @@ void *naxus_list_ptr_take_at(void *list, long long index) {
     ptr_remove_at(l, (size_t)index);
     return item;
 }
+
+static size_t clone_capacity(size_t length) {
+    size_t count = length ? 8 : 0;
+    while (count < length) {
+        if (count > SIZE_MAX / 2) abort();
+        count *= 2;
+    }
+    return count;
+}
+
 void *naxus_list_string_clone(void *list, void *(*clone)(void *)) {
     NaxusListString *src = list;
     if (!src) return NULL;
-    NaxusListString *dst = naxus_list_string_new();
+    NaxusListString *dst = naxus_list_string_in(NULL, clone_capacity(src->len), 0, 0);
     if (!dst) abort();
     (void)clone;
     for (size_t i = 0; i < src->len; i++) {
         NaxusString s = {src->items[i], strlen(src->items[i])};
         naxus_list_string_push(dst, &s);
-        if (dst->len != i + 1) abort();
+        if (dst->len != i + 1) {
+            naxus_list_string_free(dst);
+            abort();
+        }
     }
     return dst;
 }
 
-void *naxus_list_int_clone(void *list, void *(*clone)(void *)) {
-    NaxusListInt *src = list;
-    if (!src) return NULL;
-    NaxusListInt *dst = naxus_list_int_new();
-    if (!dst) abort();
-    (void)clone;
-    for (size_t i = 0; i < src->len; i++) {
-        naxus_list_int_push(dst, src->items[i]);
-        if (dst->len != i + 1) abort();
-    }
-    return dst;
+// The direct C build keeps the same independent heap and capacity
+// as a sequence of appends, without a partially copied prefix.
+#define CLONE_SCALAR(kind, List) \
+void *naxus_list_##kind##_clone(void *list, void *(*clone)(void *)) { \
+    List *src = list; \
+    if (!src) return NULL; \
+    (void)clone; \
+    List *dst = naxus_list_##kind##_in(NULL, clone_capacity(src->len), 0, 0); \
+    if (!dst) abort(); \
+    if (src->len) { \
+        unsigned char *target = (unsigned char *)dst->items; \
+        const unsigned char *source = (const unsigned char *)src->items; \
+        size_t bytes = src->len * sizeof(*src->items); \
+        while (bytes > 4096) { \
+            memcpy(target, source, 4096); \
+            target += 4096; source += 4096; bytes -= 4096; \
+        } \
+        memcpy(target, source, bytes); \
+    } \
+    dst->len = src->len; \
+    return dst; \
 }
+CLONE_SCALAR(int, NaxusListInt)
+CLONE_SCALAR(bool, NaxusListBool)
+CLONE_SCALAR(f64, NaxusListF64)
+#undef CLONE_SCALAR
 
-void *naxus_list_bool_clone(void *list, void *(*clone)(void *)) {
-    NaxusListBool *src = list;
-    if (!src) return NULL;
-    NaxusListBool *dst = naxus_list_bool_new();
-    if (!dst) abort();
-    (void)clone;
-    for (size_t i = 0; i < src->len; i++) {
-        naxus_list_bool_push(dst, src->items[i]);
-        if (dst->len != i + 1) abort();
-    }
-    return dst;
-}
-
-void *naxus_list_f64_clone(void *list, void *(*clone)(void *)) {
-    NaxusListF64 *src = list;
-    if (!src) return NULL;
-    NaxusListF64 *dst = naxus_list_f64_new();
-    if (!dst) abort();
-    (void)clone;
-    for (size_t i = 0; i < src->len; i++) {
-        naxus_list_f64_push(dst, src->items[i]);
-        if (dst->len != i + 1) abort();
-    }
-    return dst;
-}
-
-#ifndef NAXUS_STANDARD_LIST_ROWS
 void *naxus_list_ptr_clone(void *list, void *(*clone)(void *)) {
     NaxusListPtr *src = list;
     if (!src) return NULL;
-    NaxusListPtr *dst = naxus_list_ptr_new();
+    // Reserve before acquiring an owned row. The copier has no matching
+    // destructor argument, so a later allocation could not be rolled back.
+    const size_t length = src->len;
+    const size_t count = clone_capacity(length);
+    size_t stride = length ? src->stride : 0;
+    NaxusListPtr *dst = naxus_list_ptr_in(NULL, count, stride, stride ? src->alignment : 0);
     if (!dst) abort();
-    for (size_t i = 0; i < src->len; i++) {
-        if (src->stride) naxus_list_value_push(dst, src->data + i * src->stride, src->stride, src->alignment);
-        else naxus_list_ptr_push(dst, clone(src->items[i]));
-        if (dst->len != i + 1) abort();
+    if (stride) {
+        memcpy(dst->data, src->data, length * stride);
+    } else {
+        for (size_t i = 0; i < length; i++) dst->items[i] = clone(src->items[i]);
     }
+    dst->len = length;
     return dst;
 }
 #endif
@@ -796,10 +805,12 @@ int naxus_list_##kind##_reserve(List *l, size_t count) { \
     l->cap = count; \
     return 1; \
 }
+#ifndef NAXUS_STANDARD_LIST_ROWS
 RESERVE_SCALAR(string, NaxusListString)
 RESERVE_SCALAR(int, NaxusListInt)
 RESERVE_SCALAR(bool, NaxusListBool)
 RESERVE_SCALAR(f64, NaxusListF64)
+#endif
 RESERVE_SCALAR(boxed, NaxusListPtr)
 #undef RESERVE_SCALAR
 

@@ -6,6 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from llvm_object import native_ir
 from list_member import CC, READ, UNITS, ROOT, member, prepare
 
 MODES = (("debug", "-O0", ()), ("release", "-O2", ("--release",)))
@@ -125,6 +126,7 @@ def boundary(sdk, work, implementation):
         ir = re.sub(r"^(define [^\n]*?) \{$", r"\1 sanitize_address {", source.read_text(), flags=re.M)
         assert "sanitize_address" in ir
         source.write_text(ir)
+        source = native_ir(source)
         if selection:
             sources.extend(["-DNAXUS_STANDARD_LIST_ROWS", source])
         else:

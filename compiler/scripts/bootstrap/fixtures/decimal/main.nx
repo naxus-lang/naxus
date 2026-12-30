@@ -15,7 +15,8 @@ class App {
   }
 
   run() {
-    let result = this.calculate(43, "1", "2", 0, 0);
+    // Keep every method called by member.ll reachable from this checked entry.
+    let result = this.calculate(43, this.digits.parse("1"), this.digits.parse("2"), 0, 0);
     console.log(result.value);
     return 0.0;
   }

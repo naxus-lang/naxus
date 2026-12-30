@@ -4,6 +4,7 @@ import re
 import subprocess
 
 from decimal_storage import PUBLIC, storage
+from llvm_object import native_ir
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = Path(__file__).with_name('fixtures') / 'decimal'
@@ -24,6 +25,8 @@ def candidate(compiler, packages, work):
         'naxus_string_code_point_at', 'llvm.trap'}
     assert not re.search('label %(oom|bounds|propagate)\\b', compare.split('propagate:')[0])
     bridge = (FIXTURE / 'member.ll').read_text()
+    for signature in re.findall(r'call ([^ ]+ @(?:App|DecimalDigits)\.[^(]+\()', bridge):
+        assert ir.count('define internal ' + signature) == 1, signature
     path.write_text(ir.replace('define i32 @main(', 'define internal i32 @main(') + '\n' + bridge)
     return path
 
@@ -91,7 +94,7 @@ def track(sdk, work, cases):
         lists = build('runtime/naxus_list.c', 'lists', *track)
         member = build(trial, 'member')
         exports(member)
-        optimized = build(private, 'storage')
+        optimized = build(native_ir(private), 'storage')
         exports(optimized)
         for kind, flags in (('current', []), ('storage', ['-DNX_SPLIT_DECIMAL']),
                             ('trial', ['-DNX_DECIMAL_MEMBER'])):

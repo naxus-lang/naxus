@@ -11,6 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from instrument import instrument
+from llvm_object import ir_object
 from map_storage import PUBLIC, storage
 from map_member import SOURCE, BINDINGS, MODES, ROOT, prepare, run, symbols
 
@@ -73,7 +74,7 @@ def archive(supplied, work, from_package):
         obj.parent.mkdir()
         name = f"libnaxus_core{suffix}.a"
         original = sdk / "lib" / name
-        run("/usr/bin/clang", opt, "-Wno-override-module", "-c", linked, "-o", obj)
+        ir_object(linked, obj, opt)
         assert run("/usr/bin/ar", "t", original).splitlines().count("map.o") == 1
         assert subprocess.check_output(["/usr/bin/ar", "p", original, "map.o"]) == obj.read_bytes()
         desktop = sdk / "lib" / f"libnaxus_desktop{suffix}.a"
@@ -82,8 +83,7 @@ def archive(supplied, work, from_package):
             assert subprocess.check_output(["/usr/bin/ar", "p", desktop, "map.o"]) == obj.read_bytes()
         assert sorted(symbols(obj)) == sorted("_" + name for name in PUBLIC)
         assert sorted(s[1:] for s in symbols(original) if s.startswith("_naxus_map_")) == sorted(PUBLIC)
-        run("/usr/bin/clang", opt, "-Wno-override-module", "-fsanitize=address",
-            "-c", tracked_ir, "-o", work / f"{mode}-tracked.o")
+        ir_object(tracked_ir, work / f"{mode}-tracked.o", opt, "-fsanitize=address")
         run("/usr/bin/clang", opt, "-c", sdk / "runtime/naxus_map.c", "-o", obj)
         assert sorted(symbols(obj)) == sorted("_" + name for name in PUBLIC)
         control = fallback / "lib" / name

@@ -206,6 +206,7 @@ def development_units(sdk, work, *, compiler=None, source=SOURCE):
 
 
 def prepare(sdk, work):
+    from llvm_object import ir_object
     trial = work / "trial"
     shutil.copytree(sdk, trial)
     public = {name for name, *_ in exports()} - set(UNITS.values())
@@ -219,7 +220,7 @@ def prepare(sdk, work):
     for suffix, opt in (("_debug", "-O0"), ("", "-O2")):
         archive = trial / "lib" / f"libnaxus_core{suffix}.a"
         obj = work / "list.o"
-        subprocess.run([CC, "-Wno-override-module", opt, "-c", unit, "-o", obj], check=True)
+        ir_object(unit, obj, opt)
         symbols = subprocess.check_output(["nm", "-gUj", obj], text=True).splitlines()
         assert sorted(symbols) == sorted("_" + n for n in public)
         imports = subprocess.check_output(["nm", "-uj", obj], text=True)
@@ -232,7 +233,7 @@ def prepare(sdk, work):
         if not split:
             for source in read.values():
                 objects.append(work / (source.stem + ".o"))
-                subprocess.run([CC, "-Wno-override-module", opt, "-c", source, "-o", objects[-1]], check=True)
+                ir_object(source, objects[-1], opt)
         subprocess.run(["/usr/bin/ar", "rcs", archive, *objects], check=True,
                        env={**os.environ, "ZERO_AR_DATE": "1"})
         expected_names = before + [item.name.encode() for item in objects[1:]]

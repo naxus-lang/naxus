@@ -56,6 +56,7 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
         # The development SDK supplies a checked compiler. The standalone
         # runtime and release assembly keep their single-source link.
         if compiler is not None:
+            from llvm_object import ir_object
             text_units = ("naxus_string_bytes.ll", "naxus_string_starts_with.ll")
             builder = Path(__file__).with_name("text_member.py").resolve()
             subprocess.run([sys.executable, "-B", builder, sdk, Path(d) / "text", compiler, standard], check=True)
@@ -89,18 +90,17 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
                         flags.append("-DNX_STANDARD_BYTES")
                     if unit in text_units:
                         source = Path(d) / "text" / unit
-                        flags.append("-Wno-override-module")
                     if unit in list_units:
                         source = list_units[unit]
-                        flags.append("-Wno-override-module")
                     if unit == "decimal.ll":
                         source = Path(d) / "storage.ll"
-                        flags.append("-Wno-override-module")
                     if compiler is not None and unit == "map.c":
                         source = Path(d) / "map/map.ll"
-                        flags.append("-Wno-override-module")
-                    subprocess.run(["/usr/bin/clang", f"-O{level}", *flags, "-c", source, "-o", obj],
-                                   check=True)
+                    if source.suffix == ".ll":
+                        ir_object(source, obj, f"-O{level}", *flags)
+                    else:
+                        subprocess.run(["/usr/bin/clang", f"-O{level}", *flags, "-c", source, "-o", obj],
+                                       check=True)
                     objects.append(obj)
                 archive = sdk / "lib" / f"libnaxus_{group}{suffix}.a"
                 # Replacing named members alone would retain stale seed objects.

@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 from list_member import CC, ROOT, SOURCE as MEMORY, bridge, lowering
 from text_member import VIEWS
+from llvm_object import ir_object, native_ir
 
 EXPORTS = {
     **VIEWS,
@@ -277,7 +278,7 @@ def check(sdk, work, *, development=False, from_package=False):
         tools["build_archives"](sdk, sdk / "bin/naxus-compiler")
         tools["checksums"](sdk)
     checked_views(sdk, work, development=development or from_package)
-    unit = build(sdk, work)
+    unit = native_ir(build(sdk, work))
     for opt in ("-O0", "-O2"):
         exe = work / ("ownership" + opt)
         subprocess.run([CC, opt, "-Wno-override-module", "-fsanitize=address,undefined",
@@ -344,7 +345,7 @@ def storage_sdk(sdk, work):
         storage = work / "text-storage.o"
         subprocess.run([CC, opt, "-DNX_SPLIT_TEXT", *flags, "-c", trial / "runtime/naxus_rt_native.c",
                         "-o", runtime], check=True)
-        subprocess.run([CC, opt, "-Wno-override-module", "-c", slim, "-o", storage], check=True)
+        ir_object(slim, storage, opt)
         subprocess.run(["/usr/bin/ar", "rcs", archive, runtime, storage], check=True)
         symbols = subprocess.check_output(["nm", "-g", archive], text=True)
         for name in (*public, "naxus_string_dup", "naxus_string_free", "naxus_string_concat"):

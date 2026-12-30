@@ -953,6 +953,9 @@ static int reply(Client *c, Response *out, int code, int keep, int head) {
   if (out && out->frame.state == NX_HTTP_FAILED) return 0;
   if (code) {
     view = nx_http_rejection(code);
+#ifdef NX_HTTP_PACKAGE
+    if (out && code == c->error) view.frame.send_fields = out->frame.rejection_fields;
+#endif
     out = &view;
   } else if (!out || out->frame.state == NX_HTTP_RAW) {
 #ifdef NX_HTTP_PACKAGE

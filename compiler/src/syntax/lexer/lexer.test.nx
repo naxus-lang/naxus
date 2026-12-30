@@ -31,6 +31,20 @@ class LexerTest {
     Expect.equal(tokens[9].kind, TokenKind.Equal);
   }
 
+  @Test("reads only the paired operators and preserves the last single slash")
+  lookahead() {
+    let tokens = this.lexer.tokenize("'猫𠮷'!=0xA<=0b1>=0/");
+    Expect.equal(tokens.length(), 9);
+    Expect.equal(tokens[1].kind, TokenKind.Ne);
+    Expect.equal(tokens[1].start, 4);
+    Expect.equal(tokens[2].end, 9);
+    Expect.equal(tokens[3].kind, TokenKind.Le);
+    Expect.equal(tokens[4].end, 14);
+    Expect.equal(tokens[5].kind, TokenKind.Ge);
+    Expect.equal(tokens[7].kind, TokenKind.Slash);
+    Expect.equal(tokens[8].start, 18);
+  }
+
   @Test("distinguishes whole keywords from longer names")
   keywords() {
     let tokens = this.lexer.tokenize("constructor constructorX private for format import from");

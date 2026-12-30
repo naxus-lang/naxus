@@ -16,7 +16,7 @@ class HttpSocket {
   }
 
   start(req: HttpRequest): boolean {
-    if (this.origin(req) == false) { nx_http_ws_fail(403); }
+    if (this.origin(req) == false) { nx_http_ws_fail(403, true); }
     let key = req.headers.get("sec-websocket-key");
     if (key == null) { return false; }
     let version = req.headers.get("sec-websocket-version");

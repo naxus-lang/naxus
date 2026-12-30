@@ -242,7 +242,15 @@ def mutate(work, sdk):
         # A listener with a larger package limit must accept the upgrade.
         # This does not reserve a maximum-sized buffer for each connection.
         change(http / files[4], "1048576", "1048577")
+        # Queue a cookie before rejecting an upgrade. Keep the status fixed
+        # and let the package alone choose whether to send the field.
+        change(http / files[4], "nx_http_ascii_equal,", "nx_http_set_cookie, nx_http_ascii_equal,")
+        change(http / files[4], "nx_http_ws_fail(403, true);",
+               'nx_http_set_cookie("probe", "1", "/", "", 0, false, false, "Lax", ""); nx_http_ws_fail(403, true);')
+        denied = b"Origin: http://elsewhere\r\n"
         with listener(work / "control-policy", sdk, False, True, True) as (port, _):
+            code, headers, _ = request(port, "/stream/socket", denied)
+            assert code == 403 and headers.get_all("Set-Cookie") == ["probe=1; Path=/; SameSite=Lax"]
             with connect(port) as sock, sock.makefile("rb") as stream:
                 sock.sendall(b"GET /stream/socket HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\n"
                              b"Upgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
@@ -255,7 +263,10 @@ def mutate(work, sdk):
                 sock.sendall(WEB["frame"](137, b"ping"))
                 assert stream.read(4) == b"\x88\x02\x0f\xa1"
         change(http / files[4], 'version != "13"', 'version != "14"')
+        change(http / files[4], "nx_http_ws_fail(403, true);", "nx_http_ws_fail(403, false);")
         with listener(work / "stream-policy", sdk, False, True, True) as (port, _):
+            code, headers, _ = request(port, "/stream/socket", denied)
+            assert code == 403 and "Set-Cookie" not in headers
             assert request(port, "/stream/lines", body=b"hello")[2].endswith(b"sample: hello\n\nsample: \n\n")
             status, _, _ = request(port, "/stream/socket", b"Connection: Upgrade\r\nUpgrade: websocket\r\n"
                                    b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n")

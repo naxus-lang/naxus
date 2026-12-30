@@ -148,13 +148,12 @@ class Lexer {
       let start = i;
       let cp = source.codePointAt(i);
       i = i + 1;
-      let next = source.codePointAt(i);
       let skip = cp == 32;
       if (cp == 9) { skip = true; }
       if (cp == 10) { skip = true; }
       if (cp == 13) { skip = true; }
       if (cp == 47) {
-        if (next == 47) {
+        if (source.codePointAt(i) == 47) {
           skip = true;
           for (; this.commentChar(source.codePointAt(i)); i = i + 1) {}
         }
@@ -171,6 +170,7 @@ class Lexer {
             kind = TokenKind.Integer;
             let base = 10;
             if (cp == 48) {
+              let next = source.codePointAt(i);
               if (next == 120) { base = 16; }
               if (next == 98) { base = 2; }
             }
@@ -189,14 +189,19 @@ class Lexer {
             }
           } else {
             if (quote) {
-              for (; source.codePointAt(i) != cp; i = i + 1) {
-                if (this.commentChar(source.codePointAt(i)) == false) {
+              for (let c = source.codePointAt(i); c != cp; c = source.codePointAt(i)) {
+                if (this.commentChar(c) == false) {
                   throw new SyntaxError { phase: "lex", offset: i };
                 }
+                i = i + 1;
               }
               i = i + 1;
               kind = TokenKind.StringLiteral;
             } else {
+              // Only !, <, = and > can start two-character operators.
+              let next = -1;
+              if (cp == 33) { next = source.codePointAt(i); }
+              if (cp >= 60) { if (cp <= 62) { next = source.codePointAt(i); } }
               if (cp == 61) {
                 if (next == 62) { kind = TokenKind.Arrow; }
               }

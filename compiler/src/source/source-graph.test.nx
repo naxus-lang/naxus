@@ -199,5 +199,15 @@ class SourceGraphTest {
     Expect.equal(graph.nextGenericInvoke(2, mapping + 1), -1);
     graph.replaceNode(2, decode, graph.nodeAt(2, graph.declarationRoot(2)));
     Expect.equal(graph.nextGenericInvoke(2, 0), mapping);
+    let extra = "class Dep { constructor(private row: Row) {} }";
+    let fourth = this.lexer.tokenize(extra);
+    graph.extend(1, extra, fourth, this.parser.parse(fourth));
+    Expect.equal(graph.constructorType(1, "row"), "Row");
+    let more = "class Dep { constructor(private row: Row) {} get() { Fields.map<Row>(value); } }";
+    let fifth = this.lexer.tokenize(more);
+    graph.extend(1, more, fifth, this.parser.parse(fifth));
+    Expect.equal(graph.source(1), more);
+    Expect.equal(graph.wordAt(1, graph.nextGenericInvoke(1, 0)), "map");
+    Expect.equal(graph.wordAt(2, mapping), "map");
   }
 }

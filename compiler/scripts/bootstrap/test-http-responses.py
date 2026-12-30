@@ -319,6 +319,7 @@ def boundaries():
     header = (runtime / "naxus_http_reply.h").read_text()
     prepared, legacy = header.split("#ifndef NX_HTTP_PACKAGE\n// Rust callbacks")
     guard(prepared, ['return 404;', 'out->body = "gone";'])
+    assert "code < NX_DISPATCH_FAILED" not in prepared
     assert legacy.rstrip().endswith("#endif")
     print("policy mutations rejected, no handler policy literals in lowering, generation, dispatch or prepared writes")
 

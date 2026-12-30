@@ -432,16 +432,23 @@ object SourceGraph {
     return -1;
   }
 
+  // Taking the entire source out of its list would copy the file
+  // for each method lookup. Only the selected spelling escapes.
+  spelling(file: int, token: Token): string {
+    let index = this.expansion(file);
+    if (index >= 0) { return this.expandedSources[index].substring(token.start, token.end); }
+    return this.sources[file].substring(token.start, token.end);
+  }
+
   wordAt(file: int, index: int): string {
     if (index < 0) { return ""; }
-    let key = this.nodeAt(file, index).token;
-    if (key < 0) { return ""; }
-    let token = this.readToken(this.tokenStarts[file] + key);
-    let spelling = this.source(file).substring(token.start, token.end);
+    let node = this.nodeAt(file, index);
+    if (node.token < 0) { return ""; }
+    let token = this.readToken(this.tokenStarts[file] + node.token);
     if (this.hasScopedNames()) {
-      if (this.typeUse(this.nodeAt(file, index).kind)) { return this.symbol(file, spelling); }
+      if (this.typeUse(node.kind)) { return this.symbol(file, this.spelling(file, token)); }
     }
-    return spelling;
+    return this.spelling(file, token);
   }
 
   // Keep original attributes in the reusable syntax image.
@@ -531,7 +538,7 @@ object SourceGraph {
           let param = this.nodeAt(file, arg).right;
           if (this.wordAt(file, param) == field) {
             let token = this.tokenAt(file, this.nodeAt(file, this.nodeAt(file, param).left).token);
-            return this.source(file).substring(token.start, token.end);
+            return this.spelling(file, token);
           }
         }
       }
@@ -725,10 +732,15 @@ object SourceGraph {
   }
 
   path(id: int): string { return this.paths[id]; }
-  source(id: int): string {
+  expansion(id: int): int {
     for (let k = this.expandedFiles.length() - 1; k >= 0; k = k - 1) {
-      if (this.expandedFiles[k] == id) { return this.expandedSources[k]; }
+      if (this.expandedFiles[k] == id) { return k; }
     }
+    return -1;
+  }
+  source(id: int): string {
+    let index = this.expansion(id);
+    if (index >= 0) { return this.expandedSources[index]; }
     return this.sources[id];
   }
   private guards: List<RouteGuard>;

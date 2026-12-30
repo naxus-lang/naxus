@@ -16,7 +16,8 @@ Word nx_app_header_token(Context *c, Word value, Word token) {
     (void)c;
     return nx_ws_token(text(value), text(token));
 }
-Word nx_app_ws_fail(Context *c, Word code) {
+Word nx_app_ws_fail(Context *c, Word code, Word fields) {
+    c->response->frame.rejection_fields = fields != 0;
     nx_web_fail(code);
     nx_app_abort(c);
 }

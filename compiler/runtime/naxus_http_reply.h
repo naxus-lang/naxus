@@ -33,6 +33,7 @@ typedef struct {
         enum NxHttpState state;
         int has_length, send_fields;
         char reason[32];
+        int rejection_fields;  // Survives the failure handler's separate reply.
         char *fields;
         size_t field_bytes;
         NxHttpStorage *storage;
@@ -65,7 +66,6 @@ static inline NxHttpResponse nx_http_rejection(int code) {
         view.type = (NaxusString *)type;
     view.body = (NaxusString *)nx_http_fields[8];
     view.frame.length = view.body->len;
-    view.frame.send_fields = code < NX_DISPATCH_FAILED;
     view.frame.has_length = 1;
     return view;
 }

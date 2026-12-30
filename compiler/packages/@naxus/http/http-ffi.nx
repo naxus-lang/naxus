@@ -29,5 +29,5 @@ extern function nx_http_ws_code(): int;
 extern function nx_http_ws_utf8(control: boolean): boolean;
 extern function nx_http_ws_echo(opcode: int, closed: boolean): void;
 extern function nx_http_ws_close(code: int): void;
-extern function nx_http_ws_fail(code: int): void;
+extern function nx_http_ws_fail(code: int, sendFields: boolean): void;
 extern function nx_http_header_token(value: string, token: string): boolean;

@@ -1,6 +1,7 @@
 """Run the same exact (ASCII, status) contract against both SDK targets."""
 from pathlib import Path
 import argparse
+import runpy
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
@@ -112,7 +113,7 @@ console.log(r);'''), '-9223372036854775808\n', 0
     yield from cases()
 
 
-def check(sdk, target, work):
+def examples(sdk, target, work):
     cli = sdk / 'bin/naxus'
     (work / 'naxus.toml').write_text(f'name="money"\nversion="1"\ntarget="{target}"\nentry="main.nx"\n')
     shutil.copyfile(EXAMPLE / 'errors.nx', work / 'errors.nx')
@@ -132,6 +133,10 @@ def check(sdk, target, work):
                 index, target, profile, run.returncode, run.stdout, run.stderr, expected)
         print(target, index, 'Debug/Release OK', flush=True)
 
+
+def check(sdk, target, work):
+    cli = sdk / 'bin/naxus'
+    examples(sdk, target, work)
     # A program that only prints text must not pull the decimal archive
     # member or generated helpers into either profile.
     unused = '''class App {
@@ -205,6 +210,32 @@ class App {
             assert 'negative decimal scale' in result.stdout, result
 
 
+def verify(sdk, targets, tracked):
+    for target in targets:
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve()
+            check(sdk, target, work)
+            if tracked and target == 'native':
+                from decimal_member import archive, track
+                archive(sdk, work)
+                track(sdk, work, failure_cases())
+
+
+def from_package(sdk, targets, tracked):
+    # The release candidate still uses the standalone runtime. First
+    # execute every arithmetic and error case against the exact package.
+    for target in targets:
+        with TemporaryDirectory() as tmp:
+            examples(sdk, target, Path(tmp).resolve())
+    # Only the isolated development copy may contain the checked member.
+    tools = runpy.run_path(str(Path(__file__).with_name('test-sdk.py')))
+    with TemporaryDirectory() as tmp:
+        copy = shutil.copytree(sdk, Path(tmp).resolve() / 'sdk')
+        tools['build_archives'](copy, copy / 'bin/naxus-compiler')
+        tools['checksums'](copy)
+        verify(copy, targets, tracked)
+
+
 if __name__ == '__main__':
     if not __debug__:
         raise SystemExit('Enable assertions')
@@ -212,12 +243,8 @@ if __name__ == '__main__':
     parser.add_argument('sdk', type=Path)
     parser.add_argument('--target', choices=('js', 'native'))
     parser.add_argument('--track', action='store_true', help='Compare native members with allocation tracking')
+    parser.add_argument('--from-package', action='store_true',
+                        help='Test the packaged SDK, then build the development members in a copy')
     args = parser.parse_args()
-    for target in ([args.target] if args.target else ['native', 'js']):
-        with TemporaryDirectory() as tmp:
-            work = Path(tmp).resolve()
-            check(args.sdk.resolve(), target, work)
-            if args.track and target == 'native':
-                from decimal_member import archive, track
-                archive(args.sdk.resolve(), work)
-                track(args.sdk.resolve(), work, failure_cases())
+    run = from_package if args.from_package else verify
+    run(args.sdk.resolve(), [args.target] if args.target else ['native', 'js'], args.track)

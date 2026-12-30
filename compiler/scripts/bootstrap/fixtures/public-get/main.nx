@@ -1,0 +1,46 @@
+import { ApiApplication } from '@naxus/app';
+import { HttpOptions, HttpServer } from '@naxus/http';
+import { Process } from '@naxus/process/process';
+import { PublicReads } from './public-reads.nx';
+import { PageController } from './page-controller.nx';
+
+@ApiApplication()
+class App {
+  constructor(private process: Process, private http: HttpOptions, private server: HttpServer,
+              private reads: PublicReads) {}
+
+  number(text: string): int {
+    let n = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      let digit = text.codePointAt(i) - 48;
+      if (digit < 0) { return 0; }
+      if (digit > 9) { return 0; }
+      n = n * 10 + digit;
+      if (n > 65535) { return 0; }
+    }
+    return n;
+  }
+
+  run() {
+    let args = this.process.args();
+    if (args.length() != 4) { return 1.0; }
+    if (args[0] != "--port") { return 1.0; }
+    let web = this.number(args[1]);
+    let api = this.number(args[3]);
+    if (web == 0) { return 1.0; }
+    if (web == api) { return 1.0; }
+    if (args[2] == "--api-port") {
+      if (this.reads.loopback(api) == false) { return 1.0; }
+    } else {
+      if (args[2] != "--unconfigured") {
+        if (this.reads.https(args[2], api) == false) { return 1.0; }
+      }
+    }
+    if (args[2] != "--unconfigured") {
+      if (this.reads.loopback(web)) { return 1.0; }
+    }
+    this.http.bind("127.0.0.1");
+    this.http.limits(1, 32, 8, 15000);
+    return this.server.listen(web);
+  }
+}

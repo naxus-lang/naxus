@@ -1,0 +1,28 @@
+import { PublicJson, JsonReply } from '@naxus/http-client';
+import { PublicPaths } from './public-paths.nx';
+import { PublicTarget } from './public-target.nx';
+import { PublicSettings } from './public-settings.nx';
+
+// The request can supply only a relative target. No method, authority,
+// browser fields, or response headers cross this boundary.
+object PublicGet {
+  private maxTarget: int = 4096;
+
+  get(target: string): JsonReply {
+    let paths = new PublicPaths {};
+    let parser = new PublicTarget {};
+    let rows = new List<string> {};
+    let settings = new PublicSettings {};
+    parser.split(settings.read(), 10, rows);
+    if (target.byteLength() > this.maxTarget) { return new JsonReply { status: 0, body: "", error: "denied" }; }
+    if (rows.length() >= 3) {
+      if (paths.allows(rows, target)) {
+        let client = new PublicJson {};
+        let port = parser.port(rows[1]);
+        if (rows[0] == "") { return client.loopback(port, target); }
+        return client.https(rows[0], port, target);
+      }
+    }
+    return new JsonReply { status: 0, body: "", error: "denied" };
+  }
+}

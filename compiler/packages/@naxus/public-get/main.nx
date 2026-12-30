@@ -1,0 +1,7 @@
+import { Module } from '@naxus/app';
+import { PublicApi } from './public-api.nx';
+import { PublicGet } from './public-get.nx';
+import { PublicPath } from './public-path.nx';
+
+@Module({ exports: [PublicApi, PublicGet, PublicPath] })
+class PublicGetModule {}

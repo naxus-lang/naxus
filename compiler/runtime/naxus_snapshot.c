@@ -30,6 +30,15 @@ static void cleanup(void) {
     }
 }
 
+// In-memory startup settings can precede (or omit) a file snapshot.
+// Register their common owner once, before the listener starts workers.
+static int own_buffers(void) {
+    static int registered;
+    if (!registered && atexit(cleanup)) return 0;
+    registered = 1;
+    return 1;
+}
+
 static int order(const FTSENT **a, const FTSENT **b) {
     return strcmp((*a)->fts_name, (*b)->fts_name);
 }
@@ -37,7 +46,7 @@ static int order(const FTSENT **a, const FTSENT **b) {
 // Post-order, with a trailing slash on directories. Never follow links.
 const NaxusString *nx_sys_web_list(const NaxusString *base) {
     char path[PATH_MAX];
-    if (nx_web_active() || paths.data || !nx_copy_path(path, base) || atexit(cleanup)) return &empty;
+    if (nx_web_active() || paths.data || !nx_copy_path(path, base) || !own_buffers()) return &empty;
     char *roots[] = {path, NULL};
     FTS *dir = fts_open(roots, FTS_PHYSICAL | FTS_NOCHDIR, order);
     if (!dir) return &empty;
@@ -80,15 +89,20 @@ static Buffer *find(const NaxusString *key) {
 }
 
 static Buffer *reserve(const NaxusString *key, size_t size) {
-    if (nx_web_active() || !paths.data || find(key) || size > 256 * 1024 * 1024 - total) return NULL;
+    if (nx_web_active() || find(key) || size > 256 * 1024 * 1024 - total || !own_buffers()) return NULL;
     Buffer *b = calloc(1, sizeof *b);
     if (!b) return NULL;
-    b->next = buffers;
-    buffers = b;
     b->name = (NaxusString){malloc(key->len + 1), key->len};
     b->bytes = (NaxusString){malloc(size + 1), size};
-    if (!b->name.data || !b->bytes.data) return NULL;
+    if (!b->name.data || !b->bytes.data) {
+        free((void *)b->name.data);
+        free((void *)b->bytes.data);
+        free(b);
+        return NULL;
+    }
     memcpy((char *)b->name.data, key->data, key->len);
+    b->next = buffers;
+    buffers = b;
     total += size;
     return b;
 }
@@ -118,7 +132,7 @@ static int gzip_bytes(Buffer *b) {
 int64_t nx_sys_web_pin(const NaxusString *key, const NaxusString *file,
                        const NaxusString *digest, int64_t compress) {
     char path[PATH_MAX], actual[65];
-    if (nx_web_active() || digest->len != 64 || !nx_copy_path(path, file)) return 0;
+    if (nx_web_active() || !paths.data || digest->len != 64 || !nx_copy_path(path, file)) return 0;
     int fd = open(path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return 0;
     struct stat st;

@@ -1,0 +1,6 @@
+// One allowed route. queryKeys lists the optional, space-separated names.
+// A literal with no keys permits no query string.
+struct PublicPath {
+  pattern: string;
+  queryKeys: string;
+}

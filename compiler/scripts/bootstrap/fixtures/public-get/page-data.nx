@@ -1,0 +1,26 @@
+import { PublicApi, PublicGet, PublicPath } from '@naxus/public-get';
+
+// Keep the outbound reply in the ordinary Naxus method. Only the checked
+// text crosses into the HTTP controller.
+class PageData {
+  read(target: string): string {
+    let reads = new PublicGet {};
+    let reply = reads.get(target);
+    if (reply.error == "") {
+      if (reply.status != 200) { return "unexpected success"; }
+      return "+" + reply.body;
+    }
+    if (reply.body != "") { return "unexpected body"; }
+    return reply.error;
+  }
+
+  success(value: string): boolean { return value.startsWith("+"); }
+
+  install(): boolean {
+    let paths = new List<PublicPath> {};
+    paths.add(new PublicPath { pattern: "/settings/data", queryKeys: "" });
+    let api = new PublicApi {};
+    let reserved = new List<string> {};
+    return api.loopback(1, paths, reserved);
+  }
+}

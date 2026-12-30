@@ -1,0 +1,41 @@
+import { PublicApi, PublicPath } from '@naxus/public-get';
+
+class PublicReads {
+
+  paths(): List<PublicPath> {
+    let paths = new List<PublicPath> {};
+    paths.add(new PublicPath { pattern: "/settings/data", queryKeys: "" });
+    paths.add(new PublicPath { pattern: "/docs/:topic/parts", queryKeys: "page tag" });
+    paths.add(new PublicPath { pattern: "/docs/:topic", queryKeys: "" });
+    paths.add(new PublicPath { pattern: "/docs/ambiguous", queryKeys: "page" });
+    return paths;
+  }
+
+  reserved(): List<string> {
+    let reserved = new List<string> {};
+    reserved.add("/docs/personal");
+    return reserved;
+  }
+
+  loopback(port: int): boolean {
+    let api = new PublicApi {};
+    // Rejected tables must not leave a partial registration behind.
+    let empty = new List<PublicPath> {};
+    if (api.loopback(port, empty, this.reserved())) { return false; }
+    let invalid = this.paths();
+    invalid.add(new PublicPath { pattern: "//other.invalid", queryKeys: "" });
+    if (api.loopback(port, invalid, this.reserved())) { return false; }
+    let reserved = this.reserved();
+    reserved.add("/docs/:topic");
+    if (api.loopback(port, this.paths(), reserved)) { return false; }
+    let badKeys = this.paths();
+    badKeys.add(new PublicPath { pattern: "/test", queryKeys: "name&other" });
+    if (api.loopback(port, badKeys, this.reserved())) { return false; }
+    return api.loopback(port, this.paths(), this.reserved());
+  }
+
+  https(host: string, port: int): boolean {
+    let api = new PublicApi {};
+    return api.https(host, port, this.paths(), this.reserved());
+  }
+}

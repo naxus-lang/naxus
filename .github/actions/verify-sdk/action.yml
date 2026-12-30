@@ -105,6 +105,7 @@ runs:
         done
         python3 -B compiler/scripts/bootstrap/test-reactive.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-static-web.py "$sdk"
+        python3 -B compiler/scripts/bootstrap/test-public-get.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-native-plan.py "$sdk"
         mise exec -- python3 -B compiler/scripts/bootstrap/test-module-libraries.py "$sdk" --coff
         python3 -B compiler/scripts/bootstrap/test-native-plan-probe.py "$sdk"

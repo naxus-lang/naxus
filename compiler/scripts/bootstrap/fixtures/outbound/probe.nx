@@ -1,0 +1,55 @@
+import { SignInHttps, FormField, PublicJson } from '@naxus/http/outbound';
+
+class Probe {
+  result(status: int, body: string, error: string): string {
+    if (error != "") {
+      if (body != "") { return "unexpected body"; }
+      if (status == 302) { return "redirect"; }
+      return error;
+    }
+    if (status != 200) { return "unexpected status"; }
+    return body;
+  }
+
+  keys(): string {
+    let endpoint = new SignInHttps { host: "localhost", port: 19081, path: "/keys" };
+    let reply = endpoint.getJson();
+    return this.result(reply.status, reply.body, reply.error);
+  }
+
+  token(code: string): string {
+    let endpoint = new SignInHttps { host: "localhost", port: 19081, path: "/token" };
+    let form = new List<FormField> {};
+    form.add(new FormField { name: "code", value: code });
+    form.add(new FormField { name: "client_secret", value: "fixture-only" });
+    let reply = endpoint.postForm(form);
+    return this.result(reply.status, reply.body, reply.error);
+  }
+
+  wrongName(): string {
+    let endpoint = new SignInHttps { host: "127.0.0.1", port: 19081, path: "/keys" };
+    let reply = endpoint.getJson();
+    return this.result(reply.status, reply.body, reply.error);
+  }
+
+  invalid(): string {
+    let endpoint = new SignInHttps { host: "http://localhost", port: 19081, path: "/keys" };
+    let path = new SignInHttps { host: "localhost", port: 19081, path: "//other.example/" };
+    let first = path.getJson();
+    if (first.error != "invalid") { return "unexpected path"; }
+    let reply = endpoint.getJson();
+    return this.result(reply.status, reply.body, reply.error);
+  }
+
+  read(): string {
+    let api = new PublicJson {};
+    let reply = api.https("localhost", 19081, "/api/tags");
+    return this.result(reply.status, reply.body, reply.error);
+  }
+
+  local(): string {
+    let api = new PublicJson {};
+    let reply = api.loopback(19081, "/api/tags");
+    return this.result(reply.status, reply.body, reply.error);
+  }
+}

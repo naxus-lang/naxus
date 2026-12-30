@@ -1,0 +1,5 @@
+struct JsonReply {
+  status: int;
+  body: string;
+  error: string;
+}

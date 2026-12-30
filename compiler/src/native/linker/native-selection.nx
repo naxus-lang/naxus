@@ -90,6 +90,10 @@ class NativeSelection {
       }
       if (op == "http") { usage.require(NativeFeature.Http); }
       if (op == "web") { usage.require(NativeFeature.Web); }
+      if (op == "c:call:nx_request_net_open") {
+        usage.require(NativeFeature.RequestNet);
+        usage.require(NativeFeature.Json);
+      }
       if (op == "web-tls") { usage.require(NativeFeature.ServerTls); }
       if (op.startsWith("native:nx_sys_web_")) { usage.require(NativeFeature.WebDelivery); }
       if (op == "app:ws") { usage.require(NativeFeature.WebSocket); }

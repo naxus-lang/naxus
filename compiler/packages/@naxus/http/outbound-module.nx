@@ -1,0 +1,8 @@
+import { Module } from '@naxus/app';
+import { SignInHttps } from './sign-in-https.nx';
+import { PublicJson } from './public-json.nx';
+import { JsonReply } from './json-reply.nx';
+import { FormField } from './form-field.nx';
+
+@Module({ path: "outbound", exports: [SignInHttps, PublicJson, JsonReply, FormField] })
+class OutboundModule {}

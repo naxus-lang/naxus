@@ -1,0 +1,19 @@
+import { NativeResource } from '@naxus/io/native-resource';
+
+@NativeResource("nx_request_net_release")
+extern type RequestNet;
+
+extern "C" function nx_request_net_open(host: CStr, port: CInt, secure: CInt): NativeHandle<RequestNet>?;
+extern "C" function nx_request_net_release(peer: NativeHandle<RequestNet>): void;
+extern "C" function nx_request_net_fd(peer: NativeHandle<RequestNet>): CInt;
+extern "C" function nx_request_net_connect(peer: NativeHandle<RequestNet>): CInt;
+extern "C" function nx_request_net_write(peer: NativeHandle<RequestNet>, bytes: CStr): CInt;
+extern "C" function nx_request_net_read(peer: NativeHandle<RequestNet>): CInt;
+extern "C" function nx_request_net_available(peer: NativeHandle<RequestNet>): CInt;
+extern "C" function nx_request_net_find(peer: NativeHandle<RequestNet>, delimiter: CStr, start: CInt): CInt;
+@BorrowedFrom("peer")
+extern "C" function nx_request_net_prefix(peer: NativeHandle<RequestNet>, count: CInt, skip: CInt): CStr;
+extern "C" function nx_request_net_take(peer: NativeHandle<RequestNet>, count: CInt, limit: CInt): CInt;
+@BorrowedFrom("peer")
+extern "C" function nx_request_net_text(peer: NativeHandle<RequestNet>): CStr;
+extern "C" function nx_json_container_text(value: CStr): CInt;

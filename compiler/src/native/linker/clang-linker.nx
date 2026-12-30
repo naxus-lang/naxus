@@ -23,6 +23,7 @@ class ClangLinker {
     if (value == "-DNX_WEB") { return true; }
     if (value == "-DNX_HTTP_PACKAGE") { return true; }
     if (value == "-DNX_WEB_POOL") { return true; }
+    if (value == "-DNX_REQUEST_NET") { return true; }
     if (value == "-DNX_WEB_TLS") { return true; }
     if (value == "-DNX_WEB_DELIVERY") { return true; }
     return false;

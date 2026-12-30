@@ -1,0 +1,4 @@
+struct FormField {
+  name: string;
+  value: string;
+}

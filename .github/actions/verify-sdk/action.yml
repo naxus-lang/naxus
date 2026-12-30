@@ -114,6 +114,7 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-web-styles.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-web-rendering.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-api-controllers.py "$sdk"
+        python3 -B compiler/scripts/bootstrap/test-outbound.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-entry-diagnostics.py "$sdk"
     - name: Source preview
       working-directory: naxus

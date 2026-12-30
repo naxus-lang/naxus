@@ -1,0 +1,25 @@
+import { JsonReply } from './json-reply.nx';
+import { JsonExchange } from './json-exchange.nx';
+import { nx_web_now } from './request-io.nx';
+import { nx_sys_lines_crlf } from '@naxus/io/io-ffi';
+
+// A public read has no request headers, credentials or upload argument.
+// The caller selects an allowed origin and path from its startup policy.
+object PublicJson {
+  private maxBytes: int = 4194304;
+
+  valid(host: string, port: int): boolean {
+    let call = new JsonExchange { until: 0, limit: this.maxBytes, end: "" };
+    return call.target(host, port, "/");
+  }
+
+  loopback(port: int, path: string): JsonReply {
+    let call = new JsonExchange { until: nx_web_now() + 5000, limit: this.maxBytes, end: nx_sys_lines_crlf() };
+    return call.send("127.0.0.1", port, path, false, "");
+  }
+
+  https(host: string, port: int, path: string): JsonReply {
+    let call = new JsonExchange { until: nx_web_now() + 5000, limit: this.maxBytes, end: nx_sys_lines_crlf() };
+    return call.send(host, port, path, true, "");
+  }
+}

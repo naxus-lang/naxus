@@ -4,6 +4,9 @@
 #define _DARWIN_C_SOURCE 1
 #define _DEFAULT_SOURCE 1
 #include "naxus_web.h"
+#ifdef NX_REQUEST_NET
+#include "naxus_async.h"
+#endif
 #include "naxus_http_reply.h"
 #include "naxus_http_fields.h"
 #include <arpa/inet.h>
@@ -1202,6 +1205,9 @@ static void *run(void *arg) {
   Worker w = {.server = s, .page = sysconf(_SC_PAGESIZE)};
   w.bytes = w.page + 256 * 1024;
   thread = &w;
+#ifdef NX_REQUEST_NET
+  nx_async_runtime_enter();
+#endif
 #if defined(NX_WEB_TLS) && !defined(SO_NOSIGPIPE)
   if (s->tls) {
     sigset_t blocked;
@@ -1431,6 +1437,9 @@ static void *run(void *arg) {
     munmap(w.spare, w.bytes);
   free(clients);
   free(fds);
+#ifdef NX_REQUEST_NET
+  nx_async_runtime_leave();
+#endif
   thread = NULL;
   return NULL;
 }

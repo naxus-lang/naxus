@@ -51,4 +51,5 @@ enum NativeFeature {
   Events;
   TextPrefix;
   WebDelivery;
+  RequestNet;
 }

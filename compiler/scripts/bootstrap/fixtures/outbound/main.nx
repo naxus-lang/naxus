@@ -1,0 +1,14 @@
+import { ApiApplication } from '@naxus/app';
+import { HttpServer } from '@naxus/http';
+import { HttpConfig } from './http-config.nx';
+import { ProbeController } from './probe-controller.nx';
+
+@ApiApplication()
+class App {
+  constructor(private server: HttpServer, private config: HttpConfig) {}
+
+  run() {
+    this.config.configure();
+    return this.server.listen(19080);
+  }
+}

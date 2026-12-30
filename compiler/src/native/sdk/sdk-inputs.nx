@@ -132,6 +132,10 @@ class SdkInputs {
     if (this.either(web, io)) {
       let contracts = new List<string> {};
       if (web) {
+        if (use.has(NativeFeature.RequestNet)) {
+          plan.add(NativeInputKind.Flag, "-DNX_REQUEST_NET");
+          contracts.add("request_net");
+        }
         if (use.has(NativeFeature.ServerTls)) {
           plan.add(NativeInputKind.Flag, "-DNX_WEB_TLS");
           contracts.add("web_tls");

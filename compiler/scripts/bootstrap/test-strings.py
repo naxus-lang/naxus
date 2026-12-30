@@ -56,6 +56,29 @@ OWNERSHIP = """class App {
   run() { this.replace("日𐐀"); return 0.0; }
 }"""
 
+COUNTED_BYTES = """import { StandardStreams } from '@naxus/io/standard-streams';
+class App {
+  constructor(private streams: StandardStreams) {}
+  run() {
+    let text = "AA" + this.streams.ascii(0);
+    let copy = text;
+    let joined = text + this.streams.ascii(66);
+    text = "x";
+    console.log(copy.byteLength());
+    console.log(copy.length());
+    console.log(copy.codePointAt(2));
+    let trailing = copy.charAt(2);
+    copy = "x";
+    console.log(trailing.byteLength());
+    let tail = joined.substring(2, 4);
+    joined = "x";
+    console.log(tail.byteLength());
+    console.log(tail.codePointAt(0));
+    console.log(tail.codePointAt(1));
+    return 0.0;
+  }
+}"""
+
 # Specify byte positions, scalar positions and slice results independently
 # of either target's string primitives. Do not normalize composed input.
 VIEWS = (
@@ -184,6 +207,7 @@ def verify(cli, work, target):
     execute(OWNERSHIP, "4\n0\n日\n𐐀\n𐐀\n0\n")
     if target == "native":
         track(cli, work)
+        execute(COUNTED_BYTES, "3\n3\n0\n1\n2\n0\n66\n")
         for start, end in ((-1, 1), (1, 0), (0, 2), (0, -1)):
             main.write_text("""class App {
   cut(text: string, start: int, end: int): string { return text.substring(start, end); }

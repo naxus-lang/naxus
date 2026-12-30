@@ -152,6 +152,10 @@ def cases(tmp):
             prepare_text_readers(folder)
         else:
             shutil.copytree(entry.parent, folder)
+        if name == "desktop-edit":
+            # Supply the same ordinary project inputs as test-desktop-edit.
+            for unit in ("naxus.toml", "transfer.nx"):
+                shutil.copy(ROOT / "examples/text-editor" / unit, folder)
         if name == "http-response":
             for unit in ("user-controller", "create-user", "user-service"):
                 shutil.copy(ROOT / f"examples/http/{unit}.nx", folder)
@@ -396,6 +400,10 @@ WORKSPACE = {
     "fixtures/pg-queries": {
         "accepted": False,
         "diagnostics": [str(ROOT / "packages/@naxus/orm/pg-data.nx"), "19", "43", ";"],
+    },
+    "fixtures/desktop-edit": {
+        "accepted": False,
+        "diagnostics": ["$DIR/note-component.nx", "10", "7", "("],
     },
     "fixtures/component-instances": "board.nx\n10\n10\n(",
     "fixtures/nested-routing": "search.nx\n9\n7\n(",

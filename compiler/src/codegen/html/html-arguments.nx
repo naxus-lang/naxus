@@ -1,0 +1,73 @@
+// One route signature. A definition may be mounted at several sites. Input
+// expressions belong to the parent, local values to a particular placement.
+object HtmlArguments {
+  private fields: List<string>;
+  private seeds: List<string>;
+  private imports: List<string>;
+  private names: List<string>;
+  private expressions: List<string>;
+  private counters: List<string>;
+  private dynamic: int;
+
+  mark(): void { this.dynamic = 1; }
+  expanded(): boolean { return this.dynamic != 0; }
+  bind(name: string, expression: string): void {
+    this.names.add(name);
+    this.expressions.add(expression);
+  }
+  bound(name: string): string {
+    for (let i = 0; i < this.names.length(); i = i + 1) {
+      if (this.names[i] == name) { return this.expressions[i]; }
+    }
+    return "";
+  }
+  include(line: string): boolean {
+    for (let i = 0; i < this.imports.length(); i = i + 1) {
+      if (this.imports[i] == line) { return true; }
+    }
+    this.imports.add(line); return true;
+  }
+  merge(imports: List<string>): void {
+    for (let i = 0; i < this.imports.length(); i = i + 1) {
+      let seen = false;
+      for (let j = 0; j < imports.length(); j = j + 1) { if (imports[j] == this.imports[i]) { seen = true; } }
+      if (seen == false) { imports.add(this.imports[i]); }
+    }
+  }
+  parameter(field: string, seed: string): void {
+    this.fields.add(field);
+    this.seeds.add(seed);
+  }
+  count(): int { return this.names.length(); }
+  check(first: int, site: string): string {
+    let text = "";
+    for (let i = first; i < this.names.length(); i = i + 1) {
+      let name = "value" + this.names[i];
+      if (this.expressions[i] == name + "[pos" + site + "]") {
+        text = text + "if (pos" + site + " >= " + name + '.length()) { return ""; } ';
+      }
+    }
+    return text;
+  }
+  counter(site: string): void { this.counters.add(site); }
+  locals(lf: string): string {
+    let code = "";
+    for (let i = 0; i < this.counters.length(); i = i + 1) {
+      code = code + "    let pos" + this.counters[i] + " = 0;" + lf;
+    }
+    return code;
+  }
+  signature(): string {
+    let text = "";
+    for (let i = 0; i < this.fields.length(); i = i + 1) {
+      if (i > 0) { text = text + ", "; }
+      text = text + this.fields[i];
+    }
+    return text;
+  }
+  initial(): string {
+    let text = "";
+    for (let i = 0; i < this.seeds.length(); i = i + 1) { text = text + this.seeds[i]; }
+    return text;
+  }
+}

@@ -101,8 +101,10 @@ def render(sdk, root):
     template.write_text(template.read_text() + '<input [(value)]="source">')
     valid = template.read_text()
     template.write_text(valid + '@if (id > 0) { <span>detail</span> }')
+    assert '<span>detail</span>' in cli(sdk, app, 'check', '--ssr-source')
+    template.write_text(valid + '@if (id > 0) { <pre>detail</pre> }')
     error = cli(sdk, app, 'check', fail=True)
-    assert 'article.html' in error and 'SSR prototype: unsupported if' in error, error
+    assert 'article.html' in error and 'SSR prototype: unsupported element pre' in error, error
     template.write_text(valid)
     cli(sdk, app, 'build')
     js = module.read_bytes()

@@ -52,9 +52,10 @@ def cases(name, good):
         yield good + "𠮷" + tag, "router-outlet", "duplicate router-outlet"
         yield good.replace(tag, "@if (true) {" + tag + "}"), "router-outlet", "expected fixed router-outlet"
     elif name == "html":
-        yield good + "<app-comments></app-comments>", "app-comments", "unsupported element app-comments (repeated child)"
+        yield good + "<app-comments></app-comments>", "app-comments", ""
         yield good.replace("<input ", '<input type="password" '), "type", "unsupported fixed type"
-        yield good + "@if (true) {<p>京</p>}", "if", "unsupported if"
+        yield good + "@if (true) {<p>京</p>}", "if", ""
+        yield good + "<pre>京</pre>", "pre", "unsupported element pre"
     else:
         child = good.splitlines()[1]
         nested = good.replace(child, "<label>" + child + "</label>")

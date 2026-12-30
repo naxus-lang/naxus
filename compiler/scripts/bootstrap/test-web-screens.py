@@ -649,6 +649,7 @@ if __name__ == "__main__":
                 comparison = args.comparison.resolve()
                 calculation(sdk, comparison, root / "greeting", "js", "hello-js", "Hello, Naxus!\n")
                 calculation(sdk, comparison, root / "calculation", "js-calculation", "js-calculation", "21\n")
+            subprocess.run([sys.executable, "-B", HERE / "test-initial-html.py", sdk], check=True, timeout=180)
             resume_roots(sdk, root / "initial")
             diagnostics(sdk, root / "errors")
             explicit(sdk, root / "explicit")

@@ -78,8 +78,36 @@ def compile_example(sdk, root, linked):
     if linked:
         article_html = article / "article.html"
         original = article_html.read_text()
+        article_html.write_text(original + "<app-comments></app-comments>")
+        twice = cli(sdk, web, "check", "--ssr-source")
+        assert twice.count("<app-comments") == 2
+        assert twice.count("_saved: string") == 2
+        # Check actual generated HTML in both profiles. The second occurrence
+        # used to fail at article.html:7:2 with a 12-character diagnostic.
+        sibling = root / "sibling"
+        sibling.mkdir()
+        (sibling / "naxus.toml").write_text('name="twice"\nversion="1"\n')
+        (sibling / "server-views.nx").write_text(twice)
+        (sibling / "main.nx").write_text("""import { ServerViews } from './server-views.nx';
+class App {
+  constructor(private views: ServerViews) {}
+  run() {
+    console.log(this.views.renderArticleRoute("東京", "左<&", "右"));
+    return 0.0;
+  }
+}""")
+        results = []
+        for profile, flags in (("debug", []), ("release", ["--release"])):
+            cli(sdk, sibling, "build", *flags)
+            html = subprocess.check_output([sibling / "out" / profile / "twice"], text=True)
+            assert html.count("<app-comments") == 2 and html.count("</app-comments>") == 2
+            first, second = html.split("<app-comments")[1:]
+            assert "左&lt;&amp;" in first and "右" not in first
+            assert "右" in second and "左" not in second
+            results.append(html)
+        assert results[0] == results[1]
         for broken, diagnostic in (
-            (original + "<app-comments></app-comments>", "unsupported element app-comments"),
+            (original + "<pre></pre>", "unsupported element pre"),
             (original.replace("<input ", '<input type="password" '), "unsupported fixed type"),
         ):
             article_html.write_text(broken)

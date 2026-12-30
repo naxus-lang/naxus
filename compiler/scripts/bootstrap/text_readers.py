@@ -7,21 +7,9 @@ from instrument import instrument
 from prefix import MODES, ROOT, run
 
 
-def check(sdk, work):
-    prepare_text_readers(work)
-    packages = work / "packages"
-    source = work / "main.nx"
-    compiler = sdk / "bin/naxus-compiler"
-    probe = work / "readers.ll"
-    run(work, compiler, "compile", source, packages, probe)
-    ir = probe.read_text()
+def borrowed_readers(ir):
+    """Require an acyclic graph of checked, allocation-free byte readers."""
     methods = re.findall(r'define internal \w+ @(String(?:Scalar|Search|Positions)\.[^(]+)\((.*?)(?=define |$)', ir, re.S)
-    assert {method.split("$")[0] for method, _ in methods} == {
-        "StringScalar.read", "StringScalar.replacementWidth", "StringSearch.equal", "StringSearch.ends",
-        "StringSearch.commonTail",
-        "StringSearch.matches", "StringSearch.index", "StringPositions.advance", "StringPositions.length", "StringPositions.seek", "StringPositions.resume",
-        "StringPositions.point", "StringPositions.asciiWidth", "StringPositions.sliceSize", "StringPositions.slicePlan",
-    }
     names = {name for name, _ in methods}
     calls = {}
     for name, body in methods:
@@ -34,6 +22,24 @@ def check(sdk, work):
         leaves = {name for name, edges in calls.items() if not edges}
         assert leaves, calls
         calls = {name: edges - leaves for name, edges in calls.items() if name not in leaves}
+    return names
+
+
+def check(sdk, work):
+    prepare_text_readers(work)
+    packages = work / "packages"
+    source = work / "main.nx"
+    compiler = sdk / "bin/naxus-compiler"
+    probe = work / "readers.ll"
+    run(work, compiler, "compile", source, packages, probe)
+    ir = probe.read_text()
+    names = borrowed_readers(ir)
+    assert {method.split("$")[0] for method in names} == {
+        "StringScalar.read", "StringScalar.replacementWidth", "StringSearch.equal", "StringSearch.ends",
+        "StringSearch.commonTail", "StringSearch.nonempty",
+        "StringSearch.matches", "StringSearch.index", "StringPositions.advance", "StringPositions.length", "StringPositions.seek", "StringPositions.resume",
+        "StringPositions.point", "StringPositions.asciiWidth", "StringPositions.sliceSize", "StringPositions.slicePlan",
+    }
 
     # A chunk owns its array. Any implicit parameter copies must be
     # accounted for separately from the pure read-only methods above.

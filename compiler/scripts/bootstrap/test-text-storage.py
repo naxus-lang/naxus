@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from list_member import CC, ROOT, SOURCE as MEMORY, bridge, lowering
 from text_member import VIEWS
 from llvm_object import ir_object, native_ir
+from suffix_member import ABI as SUFFIX, trial_sdk
 
 EXPORTS = {
     **VIEWS,
@@ -219,7 +220,26 @@ def build(sdk, work, *, tracked=True):
     return result
 
 
-def checked_views(sdk, work, *, development=False, packaged=False):
+def checked_suffix(sdk, work, opt):
+    """Compare the installed member to a separately named runtime reference."""
+    from prefix import run
+
+    flags = [CC, opt, "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+             "-DNX_ALLOC_PROFILE", "-include", ROOT / "scripts/track-alloc.h"]
+    # Rename only the definition in the baseline. Do not let a preprocessor
+    # alias redirect both calls in the client to the same implementation.
+    run(work, *flags, "-Dnaxus_string_ends_with=reference_ends_with", "-c",
+        sdk / "runtime/naxus_rt.c", "-o", "reference.o")
+    run(work, *flags, "-c", ROOT / "scripts/bootstrap/text-suffix.c", "-o", "client.o")
+    imports = run(work, "nm", "-uj", "client.o").splitlines()
+    assert {"_reference_ends_with", "_" + SUFFIX} <= set(imports)
+    run(work, *flags, ROOT / "scripts/track-alloc.c", ROOT / "scripts/bootstrap/text-readers.c",
+        "client.o", "reference.o", SUFFIX + ".o", "-o", "suffix-check")
+    output = run(work, work / "suffix-check")
+    assert output == "allocations=0 bytes=0 peak=0 remaining=0 live=0\n", output
+
+
+def checked_views(sdk, work, *, development=False, packaged=False, trial=False):
     """Verify archive selection, empty programs and operation-specific callers."""
     from prefix import DYNAMIC, LOOP, MODES, run
     from prefix_member import ABI, installed
@@ -257,12 +277,15 @@ def checked_views(sdk, work, *, development=False, packaged=False):
     if development:
         assert installed(sdk)
         selected_names.add(ABI)
-    for mode, _, flags in MODES:
+    if trial:
+        assert development and not packaged
+        selected_names.add(SUFFIX)
+    for mode, opt, flags in MODES:
         suffix = "_debug" if mode == "debug" else ""
         archive = sdk / "lib" / f"libnaxus_core{suffix}.a"
         table = run(work, "/usr/bin/ar", "t", archive).splitlines()
         if packaged:
-            assert all(name + ".o" not in table for name in VIEWS)
+            assert all(name + ".o" not in table for name in (*VIEWS, SUFFIX))
         elif not any(name + ".o" in table for name in selected_names):
             assert not development
             continue
@@ -270,7 +293,7 @@ def checked_views(sdk, work, *, development=False, packaged=False):
         assert all(table.count(name + ".o") == 1 for name in selected_names)
         run(work, "/usr/bin/ar", "x", archive, "rt_native.o", *(name + ".o" for name in selected_names))
         if packaged:
-            for name in VIEWS:
+            for name in (*VIEWS, SUFFIX):
                 assert symbols("rt_native.o").count("_" + name) == 1
                 assert symbols(archive).count("_" + name) == 1
         for name in selected_names:
@@ -278,6 +301,12 @@ def checked_views(sdk, work, *, development=False, packaged=False):
             assert symbols(archive).count("_" + name) == 1
             assert symbols(name + ".o") == ["_" + name]
             assert not symbols(name + ".o", "-uj")
+        if trial:
+            checked_suffix(sdk, work, opt)
+        else:
+            assert SUFFIX + ".o" not in table
+            assert symbols("rt_native.o").count("_" + SUFFIX) == 1
+            assert symbols(archive).count("_" + SUFFIX) == 1
 
         def client(label, source, selected):
             main = work / "main.nx"
@@ -315,7 +344,7 @@ def checked_views(sdk, work, *, development=False, packaged=False):
                                     ("contains", "𐐀", "naxus_string_index_of")):
             loop = LOOP.replace('startsWith("日𐐀")', f'{method}("{key}")')
             assert run(work, client("loop-" + method, loop, symbol)) == "7\n"
-        label = "packaged" if packaged else "development"
+        label = "packaged" if packaged else "suffix trial" if trial else "development"
         print(mode, label, "text members,", len(dead), "unused,", len(calls), "dynamic and two loop callers passed")
 
 
@@ -331,6 +360,11 @@ def check(sdk, work, *, development=False, from_package=False):
         tools["build_archives"](sdk, sdk / "bin/naxus-compiler")
         tools["checksums"](sdk)
     checked_views(sdk, work, development=development or from_package)
+    if development or from_package:
+        probe = work / "suffix-check"
+        probe.mkdir()
+        trial = trial_sdk(sdk, probe, ROOT)
+        checked_views(trial, probe, development=True, trial=True)
     unit = native_ir(build(sdk, work))
     for opt in ("-O0", "-O2"):
         exe = work / ("ownership" + opt)
@@ -394,6 +428,8 @@ def storage_sdk(sdk, work):
                 assert table.count(member) == 1
                 subprocess.run(["/usr/bin/ar", "d", archive, member], check=True)
         flags = ["-DNX_SPLIT_DECIMAL"] if "decimal.o" in table else []
+        if SUFFIX + ".o" in table:
+            flags.append("-DNX_STANDARD_SUFFIX")
         runtime = work / "rt_native.o"
         storage = work / "text-storage.o"
         subprocess.run([CC, opt, "-DNX_SPLIT_TEXT", *flags, "-c", trial / "runtime/naxus_rt_native.c",
@@ -401,7 +437,7 @@ def storage_sdk(sdk, work):
         ir_object(slim, storage, opt)
         subprocess.run(["/usr/bin/ar", "rcs", archive, runtime, storage], check=True)
         symbols = subprocess.check_output(["nm", "-g", archive], text=True)
-        for name in (*public, "naxus_string_dup", "naxus_string_free", "naxus_string_concat"):
+        for name in (*public, "naxus_string_dup", "naxus_string_free", "naxus_string_concat", SUFFIX):
             assert symbols.count(" T _" + name + "\n") == 1, name
         assert "_text_borrowed_cut" not in symbols and "_text_cut\n" not in symbols
     return trial

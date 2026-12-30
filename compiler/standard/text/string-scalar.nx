@@ -29,12 +29,11 @@ class StringScalar {
     return (((a - 240) * 4096 + tail) * 64 + d - 128) * 8 + 4;
   }
 
-  // Distinct encodings can compare equal only for U+FFFD. Return 1 for
-  // a malformed byte, 3 for EF BF BD and 0 for any other scalar. The
-  // caller supplies the last non-ASCII byte at a scalar boundary.
-  replacementWidth(text: string, end: i64, last: int): i64 {
+  // Only a malformed byte and EF BF BD can compare equal when the two
+  // encodings differ. The caller supplies a non-ASCII byte at a boundary.
+  replacementWidth(text: string, end: i64, last: int, start: i64): i64 {
     if (last >= 192) { return 1; }
-    for (let width: i64 = 2; width <= 4; width = width + 1) {
+    for (let width = start; width <= 4; width = width + 1) {
       let offset = end - width;
       let head = nx_text_byte_at(text, offset);
       if (head < 128) { return 1; }

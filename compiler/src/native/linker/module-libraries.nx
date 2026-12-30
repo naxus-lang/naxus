@@ -1,40 +1,69 @@
 import { NativeInputKind } from './native-input-kind.nx';
-import { LibraryFile } from './library-file.nx';
-import { Manifest, ResolvedDependency } from 'tooling';
+import { LibraryProviders } from './library-providers.nx';
+import { FileInfo } from '@naxus/io/file-info';
+import { Manifest, ResolvedDependency, NativeAttachment } from 'tooling';
 import { NativeUsage } from './native-usage.nx';
 
 class ModuleLibraries {
-  constructor(private files: LibraryFile, private config: Manifest) {}
+  constructor(private providers: LibraryProviders, private config: Manifest,
+              private info: FileInfo, private attachment: NativeAttachment) {}
 
-  // The same external function may have more than one reachable caller.
-  // Expand a package only when its first live link-source instruction occurs.
-  select(source: string, options: List<string>, dependencies: List<ResolvedDependency>, seen: List<string>, usage: NativeUsage): boolean {
-    let root = "";
-    let prefix = "";
+  // The dependency graph has already checked the receipt against the
+  // actual release. Only selected implementation units enter the link.
+  installed(dep: ResolvedDependency, inputs: List<string>, usage: NativeUsage): boolean {
+    if (dep.workspace) { return true; }
+    let dir = dep.root + "/naxus-native";
+    if (this.info.isMissing(dir)) { return true; }
+    let data = new List<string> {};
+    if (this.config.read(dep.root, data) == false) { return false; }
+    if (this.attachment.verify(dep.root, dir, data, "") != "") { return false; }
+    let libs = new List<string> {};
+    if (this.attachment.inputs(data, libs) == false) { return false; }
+    for (let j = 0; j < libs.length(); j = j + 1) {
+      let folder = dir + "/" + this.attachment.target();
+      let name = this.attachment.selected(folder, libs[j]);
+      if (name == "") { return false; }
+      if (name.startsWith("-l")) { usage.library(NativeInputKind.ExternalLibrary, name.substring(2, name.length())); }
+      else { inputs.add(folder + "/" + name); }
+    }
+    return true;
+  }
+
+  // Resolve each live declaration in its own package. A package nested
+  // inside the project takes precedence over the project directory.
+  select(calls: List<string>, options: List<string>, dependencies: List<ResolvedDependency>, usage: NativeUsage): boolean {
     let project = this.config.get(options, "/root", "");
-    if (project != "") { if (source.startsWith(project + "/")) { root = project; } }
-    for (let i = 0; i < dependencies.length(); i = i + 1) {
-      let dep = dependencies[i];
-      if (dep.root.length() > root.length()) {
-        if (source.startsWith(dep.root + "/")) {
-          root = dep.root;
-          prefix = "module/" + dep.name + ":";
+    let roots = new List<string> {};
+    let prefixes = new List<string> {};
+    for (let i = 0; i < calls.length(); i = i + 2) {
+      let source = calls[i];
+      let root = "";
+      let prefix = "";
+      if (project != "") { if (source.startsWith(project + "/")) { root = project; } }
+      for (let j = 0; j < dependencies.length(); j = j + 1) {
+        let dep = dependencies[j];
+        if (dep.root.length() > root.length()) {
+          if (source.startsWith(dep.root + "/")) {
+            root = dep.root;
+            prefix = "module/" + dep.name + ":";
+          }
         }
       }
+      calls[i] = root;
+      let seen = false;
+      if (root == "") { seen = true; }
+      for (let k = 0; k < roots.length(); k = k + 1) { if (roots[k] == root) { seen = true; } }
+      if (seen == false) { roots.add(root); prefixes.add(prefix); }
     }
-    if (root == "") { return true; }
-    for (let i = 0; i < seen.length(); i = i + 1) { if (seen[i] == root) { return true; } }
-    seen.add(root);
-    let inputs = new List<string> {};
-    // The current native SDK targets arm64-apple-macos.
-    if (this.config.libraries(options, prefix, "macos", inputs) == false) { return false; }
-    for (let j = 0; j < inputs.length(); j = j + 1) {
-      let item = inputs[j];
-      if (item.startsWith("-l")) { usage.library(NativeInputKind.ExternalLibrary, item.substring(2, item.length())); }
-      else {
-        let file = this.files.resolve(root, item);
-        if (file == "") { return false; }
-        usage.library(NativeInputKind.ExternalFile, file);
+    for (let i = 0; i < roots.length(); i = i + 1) {
+      let inputs = new List<string> {};
+      if (this.config.libraries(options, prefixes[i], "macos", inputs) == false) { return false; }
+      if (inputs.length() > 0) {
+        let needed = new List<string> {};
+        for (let j = 0; j < calls.length(); j = j + 2) {
+          if (calls[j] == roots[i]) { needed.add(calls[j + 1]); }
+        }
+        if (this.providers.choose(roots[i], inputs, needed, usage) == false) { return false; }
       }
     }
     return true;

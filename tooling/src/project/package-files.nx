@@ -36,6 +36,8 @@ class PackageFiles {
         if (item.name.endsWith(".nxi.inputs")) { protect = true; }
         if (item.name.endsWith(".nxi.o")) { protect = true; }
         if (item.name == "naxus-package.json") { protect = true; }
+        if (source.endsWith("/naxus-native")) { protect = true; }
+        if (source.endsWith("/naxus-native/arm64-apple-macos")) { protect = true; }
         if (installed == false) { protect = false; }
         if (protect) {
           if (this.entries.removeWrite(toPath) != 0) { return false; }

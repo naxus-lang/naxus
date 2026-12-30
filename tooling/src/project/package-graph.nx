@@ -11,8 +11,10 @@ import { Versions } from './versions.nx';
 import { DependencySnapshot } from './dependency-snapshot.nx';
 import { PackageStore } from './package-store.nx';
 
+import { NativeAttachment } from './native-attachment.nx';
+
 class PackageGraph {
-  constructor(private snapshots: DependencySnapshot, private workspace: Workspace, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private info: FileInfo, private sha: Sha256, private entries: FileEntries, private ending: LineEnding) {}
+  constructor(private attachment: NativeAttachment, private snapshots: DependencySnapshot, private workspace: Workspace, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private info: FileInfo, private sha: Sha256, private entries: FileEntries, private ending: LineEnding) {}
 
   edges(owner: string, data: List<string>, state: List<string>, dev: boolean): string {
     let row = "";
@@ -133,6 +135,18 @@ class PackageGraph {
     if (reason != "") {
       errors.add(this.store.mismatch(label, reason));
       return false;
+    }
+    let extra = path + "/naxus-native";
+    let inputs = new List<string> {};
+    if (this.config.libraries(data, "", "macos", inputs) == false) { return false; }
+    if (this.info.isMissing(extra) == false) {
+      if (inputs.length() == 0) { errors.add(this.store.mismatch(label, "unexpected native attachment")); return false; }
+      let issue = this.attachment.verify(path, extra, data, "");
+      if (issue != "") { errors.add(this.store.mismatch(label, issue)); return false; }
+    } else {
+      if (inputs.length() > 0) {
+        if (this.store.binary(path + "/" + local + ".nxi")) { errors.add(this.store.mismatch(label, "missing native attachment")); return false; }
+      }
     }
     let before = state.length();
     let row = version + " " + hash + this.edges(name, data, state, false);

@@ -1,0 +1,42 @@
+import { Jobs } from '@naxus/process/jobs';
+import { LineEnding } from '@naxus/io/line-ending';
+
+class LibrarySymbols {
+  constructor(private jobs: Jobs, private ending: LineEnding) {}
+
+  symbols(file: string, mode: string): string {
+    let args = new List<string> {};
+    args.add("/usr/bin/nm");
+    args.add("-arch");
+    args.add("arm64");
+    args.add(mode);
+    args.add(file);
+    let text = this.jobs.output(this.jobs.arguments(args));
+    if (text == "") { return ""; }
+    return this.ending.lf() + text;
+  }
+
+  imports(text: string, needed: List<string>): void {
+    let start = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 10) {
+        if (start < i) {
+          if (text.codePointAt(start) == 95) { needed.add(text.substring(start + 1, i)); }
+        }
+        start = i + 1;
+      }
+    }
+  }
+
+  // ld can keep an LC_LOAD_DYLIB for a function that was discarded from
+  // a precompiled object. Only drop a provider when no live import matches.
+  needed(file: string, imports: List<string>): boolean {
+    let exports = this.symbols(file, "-gUj");
+    if (exports == "") { return true; }
+    let lf = this.ending.lf();
+    for (let i = 0; i < imports.length(); i = i + 1) {
+      if (exports.contains(lf + "_" + imports[i] + lf)) { return true; }
+    }
+    return false;
+  }
+}

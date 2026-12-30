@@ -108,6 +108,7 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-public-get.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-native-plan.py "$sdk"
         mise exec -- python3 -B compiler/scripts/bootstrap/test-module-libraries.py "$sdk" --coff
+        python3 -B compiler/scripts/bootstrap/test-private-libraries.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-native-plan-probe.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-js-plan.py "$comparison"
         python3 -B compiler/scripts/bootstrap/test-web-screens.py "$sdk" --comparison "$comparison"

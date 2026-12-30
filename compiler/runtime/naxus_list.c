@@ -230,12 +230,12 @@ _Static_assert(offsetof(NaxusListPtr, len) == 8 &&
                offsetof(NaxusListPtr, data) == 48, "value list ABI");
 #endif
 
+#ifndef NAXUS_STANDARD_LIST_ROWS
 // Validate once when establishing the row layout, then compare both fields.
 static int valid_row_layout(size_t stride, size_t align) {
     return stride && nx_valid_alignment(align) && !(stride & (align - 1));
 }
 
-#ifndef NAXUS_STANDARD_LIST_ROWS
 void *naxus_list_ptr_in(NxRegion *region, size_t capacity, size_t stride, size_t align) {
     NaxusListPtr *l;
     if (stride && !valid_row_layout(stride, align)) return NULL;
@@ -813,7 +813,6 @@ void *naxus_list_ptr_clone(void *list, void *(*clone)(void *)) {
     dst->len = length;
     return dst;
 }
-#endif
 
 // reserve is a minimum total capacity. The old storage is published until
 // allocation succeeds. A zero stride selects individually owned rows.
@@ -829,12 +828,10 @@ int naxus_list_##kind##_reserve(List *l, size_t count) { \
     l->cap = count; \
     return 1; \
 }
-#ifndef NAXUS_STANDARD_LIST_ROWS
 RESERVE_SCALAR(string, NaxusListString)
 RESERVE_SCALAR(int, NaxusListInt)
 RESERVE_SCALAR(bool, NaxusListBool)
 RESERVE_SCALAR(f64, NaxusListF64)
-#endif
 RESERVE_SCALAR(boxed, NaxusListPtr)
 #undef RESERVE_SCALAR
 
@@ -854,3 +851,4 @@ int naxus_list_ptr_reserve(NaxusListPtr *l, size_t count, size_t stride, size_t 
     l->alignment = align;
     return 1;
 }
+#endif

@@ -84,12 +84,27 @@ class ListStorage {
   // size errors, 0 for allocation failure, 1 for success including no-op.
   reserveRows(p: u64, count: u64, width: u64, align: u64): int {
     if (count > u64(-1) / width) { return -1; }
-    let region = this.region(p);
+    let region = nx_load_word_at(p, u64(offsetOf<ListBuffer>("region")));
+    let old = nx_load_word_at(p, u64(offsetOf<ListBuffer>("data")));
     let next = nx_alloc_bytes(region, count * width, align);
     if (next == u64(0)) { return 0; }
-    let old = this.data(p);
-    let n = this.length(p);
-    if (n != u64(0)) { nx_copy_bytes(next, old, n * width); }
+    let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
+    // Both ranges cover the complete live prefix. Give small copies
+    // constant sizes without ever reading or writing the spare capacity.
+    let size = n * width;
+    if (size == u64(4)) {
+      nx_copy_bytes(next, old, u64(4));
+    } else {
+      if (size == u64(8)) {
+        nx_copy_bytes(next, old, u64(8));
+      } else {
+        if (size == u64(16)) {
+          nx_copy_bytes(next, old, u64(16));
+        } else {
+          if (size != u64(0)) { nx_copy_bytes(next, old, size); }
+        }
+      }
+    }
     nx_release_bytes(region, old);
     this.publish(p, next, count, width, align);
     return 1;
@@ -117,19 +132,30 @@ class ListStorage {
     return this.reserveWords(p, count, u64(1));
   }
 
+  // The slow table path also handles a packed request on an already
+  // populated table. Its elements retain their individual ownership.
+  reserveTable(p: u64, count: u64): int {
+    return this.wordReserve(p, count);
+  }
+
   ptrReserve(p: u64, count: u64, stride: u64, align: u64): int {
-    let prior = this.stride(p);
-    if (prior != u64(0)) {
-      // The stored pair has already passed valid(). A matching layout
-      // needs no new alignment arithmetic, even at the capacity boundary.
-      if (prior != stride) { return -1; }
-      if (this.alignment(p) != align) { return -1; }
-    } else {
-      if (stride == u64(0)) { return this.wordReserve(p, count); }
-      if (this.valid(stride, align) == false) { return -1; }
-      if (this.capacity(p) != u64(0)) { return this.wordReserve(p, count); }
+    // A nonzero stored stride has already passed the layout check.
+    // A populated table must keep its individually owned elements.
+    let prior = nx_load_word_at(p, u64(offsetOf<ListBuffer>("stride")));
+    let cap = nx_load_word_at(p, u64(offsetOf<ListBuffer>("capacity")));
+    if ((prior | stride) == u64(0)) {
+      if (count <= cap) { return 1; }
+      return this.reserveTable(p, count);
     }
-    if (count <= this.capacity(p)) { return 1; }
+    if (prior != u64(0)) {
+      let alignment = nx_load_word_at(p, u64(offsetOf<ListBuffer>("alignment")));
+      if (((prior ^ stride) | (alignment ^ align)) != u64(0)) { return -1; }
+      if (count <= cap) { return 1; }
+      return this.reserveRows(p, count, stride, align);
+    }
+    if (this.valid(stride, align) == false) { return -1; }
+    if (count <= cap) { return 1; }
+    if (cap != u64(0)) { return this.reserveTable(p, count); }
     return this.reserveRows(p, count, stride, align);
   }
 
@@ -484,14 +510,17 @@ class ListStorage {
   // entries start at their allocation, aligned to two bytes. A string
   // containing NUL starts one byte after a length word instead, so its
   // odd address identifies that private prefix without tagging a pointer.
+  textHeader(): u64 {
+    return u64(sizeOf<u64>()) + u64(1);
+  }
+
   textPrefix(data: u64): u64 {
-    return (data & u64(1)) * (u64(sizeOf<u64>()) + u64(1));
+    return (data & u64(1)) * this.textHeader();
   }
 
   textLength(data: u64): u64 {
-    let prefix = this.textPrefix(data);
-    if (prefix == u64(0)) { return nx_cstring_length(data); }
-    return nx_load_word(data - prefix);
+    if ((data & u64(1)) != u64(0)) { return nx_load_word(data - this.textHeader()); }
+    return nx_cstring_length(data);
   }
 
   releaseText(region: u64, data: u64): void {
@@ -504,7 +533,11 @@ class ListStorage {
     if (raw == u64(0)) { return u64(0); }
     if (prefix != u64(0)) { nx_store_word(raw, size); }
     let copy = raw + prefix;
-    if (size != u64(0)) { nx_copy_bytes(copy, data, size); }
+    if (size == u64(sizeOf<u64>())) {
+      nx_copy_bytes(copy, data, u64(sizeOf<u64>()));
+    } else {
+      if (size != u64(0)) { nx_copy_bytes(copy, data, size); }
+    }
     nx_store_byte(copy + size, u64(0));
     return copy;
   }
@@ -517,7 +550,7 @@ class ListStorage {
       size = nx_load_word_at(view, u64(8));
       if (size == u64(-1)) { return u64(0); }
       if (nx_contains_byte(data, u64(0), size) != 0) {
-        prefix = u64(sizeOf<u64>()) + u64(1);
+        prefix = this.textHeader();
       }
     }
     return this.copyText(region, data, size, prefix);
@@ -534,11 +567,7 @@ class ListStorage {
     if (index >= n) { return 0; }
     let data = nx_load_word_at(nx_load_word(p), index * u64(8));
     nx_store_word(dest, data);
-    if (this.textPrefix(data) != u64(0)) {
-      nx_store_word_at(dest, u64(8), nx_load_word(data - this.textPrefix(data)));
-      return 1;
-    }
-    nx_store_word_at(dest, u64(8), nx_cstring_length(data));
+    nx_store_word_at(dest, u64(8), this.textLength(data));
     return 1;
   }
 

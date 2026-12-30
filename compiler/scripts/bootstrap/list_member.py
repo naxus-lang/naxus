@@ -25,7 +25,7 @@ UNITS.update({f"list-{kind}-{op}": f"naxus_list_{kind}_{op}"
               for op in ("new", "in", "free", "len", "get", "set", "clone", "pop", "push")})
 
 UNITS.update({f"list-{kind}-reserve": f"naxus_list_{kind}_reserve"
-              for kind in ("int", "bool", "f64", "string")})
+              for kind in ("int", "bool", "f64", "string", "boxed", "ptr")})
 
 UNITS.update({f"list-string-{op.replace('_', '-')}": "naxus_list_string_" + op
               for op in ("new", "in", "push", "push_cstr", "set", "pop", "remove", "free")})
@@ -213,6 +213,9 @@ def list_lowering(public):
     # Give inline header helpers the same treatment as raw-memory.c.
     for name in ("nx_zero", "nx_storage", "nx_valid_alignment", "nx_release"):
         args.append("-force-attribute=" + name + ":alwaysinline")
+    # Keep allocation and copying off the path for capacity already held.
+    for helper in ("reserveRows$.u64.u64.u64.u64", "reserveTable$.u64.u64"):
+        args.append("-force-attribute=ListStorage." + helper + ":noinline")
     # Keep a single copy operation for both terminated and counted views.
     args.append("-force-attribute=ListStorage.copyView$.u64.u64:noinline")
     args[0] += (",cgscc(argpromotion),ipsccp,deadargelim,"
@@ -242,6 +245,27 @@ def development_units(sdk, work, *, compiler=None, source=SOURCE):
             assert not re.search(r"\balloca\b", ir.split("@" + symbol + "(")[1].split("\n}")[0])
         paths[key + ".ll"] = path
     return paths
+
+
+def tracked_sources(sdk, work, implementation):
+    """Instrument the reference, development selection or all Naxus methods."""
+    from llvm_object import native_ir
+    assert implementation in ("C", "development", "Naxus")
+    runtime = sdk / "runtime"
+    sources = [runtime / "naxus_list.c"]
+    if implementation != "C":
+        selection = set(UNITS.values()) if implementation == "development" else None
+        source = member(sdk, work / "tracked", tracked=True, public=selection)
+        # As in test-allocators.py, ask clang to instrument IR loads as well.
+        ir = re.sub(r"^(define [^\n]*?) \{$", r"\1 sanitize_address {", source.read_text(), flags=re.M)
+        assert "sanitize_address" in ir
+        source.write_text(ir)
+        source = native_ir(source)
+        if selection:
+            sources.extend(["-DNAXUS_STANDARD_LIST_ROWS", source])
+        else:
+            sources = [source]
+    return sources
 
 
 def prepare(sdk, work):

@@ -1,5 +1,6 @@
 """Check object and nested record ownership through the SDK backends."""
 import argparse
+from functools import partial
 import os
 from pathlib import Path
 import re
@@ -96,7 +97,7 @@ def build(folder, cli, target, expected):
             assert "document." not in code and "nxMount" not in code
 
 
-def tracked(folder, sdk, expected, error=None, inject=False):
+def tracked(folder, sdk, expected, error=None, inject=False, *, development=None):
     ir = folder / "probe.ll"
     ir.unlink(missing_ok=True)
     command(folder, sdk / "bin/naxus-compiler", "compile", folder / "main.nx", sdk / "packages", ir)
@@ -104,15 +105,26 @@ def tracked(folder, sdk, expected, error=None, inject=False):
     if (folder / "group.nx").exists() and "struct Group" in (folder / "group.nx").read_text():
         assert "@copy.Group(" not in ir.read_text()
     instrument(ir)
+    # Compile the same client IR against both implementations. Reuse neither
+    # the binary nor the failure count when checking the second build.
+    reference = sweep(folder, ir, expected, error, inject, ["runtime/naxus_list.c"])
+    if development is not None:
+        result = sweep(folder, ir, expected, error, inject, development)
+        assert reference == result, (reference, result)
+
+
+def sweep(folder, ir, expected, error, inject, sources):
     binary = folder / "tracked"
+    profiles = []
     for opt in ("-O0", "-O2"):
         command(ROOT, *CLANG, "-Wno-override-module", opt, "-fsanitize=address", "-DNX_ALLOC_PROFILE",
                 "-include", "scripts/track-alloc.h", "scripts/track-alloc.c", ir,
-                "runtime/naxus_rt.c", "runtime/naxus_list.c", "-o", binary)
+                "runtime/naxus_rt.c", *sources, "-o", binary)
         env = os.environ.copy()
         env.pop("NX_FAIL_AT", None)
         p = command(folder, binary, env=env, error=error)
         assert p.stdout == expected and p.stderr.endswith("remaining=0 live=0\n"), p
+        profiles.append(p.stderr)
         if inject:
             count = int(re.search(r"allocations=(\d+)", p.stderr)[1])
             assert count > 10
@@ -121,6 +133,7 @@ def tracked(folder, sdk, expected, error=None, inject=False):
                 fail = command(folder, binary, env=env, error="OutOfMemoryError")
                 assert fail.stderr.endswith("remaining=0 live=0\n"), (point, fail)
             print(opt, count, "allocation failures rolled back")
+    return profiles
 
 
 def embedded_zero(folder, sdk, target):
@@ -164,7 +177,7 @@ def embedded_zero(folder, sdk, target):
     build(folder, sdk / "bin/naxus", target, expected)
 
 
-def positive(folder, sdk, target):
+def positive(folder, sdk, target, track):
     cli = sdk / "bin/naxus"
     write(folder, target, RECORD, "", LOCAL + """
     row.names.add("first");
@@ -179,7 +192,7 @@ def positive(folder, sdk, target):
     write(folder, target, MIXED, METHODS, BODY)
     build(folder, cli, target, EXPECTED)
     if target == "native":
-        tracked(folder, sdk, EXPECTED, inject=True)
+        track(folder, sdk, EXPECTED, inject=True)
         assert "@naxus_list_string_set(" not in (folder / "probe.ll").read_text()
     write(folder, target, RECORD, """
   make(): Group {
@@ -197,7 +210,7 @@ def positive(folder, sdk, target):
       this.append(item);
       this.make(false);
     }""")
-        tracked(folder, sdk, "")
+        track(folder, sdk, "")
         (folder / "syntax-error.nx").write_text("struct SyntaxError { phase: string; offset: int; }")
         methods = METHODS.replace("xs.add(value);", '''if (value == "前") {
       throw new SyntaxError { phase: "parse", offset: 12 };
@@ -206,16 +219,16 @@ def positive(folder, sdk, target):
         write(folder, target, MIXED, methods, BODY)
         main = folder / "main.nx"
         main.write_text('import { SyntaxError } from "./syntax-error.nx";\n' + main.read_text())
-        tracked(folder, sdk, "", error="unhandled error")
+        track(folder, sdk, "", error="unhandled error")
         write(folder, target, OBJECT, "", '''let xs = new List<string> {};
     xs.add("local");
     let g = new Group { names: xs };
     console.log(g.same().count());''')
         build(folder, cli, target, "1\n")
-        tracked(folder, sdk, "1\n")
+        track(folder, sdk, "1\n")
 
 
-def replacements(folder, sdk, target):
+def replacements(folder, sdk, target, track):
     cli = sdk / "bin/naxus"
     write(folder, target, RECORD, """
   replace(xs: List<string>, old: string): string {
@@ -248,7 +261,7 @@ def replacements(folder, sdk, target):
     expected = "original\nsecond\nsecond\nsecond\n変更\ngrown\nextra\n変更\n"
     build(folder, cli, target, expected)
     if target == "native":
-        tracked(folder, sdk, expected, inject=True)
+        track(folder, sdk, expected, inject=True)
         ir = (folder / "probe.ll").read_text()
         assert "call i32 @naxus_list_string_set(" in ir
         # Only the two arguments whose values cross the nested call
@@ -300,7 +313,7 @@ def diagnose(folder, cli, expected):
     assert all(m == messages[0] for m in messages), messages
 
 
-def service_fields(folder, sdk, js):
+def service_fields(folder, sdk, js, track):
     case = folder / "service"
     shutil.copytree(Path(__file__).parent / "fixtures/composed/service", case)
     catalog = case / "catalog.nx"
@@ -333,7 +346,7 @@ def service_fields(folder, sdk, js):
         diagnose(case, cli, None)
         catalog.write_text(source)
     cli = sdk / "bin/naxus"
-    tracked(case, sdk, "2\n1\n", inject=True)
+    track(case, sdk, "2\n1\n", inject=True)
 
     # The inner request starts with fresh lists. Closing it keeps the
     # outer request's two fields alive and independent until its own exit.
@@ -343,7 +356,7 @@ def service_fields(folder, sdk, js):
                        source.replace("class Catalog", "@Scoped(LocalScope)\nclass Catalog"))
     build(case, cli, "native", "1\n3\n2\n1\n")
     diagnose(case, cli, None)
-    tracked(case, sdk, "1\n3\n2\n1\n", inject=True)
+    track(case, sdk, "1\n3\n2\n1\n", inject=True)
     # Equivalent names on a base and derived class identify one scope.
     (case / "base-catalog.nx").write_text(catalog.read_text().replace("class Catalog", "class BaseCatalog"))
     service = """import { Scoped } from '@naxus/di/scoped';
@@ -360,7 +373,7 @@ class Catalog extends BaseCatalog {}
     diagnose(case, cli, "cannot change inherited DI scope")
 
 
-def composed(folder, sdk, js):
+def composed(folder, sdk, js, track):
     cli = sdk / "bin/naxus"
     js_cli = js / "bin/naxus"
     fixtures = Path(__file__).parent / "fixtures/composed"
@@ -376,7 +389,7 @@ def composed(folder, sdk, js):
         project.write_text(manifest("native"))
         build(case, cli, "native", expected)
         diagnose(case, cli, None)
-        tracked(case, sdk, expected, inject=True)
+        track(case, sdk, expected, inject=True)
         project.write_text(manifest("js"))
         if name == "defaults":
             build(case, js_cli, "js", expected)
@@ -434,7 +447,7 @@ def composed(folder, sdk, js):
     ledger.write_text(declaration)
     for file in (fixtures / "partial").glob("*.nx"):
         shutil.copyfile(file, case / file.name)
-    tracked(case, sdk, "", error="unhandled error")
+    track(case, sdk, "", error="unhandled error")
 
 
 def imported(folder, cli, target):
@@ -532,16 +545,21 @@ def negative(folder, cli, target):
     print(target, n, "invalid programs rejected at check and build")
 
 
-def test(native, js):
+def test(native, js, *, compare_storage=False):
     for target, sdk in (("native", native), ("js", js)):
-        with TemporaryDirectory() as temp:
+        with TemporaryDirectory() as temp, TemporaryDirectory() as work:
             folder = Path(temp).resolve()
+            track = tracked
             if target == "native":
-                service_fields(folder, sdk, js)
-                composed(folder, sdk, js)
+                if compare_storage:
+                    from list_member import tracked_sources
+                    sources = tracked_sources(sdk, Path(work).resolve(), "development")
+                    track = partial(tracked, development=sources)
+                service_fields(folder, sdk, js, track)
+                composed(folder, sdk, js, track)
             embedded_zero(folder, sdk, target)
-            positive(folder, sdk, target)
-            replacements(folder, sdk, target)
+            positive(folder, sdk, target, track)
+            replacements(folder, sdk, target, track)
             bounds(folder, sdk / "bin/naxus", target)
             transfers(folder, sdk / "bin/naxus", target)
             imported(folder, sdk / "bin/naxus", target)
@@ -554,12 +572,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sdk", type=Path)
     parser.add_argument("comparison", type=Path, nargs="?")
+    parser.add_argument("--compare-storage", action="store_true",
+                        help="Repeat allocation and failure checks with the development List methods")
     args = parser.parse_args()
     sdk = args.sdk.resolve()
     if args.comparison:
-        test(sdk, args.comparison.resolve())
+        test(sdk, args.comparison.resolve(), compare_storage=args.compare_storage)
     else:
         with TemporaryDirectory() as temp:
             js = Path(temp).resolve() / "comparison"
             runpy.run_path(str(Path(__file__).with_name("build-comparison.py")))["build"](sdk, js)
-            test(sdk, js)
+            test(sdk, js, compare_storage=args.compare_storage)

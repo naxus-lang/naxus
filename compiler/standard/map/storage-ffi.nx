@@ -1,10 +1,14 @@
-// Only the private comparison member binds these primitives. No handle
+// Only the private Native member binds these primitives. No handle
 // represents an application-visible integer or crosses a package boundary.
 extern "C" function nx_raw_read(base: i64, offset: int): i64;
 extern "C" function nx_raw_write(base: i64, offset: int, value: i64): void;
-extern "C" function nx_raw_zero(region: i64, size: int): i64;
+extern "C" function nx_raw_zero(region: i64, size: i64): i64;
 extern "C" function nx_raw_release(region: i64, address: i64): void;
 extern "C" function nx_raw_duplicate(data: i64, length: i64): i64;
 extern "C" function nx_raw_equal(a: i64, b: i64, size: i64): int;
 extern "C" function nx_raw_drop(callback: i64, address: i64): void;
 extern "C" function nx_raw_clone(callback: i64, address: i64): i64;
+extern "C" function nx_raw_u32(address: i64): i64;
+extern "C" function nx_raw_u16(address: i64): i64;
+extern "C" function nx_raw_u8(address: i64): i64;
+extern "C" function nx_raw_copy(dst: i64, src: i64, length: i64): void;

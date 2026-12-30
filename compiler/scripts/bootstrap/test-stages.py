@@ -53,6 +53,7 @@ def snapshot(work):
     (work / "standard/list").mkdir()
     for name in ("memory-ffi.nx", "raw-memory.c"):
         shutil.copyfile(ROOT / "standard/list" / name, work / "standard/list" / name)
+    shutil.copytree(ROOT / "standard/map", work / "standard/map")
     return sdk
 
 

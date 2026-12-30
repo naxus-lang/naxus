@@ -1,7 +1,8 @@
-// The two payload words contain a text view, a pair of doubles, or one
-// scalar/owned address. No caller knows the offsets within a cell.
+// Short keys point into the allocation just past the cell. Longer keys own a separate copy.
+// Keep low and high adjacent for a borrowed string or a pair of doubles.
 struct MapCell {
   next: i64;
+  stamp: i64;
   key: i64;
   length: i64;
   tag: i64;

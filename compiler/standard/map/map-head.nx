@@ -1,7 +1,10 @@
-// Internal LP64 storage. Handles cross only the private runtime boundary.
+// LP64 handles stay private. The first bucket lives in the header until
+// growth. A separately allocated index is owned even for a region map.
 struct MapHead {
-  first: i64;
   region: i64;
   drop: i64;
   count: i64;
+  buckets: i64;
+  mask: i64;
+  first: i64;
 }

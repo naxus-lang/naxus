@@ -1,6 +1,8 @@
 // Call the existing private ABI without including either map implementation.
 // In particular, a null pointer, a zero scalar and a failed lookup differ.
 #include "abi.h"
+#include <sys/mman.h>
+#include <unistd.h>
 
 static const Text key = {"k", 1}, other = {"z", 1}, empty = {"", 0};
 
@@ -57,8 +59,105 @@ static void values(void *m) {
     assert(!naxus_map_size(m));
 }
 
+// A guard page also catches overreads in uninstrumented module code.
+static void boundary(void *m) {
+    size_t page = getpagesize();
+    char *data = mmap(NULL, page * 2, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    assert(data != MAP_FAILED && !mprotect(data + page, page, PROT_NONE));
+    for (int i = 1; i <= 40; ++i) data[page-i] = (char)(0x80 + i);
+    for (int n = 0; n <= 40; ++n) {
+        Text k = {data + page - n, n};
+        assert(!naxus_map_set_int(m, &k, n));
+        assert(naxus_map_has(m, &k));
+        long long out = -1;
+        assert(naxus_map_take_int(m, &k, &out) && out == n);
+    }
+    assert(!munmap(data, page * 2));
+}
+
+// Each nonempty slice ends at its allocation boundary. In particular,
+// a short key cannot be read as an unaligned word past the last byte.
+static void keys(void *m) {
+    Text zero = {NULL, 0};
+    assert(!naxus_map_set_int(m, &zero, 0) && naxus_map_has(m, &empty));
+    for (unsigned long n = 1; n <= 17; ++n) {
+        char *data = calloc(n + 1, 1);
+        assert(data);
+        Text k = {data + 1, n};
+        assert(!naxus_map_set_int(m, &k, n));
+        memset(data, 'x', n + 1);
+        free(data);
+    }
+    assert(naxus_map_size(m) == 18);
+    char zeros[17] = {0};
+    for (unsigned long n = 0; n <= 17; ++n) {
+        Text k = {zeros, n};
+        long long value = -1;
+        assert(naxus_map_take_int(m, &k, &value) && value == (long long)n);
+    }
+    // Identical ends, length and bucket. Even a long collision chain is
+    // checked by content, survives copy, and permits non-head removals.
+    char bytes[] = "abcd:unchanged.middle.efgh";
+    Text k = {bytes, sizeof bytes - 1};
+    for (int i = 0; i < 65; ++i) {
+        bytes[4] = (char)i;
+        assert(!naxus_map_set_int(m, &k, i));
+    }
+    void *copy = naxus_map_clone(m, NULL);
+    assert(copy && naxus_map_size(copy) == 65);
+    bytes[4] = 88;
+    assert(!naxus_map_has(copy, &k));
+    for (int i = 0; i < 65; ++i) {
+        bytes[4] = (char)((i * 31) % 65);
+        long long value = -1;
+        assert(naxus_map_take_int(m, &k, &value) && value == bytes[4]);
+        assert(!naxus_map_has(m, &k));
+        assert(naxus_map_get_int(copy, &k) == value);
+    }
+    naxus_map_free(copy);
+    assert(!naxus_map_size(m));
+}
+
+// Exercise every allocation of a reindex and of a multi-bucket clone.
+// Check all committed values after a rejected insertion. A successful
+// clone must keep the bytes alive after destruction of the original.
+static void growth_failure(void) {
+    void *m = naxus_map_new();
+    if (!m) return;
+    char bytes[] = "long-key-0";
+    Text k = {bytes, 10};
+    int count = 0;
+    for (; count < 10; ++count) {
+        bytes[9] = '0' + count;
+        if (naxus_map_set_string(m, &k, &k)) {
+            assert(!naxus_map_has(m, &k));
+            break;
+        }
+    }
+    void *copy = count == 10 ? naxus_map_clone(m, NULL) : NULL;
+    assert(naxus_map_size(m) == count);
+    for (int i = 0; i < count; ++i) {
+        bytes[9] = '0' + i;
+        const Text *v = naxus_map_get_string(m, &k);
+        assert(v && v->len == 10 && !memcmp(v->data, bytes, 10));
+    }
+    naxus_map_free(m);
+    if (copy) {
+        assert(naxus_map_size(copy) == count);
+        for (int i = 0; i < count; ++i) {
+            bytes[9] = '0' + i;
+            const Text *v = naxus_map_get_string(copy, &k);
+            assert(v && v->len == 10 && !memcmp(v->data, bytes, 10));
+        }
+        naxus_map_free(copy);
+    }
+}
+
 static void grow(void *m) {
     char b[32];
+    assert(!naxus_map_set_string(m, &key, &other));
+    const Text *borrow = naxus_map_get_string(m, &key);
+    assert(borrow && borrow->len == 1);
     for (int pass = 0; pass < 4; pass++) {
         for (int i = 0; i < 513; i++) {
             Text k = {b, snprintf(b, sizeof b, "item/%d", i)};
@@ -68,8 +167,13 @@ static void grow(void *m) {
             if (pass == 2 && i % 2 == 0) assert(!naxus_map_set_int(m, &k, -i));
             if (pass == 3) assert(naxus_map_try_get_int(m, &k, &value) && value == (i % 2 ? i : -i));
         }
-        assert(naxus_map_size(m) == (pass == 1 ? 256 : 513));
+        assert(naxus_map_size(m) == 1 + (pass == 1 ? 256 : 513));
+        assert(naxus_map_get_string(m, &key) == borrow && borrow->data[0] == 'z');
     }
+    char *value = naxus_map_take_string(m, &key, NULL);
+    assert(value && value[0] == 'z');
+    free(value);
+    assert(naxus_map_size(m) == 513);
 }
 
 static int drops;
@@ -145,15 +249,20 @@ static void failure(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "growth-failure")) { growth_failure(); return 0; }
     if (argc > 1) { failure(); return 0; }
     void *m = naxus_map_new();
     values(m);
+    boundary(m);
+    keys(m);
     grow(m);
     naxus_map_free(m);
     NxRegion *arena = naxus_arena_new(262144);
     assert(arena);
     m = naxus_map_in(arena, NULL);
     values(m);
+    boundary(m);
+    keys(m);
     grow(m);
     naxus_map_free(m);
     naxus_region_close(arena);

@@ -1,13 +1,14 @@
 import { MapCell } from './map-cell.nx';
 import { MapHead } from './map-head.nx';
-import { nx_raw_read, nx_raw_write, nx_raw_zero, nx_raw_release, nx_raw_duplicate, nx_raw_equal, nx_raw_drop, nx_raw_clone } from './storage-ffi.nx';
+import { nx_raw_copy, nx_raw_read, nx_raw_write, nx_raw_zero, nx_raw_release, nx_raw_duplicate, nx_raw_equal, nx_raw_drop, nx_raw_clone, nx_raw_u32, nx_raw_u16, nx_raw_u8 } from './storage-ffi.nx';
 
 // The runtime lends key and value bytes for the duration of a call.
-// Keys, owned text and boxes are independent of the optional entry region.
+// Long keys, owned text and boxes are independent of the optional entry region.
 class MapStore {
   create(region: i64, drop: i64): i64 {
-    let table = nx_raw_zero(region, sizeOf<MapHead>());
+    let table = nx_raw_zero(region, i64(sizeOf<MapHead>()));
     if (table != 0) {
+      nx_raw_write(table, offsetOf<MapHead>("buckets"), table + i64(offsetOf<MapHead>("first")));
       nx_raw_write(table, offsetOf<MapHead>("region"), region);
       nx_raw_write(table, offsetOf<MapHead>("drop"), drop);
     }
@@ -19,19 +20,69 @@ class MapStore {
     return nx_raw_read(table, offsetOf<MapHead>("count"));
   }
 
+  // Both reads are within the borrowed slice, even at a page boundary.
+  // Length and both ends identify every byte up to 8. For longer keys
+  // sample the middle too, then check the full bytes on a match.
+  stamp(key: i64, length: i64): i64 {
+    if (length > 8) {
+      let ends = (nx_raw_u32(key) << 32) | nx_raw_u32(key + length - 4);
+      return ends ^ nx_raw_u32(key + ((length - 4) >> 1));
+    }
+    if (length >= 4) { return (nx_raw_u32(key) << 32) | nx_raw_u32(key + length - 4); }
+    if (length >= 2) { return (nx_raw_u16(key) << 32) | nx_raw_u16(key + length - 2); }
+    if (length == 1) { return nx_raw_u8(key); }
+    return 0;
+  }
+
+  slot(buckets: i64, mask: i64, stamp: i64): i64 {
+    // Mix before masking. Folding bytes by XOR alone makes permutations
+    // of the same suffix fall into a few buckets as the table grows.
+    let word = u64(stamp);
+    let bits = (word ^ (word >> 29)) * u64(11400714819323198485);
+    let index = (bits ^ (bits >> 24)) & u64(mask);
+    return buckets + i64(index) * i64(sizeOf<i64>());
+  }
+
   // A detached cell belongs only to the caller. A read leaves the chain
   // intact, including when the stored payload is zero or empty.
   locate(table: i64, key: i64, length: i64, remove: int): i64 {
     if (table == 0) { return 0; }
-    let link = table + i64(offsetOf<MapHead>("first"));
-    for (let cell = nx_raw_read(link, 0); cell != 0; cell = nx_raw_read(link, 0)) {
-      if (nx_raw_read(cell, offsetOf<MapCell>("length")) == length) {
-        if (nx_raw_equal(key, nx_raw_read(cell, offsetOf<MapCell>("key")), length) != 0) {
-          if (remove != 0) {
-            nx_raw_write(link, 0, nx_raw_read(cell, offsetOf<MapCell>("next")));
-            nx_raw_write(table, offsetOf<MapHead>("count"), this.size(table) - 1);
+    // Until promotion, compare the borrowed bytes directly. Even short
+    // keys have a contiguous view in the tail of the cell.
+    if (remove == 0) {
+      let p = nx_raw_read(table, offsetOf<MapHead>("first"));
+      if (p != 0) {
+        for (; true;) {
+          if (length == nx_raw_read(p, offsetOf<MapCell>("length"))) {
+            if (nx_raw_equal(key, nx_raw_read(p, offsetOf<MapCell>("key")), length) != 0) { return p; }
           }
-          return cell;
+          p = nx_raw_read(p, offsetOf<MapCell>("next"));
+          if (p == 0) { return 0; }
+        }
+      }
+    }
+    if (length < 0) { return 0; }
+    if (length != 0) { if (key == 0) { return 0; } }
+    let mask = nx_raw_read(table, offsetOf<MapHead>("mask"));
+    let link = table + i64(offsetOf<MapHead>("first"));
+    let stamp = this.stamp(key, length);
+    if (mask != 0) {
+      link = this.slot(nx_raw_read(table, offsetOf<MapHead>("buckets")), mask, stamp);
+    }
+    for (let cell = nx_raw_read(link, 0); cell != 0; cell = nx_raw_read(link, 0)) {
+      if (nx_raw_read(cell, offsetOf<MapCell>("stamp")) == stamp) {
+        if (nx_raw_read(cell, offsetOf<MapCell>("length")) == length) {
+          let equal = 1;
+          if (length > 8) {
+            equal = nx_raw_equal(key, nx_raw_read(cell, offsetOf<MapCell>("key")), length);
+          }
+          if (equal != 0) {
+            if (remove != 0) {
+              nx_raw_write(link, 0, nx_raw_read(cell, offsetOf<MapCell>("next")));
+              nx_raw_write(table, offsetOf<MapHead>("count"), this.size(table) - 1);
+            }
+            return cell;
+          }
         }
       }
       link = cell + i64(offsetOf<MapCell>("next"));
@@ -54,38 +105,94 @@ class MapStore {
   }
 
   release(table: i64, cell: i64): void {
-    nx_raw_release(0, nx_raw_read(cell, offsetOf<MapCell>("key")));
+    if (nx_raw_read(cell, offsetOf<MapCell>("length")) > 8) {
+      nx_raw_release(0, nx_raw_read(cell, offsetOf<MapCell>("key")));
+    }
     nx_raw_release(nx_raw_read(table, offsetOf<MapHead>("region")), cell);
   }
 
   destroy(table: i64): int {
     if (table == 0) { return 0; }
-    let cell = nx_raw_read(table, offsetOf<MapHead>("first"));
-    for (; cell != 0;) {
-      let next = nx_raw_read(cell, offsetOf<MapCell>("next"));
-      nx_raw_write(table, offsetOf<MapHead>("first"), next);
-      this.dispose(table, cell);
-      this.release(table, cell);
-      cell = next;
+    let buckets = nx_raw_read(table, offsetOf<MapHead>("buckets"));
+    let mask = nx_raw_read(table, offsetOf<MapHead>("mask"));
+    for (let i = i64(0); i <= mask; i = i + 1) {
+      let slot = buckets + i * i64(sizeOf<i64>());
+      for (let cell = nx_raw_read(slot, 0); cell != 0;) {
+        let next = nx_raw_read(cell, offsetOf<MapCell>("next"));
+        nx_raw_write(slot, 0, next);
+        this.dispose(table, cell);
+        this.release(table, cell);
+        cell = next;
+      }
     }
+    if (mask != 0) { nx_raw_release(0, buckets); }
     nx_raw_release(nx_raw_read(table, offsetOf<MapHead>("region")), table);
     return 0;
   }
 
-  insert(table: i64, key: i64, length: i64): i64 {
-    let region = nx_raw_read(table, offsetOf<MapHead>("region"));
-    let cell = nx_raw_zero(region, sizeOf<MapCell>());
-    if (cell == 0) { return 0; }
-    let bytes = nx_raw_duplicate(key, length);
-    if (bytes == 0) {
-      nx_raw_release(region, cell);
-      return 0;
+  link(slot: i64, cell: i64): void {
+    nx_raw_write(cell, offsetOf<MapCell>("next"), nx_raw_read(slot, 0));
+    nx_raw_write(slot, 0, cell);
+  }
+
+  // Allocate before changing any links. Relink the existing cells so a
+  // borrowed payload stays at the same address through growth.
+  grow(table: i64, mask: i64): boolean {
+    // A doubled array of 8-byte addresses must fit in a signed size.
+    if (mask >= ((i64(9223372036854775807) / i64(sizeOf<i64>())) >> 1)) { return false; }
+    let capacity = (mask + 1) * 2;
+    if (mask == 0) { capacity = 8; }
+    let fresh = nx_raw_zero(0, capacity * i64(sizeOf<i64>()));
+    if (fresh == 0) { return false; }
+    let buckets = nx_raw_read(table, offsetOf<MapHead>("buckets"));
+    for (let i = i64(0); i <= mask; i = i + 1) {
+      let cell = nx_raw_read(buckets + i * i64(sizeOf<i64>()), 0);
+      for (; cell != 0;) {
+        let next = nx_raw_read(cell, offsetOf<MapCell>("next"));
+        this.link(this.slot(fresh, capacity - 1, nx_raw_read(cell, offsetOf<MapCell>("stamp"))), cell);
+        cell = next;
+      }
     }
-    nx_raw_write(cell, offsetOf<MapCell>("key"), bytes);
+    nx_raw_write(table, offsetOf<MapHead>("buckets"), fresh);
+    nx_raw_write(table, offsetOf<MapHead>("mask"), capacity - 1);
+    if (mask != 0) { nx_raw_release(0, buckets); }
+    else { nx_raw_write(table, offsetOf<MapHead>("first"), 0); }
+    return true;
+  }
+
+  insert(table: i64, key: i64, length: i64, stamp: i64): i64 {
+    let region = nx_raw_read(table, offsetOf<MapHead>("region"));
+    let width = i64(sizeOf<MapCell>());
+    if (length <= 8) { width = width + 8; }
+    let cell = nx_raw_zero(region, width);
+    if (cell == 0) { return 0; }
+    if (length > 8) {
+      let bytes = nx_raw_duplicate(key, length);
+      if (bytes == 0) {
+        nx_raw_release(region, cell);
+        return 0;
+      }
+      nx_raw_write(cell, offsetOf<MapCell>("key"), bytes);
+    } else {
+      let bytes = cell + i64(sizeOf<MapCell>());
+      nx_raw_copy(bytes, key, length);
+      nx_raw_write(cell, offsetOf<MapCell>("key"), bytes);
+    }
     nx_raw_write(cell, offsetOf<MapCell>("length"), length);
-    nx_raw_write(cell, offsetOf<MapCell>("next"), nx_raw_read(table, offsetOf<MapHead>("first")));
-    nx_raw_write(table, offsetOf<MapHead>("first"), cell);
-    nx_raw_write(table, offsetOf<MapHead>("count"), this.size(table) + 1);
+    nx_raw_write(cell, offsetOf<MapCell>("stamp"), stamp);
+    let count = this.size(table);
+    let mask = nx_raw_read(table, offsetOf<MapHead>("mask"));
+    if (count >= 4) {
+      if (count > mask) {
+        if (this.grow(table, mask) == false) {
+          this.release(table, cell);
+          return 0;
+        }
+        mask = nx_raw_read(table, offsetOf<MapHead>("mask"));
+      }
+    }
+    this.link(this.slot(nx_raw_read(table, offsetOf<MapHead>("buckets")), mask, stamp), cell);
+    nx_raw_write(table, offsetOf<MapHead>("count"), count + 1);
     return cell;
   }
 
@@ -95,6 +202,8 @@ class MapStore {
     let failure: i64 = 1;
     if (tag == 5) { failure = low; }
     if (table == 0) { return failure; }
+    if (length < 0) { return failure; }
+    if (length != 0) { if (key == 0) { return failure; } }
     let data = low;
     if (tag == 0) {
       data = nx_raw_duplicate(low, high);
@@ -103,7 +212,7 @@ class MapStore {
     let cell = this.locate(table, key, length, 0);
     let result: i64 = 0;
     if (cell == 0) {
-      cell = this.insert(table, key, length);
+      cell = this.insert(table, key, length, this.stamp(key, length));
       if (cell == 0) {
         if (tag == 0) { nx_raw_release(0, data); }
         return failure;
@@ -147,40 +256,44 @@ class MapStore {
     if (table == 0) { return 0; }
     let copy = this.create(0, nx_raw_read(table, offsetOf<MapHead>("drop")));
     if (copy == 0) { return 0; }
-    let cell = nx_raw_read(table, offsetOf<MapHead>("first"));
-    for (; cell != 0; cell = nx_raw_read(cell, offsetOf<MapCell>("next"))) {
-      let key = nx_raw_read(cell, offsetOf<MapCell>("key"));
-      let length = nx_raw_read(cell, offsetOf<MapCell>("length"));
-      let tag = nx_raw_read(cell, offsetOf<MapCell>("tag"));
-      let data = nx_raw_read(cell, offsetOf<MapCell>("low"));
-      let high = nx_raw_read(cell, offsetOf<MapCell>("high"));
-      if (tag == 5) {
-        if (data != 0) {
-          data = nx_raw_clone(clone, data);
-          if (data == 0) { this.destroy(copy); return 0; }
-        }
-      }
-      // The source chain has unique keys. Insert directly, so even the
-      // null-box case can distinguish failure and no second scan is needed.
-      if (tag == 0) {
-        data = nx_raw_duplicate(data, high);
-        if (data == 0) { this.destroy(copy); return 0; }
-      }
-      let target = this.insert(copy, key, length);
-      if (target == 0) {
-        if (tag == 0) { nx_raw_release(0, data); }
+    let buckets = nx_raw_read(table, offsetOf<MapHead>("buckets"));
+    let mask = nx_raw_read(table, offsetOf<MapHead>("mask"));
+    for (let i = i64(0); i <= mask; i = i + 1) {
+      let cell = nx_raw_read(buckets + i * i64(sizeOf<i64>()), 0);
+      for (; cell != 0; cell = nx_raw_read(cell, offsetOf<MapCell>("next"))) {
+        let key = nx_raw_read(cell, offsetOf<MapCell>("key"));
+        let length = nx_raw_read(cell, offsetOf<MapCell>("length"));
+        let tag = nx_raw_read(cell, offsetOf<MapCell>("tag"));
+        let data = nx_raw_read(cell, offsetOf<MapCell>("low"));
+        let high = nx_raw_read(cell, offsetOf<MapCell>("high"));
         if (tag == 5) {
           if (data != 0) {
-            nx_raw_drop(nx_raw_read(copy, offsetOf<MapHead>("drop")), data);
-            nx_raw_release(0, data);
+            data = nx_raw_clone(clone, data);
+            if (data == 0) { this.destroy(copy); return 0; }
           }
         }
-        this.destroy(copy);
-        return 0;
+        // The source chain has unique keys. Insert directly, so even the
+        // null-box case can distinguish failure and no second scan is needed.
+        if (tag == 0) {
+          data = nx_raw_duplicate(data, high);
+          if (data == 0) { this.destroy(copy); return 0; }
+        }
+        let target = this.insert(copy, key, length, nx_raw_read(cell, offsetOf<MapCell>("stamp")));
+        if (target == 0) {
+          if (tag == 0) { nx_raw_release(0, data); }
+          if (tag == 5) {
+            if (data != 0) {
+              nx_raw_drop(nx_raw_read(copy, offsetOf<MapHead>("drop")), data);
+              nx_raw_release(0, data);
+            }
+          }
+          this.destroy(copy);
+          return 0;
+        }
+        nx_raw_write(target, offsetOf<MapCell>("tag"), tag);
+        nx_raw_write(target, offsetOf<MapCell>("low"), data);
+        nx_raw_write(target, offsetOf<MapCell>("high"), high);
       }
-      nx_raw_write(target, offsetOf<MapCell>("tag"), tag);
-      nx_raw_write(target, offsetOf<MapCell>("low"), data);
-      nx_raw_write(target, offsetOf<MapCell>("high"), high);
     }
     return copy;
   }

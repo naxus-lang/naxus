@@ -56,6 +56,10 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
             builder = Path(__file__).with_name("decimal_storage.py").resolve()
             subprocess.run([sys.executable, "-B", builder, sdk, d, compiler, standard], check=True)
             groups["core"] += ("decimal.ll", "json_decimal.c")
+            # Only development archives have a checked compiler and
+            # standard snapshot. Source SDKs keep their standalone C unit.
+            builder = Path(__file__).with_name("map_storage.py").resolve()
+            subprocess.run([sys.executable, "-B", builder, sdk, d, compiler, standard], check=True)
         for level, suffix in ((0, "_debug"), (2, "")):
             for group, units in groups.items():
                 objects = []
@@ -70,6 +74,9 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
                         flags.append("-DNX_JSON_DECIMAL_ONLY")
                     if unit == "decimal.ll":
                         source = Path(d) / "storage.ll"
+                        flags.append("-Wno-override-module")
+                    if compiler is not None and unit == "map.c":
+                        source = Path(d) / "map/map.ll"
                         flags.append("-Wno-override-module")
                     subprocess.run(["/usr/bin/clang", f"-O{level}", *flags, "-c", source, "-o", obj],
                                    check=True)

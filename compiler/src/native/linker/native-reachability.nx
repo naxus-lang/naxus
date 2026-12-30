@@ -55,6 +55,7 @@ class NativeReachability {
       if (values[i].typeName == "decimal") { return true; }
       if (values[i].op == "text:starts_with") { return true; }
       if (values[i].op == "loopRead:text:starts_with") { return true; }
+      if (values[i].typeName.startsWith("Map:")) { return true; }
       if (values[i].op.startsWith("link-source:")) { return true; }
     }
     return false;

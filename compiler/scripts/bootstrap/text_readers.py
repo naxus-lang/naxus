@@ -35,7 +35,8 @@ def check(sdk, work):
     ir = probe.read_text()
     names = borrowed_readers(ir)
     assert {method.split("$")[0] for method in names} == {
-        "StringScalar.read", "StringScalar.replacementWidth", "StringSearch.equal", "StringSearch.ends",
+        "StringScalar.read", "StringScalar.decode", "StringScalar.replacementWidth",
+        "StringSearch.equal", "StringSearch.ends",
         "StringSearch.commonTail", "StringSearch.nonempty",
         "StringSearch.matches", "StringSearch.index", "StringSearch.present", "StringSearch.asciiWindow",
         "StringPositions.advance", "StringPositions.length", "StringPositions.seek", "StringPositions.resume",

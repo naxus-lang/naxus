@@ -181,7 +181,8 @@ def build(sdk, work, *, tracked=True):
         "OwnedSlice.cut", "BorrowedSlice.cut", "BorrowedSlice.mixed", "StringPositions.advance", "StringPositions.sliceSize",
         "StringCursor.count", "StringCursor.offset", "StringCursor.index", "StringCursor.point", "StringCursor.find",
         "StringPositions.resume", "StringPositions.length",
-        "StringPositions.seek", "StringPositions.asciiWidth", "StringPositions.slicePlan", "StringScalar.read",
+        "StringPositions.seek", "StringPositions.asciiWidth", "StringPositions.slicePlan",
+        "StringScalar.read", "StringScalar.decode",
         "StringStorage.asciiPrefix", "StringStorage.asciiBlocks", "StringStorage.asciiGroup",
     }, graph
     while graph:

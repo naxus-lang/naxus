@@ -1,5 +1,6 @@
 import { TextBuffer } from './text-buffer.nx';
 import { TextArena } from './text-arena.nx';
+import { nx_word_clz } from './word-ffi.nx';
 import { nx_alloc_bytes, nx_release_bytes, nx_load_word, nx_store_word,
          nx_store_byte, nx_copy_bytes, nx_zero_bytes, nx_load_byte, nx_equal_bytes } from './memory-ffi.nx';
 
@@ -27,6 +28,45 @@ class StringStorage {
     if (arena == u64(0)) { return false; }
     if (p < this.payload(arena)) { return false; }
     return p - this.payload(arena) < u64(33554432);
+  }
+
+  // Only a live pooled item can be indexed. retire clears the identity
+  // before putting the same address back into the free list.
+  ascii(arena: u64, owner: u64, goal: u64): u64 {
+    if (this.shared(arena, owner) == false) { return u64(0); }
+    let meta = this.metadata(arena);
+    let indexed = meta + u64(offsetOf<TextArena>("indexed"));
+    let cached = meta + u64(offsetOf<TextArena>("ascii"));
+    if (nx_load_word(indexed) != owner) {
+      let data = this.data(owner);
+      let length = this.length(owner);
+      let i = u64(0);
+      let mask: i64 = -9187201950435737472;
+      let words = true;
+      for (; words; ) {
+        words = false;
+        if (length - i >= u64(8)) {
+          if ((nx_load_word(data + i) & u64(mask)) == u64(0)) {
+            i = i + u64(8);
+            words = true;
+          }
+        }
+      }
+      let scanning = true;
+      for (; scanning; ) {
+        scanning = false;
+        if (i < length) {
+          if (nx_load_byte(data + i) < u64(128)) {
+            i = i + u64(1);
+            scanning = true;
+          }
+        }
+      }
+      nx_store_word(indexed, owner);
+      nx_store_word(cached, i);
+    }
+    if (goal <= nx_load_word(cached)) { return u64(1); }
+    return u64(0);
   }
 
   // Only inspect the side table, never bytes preceding a foreign view.
@@ -60,15 +100,29 @@ class StringStorage {
     return nx_load_word(p + u64(offsetOf<TextBuffer>("bytes")));
   }
 
+  // The legacy equality ABI returns a numeric predicate. Missing views
+  // are distinct from empty ones, even when both addresses are null.
+  equal(left: u64, right: u64): double {
+    if (left == u64(0)) { return 0.0; }
+    if (right == u64(0)) { return 0.0; }
+    let count = this.length(left);
+    if (count != this.length(right)) { return 0.0; }
+    if (count == u64(0)) { return 1.0; }
+    let a = this.data(left);
+    let b = this.data(right);
+    if (a == u64(0)) { return 0.0; }
+    if (b == u64(0)) { return 0.0; }
+    if (nx_equal_bytes(a, b, count) != 0) { return 1.0; }
+    return 0.0;
+  }
+
   // A free slot stores the next item in its data word. Each live item
   // has one reference word immediately before its normal view header.
   bin(bytes: u64): int {
     let overhead = u64(sizeOf<TextBuffer>()) + u64(sizeOf<u64>());
-    let index = 5;
-    for (let capacity = u64(32); capacity <= bytes + overhead; capacity = capacity + capacity) {
-      index = index + 1;
-    }
-    return index;
+    // The terminator must fit too, so an exact power of two needs the
+    // next bin. reserve bounds the sum before calling this operation.
+    return 64 - nx_word_clz(bytes + overhead);
   }
 
   reserve(arena: u64, bytes: u64): u64 {

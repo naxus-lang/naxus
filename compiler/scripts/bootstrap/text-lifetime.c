@@ -1,16 +1,21 @@
 // Test the public ownership contract independently of the storage strategy.
 #include "../../runtime/naxus_string.h"
 #include <assert.h>
+#include <stdint.h>
 #include <string.h>
 
 extern NaxusString *naxus_string_dup(const NaxusString *);
+extern double naxus_string_eq(const NaxusString *, const NaxusString *);
+extern long long naxus_string_bytes(const NaxusString *);
 extern NaxusString *naxus_string_char_at(const NaxusString *, long long, size_t *);
 extern NaxusString *naxus_string_substring(const NaxusString *, long long, long long, size_t *);
 extern NaxusString *naxus_string_concat(const NaxusString *, const NaxusString *);
 extern void naxus_string_free(NaxusString *);
 #ifdef __APPLE__
+#include <pthread.h>
 extern void nx_text_scratch_open(void);
 extern void nx_text_scratch_close(void);
+extern long long naxus_string_byte_offset(const NaxusString *, long long, size_t *);
 #endif
 
 static void bytes(const NaxusString *s, const char *expected, size_t n) {
@@ -61,6 +66,14 @@ static void retain(size_t n) {
 }
 
 static void exercise(void) {
+    NaxusString empty = { NULL, 0 }, blank = { "", 0 }, missing = { NULL, 1 };
+    NaxusString a = { "a\0\xff", 3 }, b = { "a\0\x80", 3 }, copy = { "a\0\xff!", 3 };
+    assert(naxus_string_bytes(NULL) == 0 && naxus_string_bytes(&empty) == 0);
+    assert(naxus_string_bytes(&a) == 3 && naxus_string_bytes(&missing) == 1);
+    assert(naxus_string_eq(NULL, NULL) == 0 && naxus_string_eq(NULL, &empty) == 0);
+    assert(naxus_string_eq(&empty, NULL) == 0 && naxus_string_eq(&empty, &blank) == 1);
+    assert(naxus_string_eq(&missing, &missing) == 0 && naxus_string_eq(&a, &empty) == 0);
+    assert(naxus_string_eq(&a, &b) == 0 && naxus_string_eq(&a, &copy) == 1);
     expire();
     retain(0);
     retain(31);
@@ -68,6 +81,40 @@ static void exercise(void) {
     retain(262143);
     retain(262144);
 }
+
+#ifdef __APPLE__
+static void *borrow_on_worker(void *ptr) {
+    // This thread owns a separate arena. It may copy a foreign view but
+    // must never share its counter or close its caller's context.
+    nx_text_scratch_open();
+    const NaxusString *view = ptr;
+    NaxusString *copy = naxus_string_dup(view);
+    assert(copy != view);
+    bytes(copy, view->data, view->len);
+    naxus_string_free(copy);
+    nx_text_scratch_close();
+    return NULL;
+}
+
+static void cached_prefix(void) {
+    char input[256];
+    memset(input, 'a', sizeof input);
+    NaxusString view = {input, sizeof input};
+    NaxusString *ascii = naxus_string_dup(&view);
+    assert(ascii && naxus_string_byte_offset(ascii, 128, NULL) == 128);
+    pthread_t thread;
+    assert(!pthread_create(&thread, NULL, borrow_on_worker, ascii));
+    assert(!pthread_join(thread, NULL));
+    bytes(ascii, input, sizeof input);
+    uintptr_t address = (uintptr_t)ascii;
+    naxus_string_free(ascii);
+    memcpy(input + 7, "𐐀", 4);
+    NaxusString *mixed = naxus_string_dup(&view);
+    assert(mixed && (uintptr_t)mixed == address);
+    assert(naxus_string_byte_offset(mixed, 128, NULL) == 131);
+    naxus_string_free(mixed);
+}
+#endif
 
 int main(void) {
     if (getenv("NX_FAIL_AT")) {
@@ -81,6 +128,7 @@ int main(void) {
     assert(!live);
 #ifdef __APPLE__
     nx_text_scratch_open();
+    cached_prefix();
     exercise();
     exercise();
     nx_text_scratch_close();

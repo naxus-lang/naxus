@@ -186,9 +186,13 @@ def prepare(sdk, work):
 
 
 def self_build(sdk, work):
-    # Build the compiler twice against the alternate core. In the second
-    # generation literal folding itself uses the Naxus implementation.
     trial, _ = prepare(sdk, work)
+    generations(sdk, trial, work, "Naxus prefix")
+
+
+def generations(sdk, trial, work, label, required=()):
+    # Use the second-generation compiler to build itself against the
+    # same trial. Literal folding itself then uses the selected members.
     for mode, _, flags in MODES:
         driver = sdk / "bin/naxus-compiler"
         products = []
@@ -200,14 +204,16 @@ def self_build(sdk, work):
             products.append(dest)
         for name in ("main.ll", "main.o", "naxus"):
             assert (products[0] / name).read_bytes() == (products[1] / name).read_bytes(), (mode, name)
-        assert run(work, "nm", driver).count(" T _" + ABI + "\n") == 1
+        symbols = run(work, "nm", driver)
+        for name in (ABI, *required):
+            assert symbols.count(" T _" + name + "\n") == 1, (mode, name)
         main = work / "main.nx"
         main.write_text(literals())
         output = work / (mode + "-folded")
         run(work, driver, "build", main, trial, output, *flags)
         assert ABI not in (output / "main.ll").read_text()
         assert not run(work, output / "naxus")
-        print(mode, "Naxus prefix self-build and compiler literal parity passed", flush=True)
+        print(mode, label, "self-build and compiler literal parity passed", flush=True)
 
 
 def test(sdk, work, legacy=False):

@@ -80,6 +80,30 @@ static int slices(Cut cut) {
     return 0;
 }
 
+static void capacities(void) {
+    void *arena = text_open();
+    assert(arena);
+    const size_t overhead = sizeof(NaxusString) + sizeof(size_t);
+    for (size_t cap = 32; cap <= 262144; cap *= 2) {
+        const size_t n = cap - overhead - 1;
+        NaxusString *last = text_create(arena, n);
+        assert(last && last->len == n && !last->data[n]);
+        memset((void *)last->data, 'x', n);
+        NaxusString *next = text_create(arena, n + 1);
+        assert(next && next != last && next->len == n + 1 && !next->data[n + 1]);
+        memset((void *)next->data, 'y', n + 1);
+        assert(last->data[n - 1] == 'x' && !last->data[n]);
+        uintptr_t saved = (uintptr_t)last;
+        text_release(arena, last);
+        text_release(arena, next);
+        NaxusString *reused = text_create(arena, n);
+        assert((uintptr_t)reused == saved);
+        text_release(arena, reused);
+    }
+    text_close(arena);
+    assert(!live);
+}
+
 static void boundaries(Cut cut) {
     char data[8196];
     memset(data, 'a', sizeof data);
@@ -109,6 +133,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "slice")) return slices(text_cut);
     if (argc == 2 && !strcmp(argv[1], "borrowed")) return slices(text_borrowed_cut);
     if (argc == 2 && !strcmp(argv[1], "bounds")) {
+        capacities();
         boundaries(text_cut);
         boundaries(text_borrowed_cut);
         return 0;

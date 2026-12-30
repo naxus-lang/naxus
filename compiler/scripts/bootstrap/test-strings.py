@@ -219,6 +219,9 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable assertions")
     sdk = Path(sys.argv[1]).resolve()
+    # Run the driver, editor and compiler from the same explicit SDK, even
+    # when the invoking shell already points at a normal development SDK.
+    os.environ["NAXUS_SDK"] = str(sdk)
     with TemporaryDirectory() as tmp:
         for target in ("native", "js"):
             verify(sdk / "bin/naxus", Path(tmp).resolve() / target, target)

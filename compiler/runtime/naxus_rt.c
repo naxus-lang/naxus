@@ -18,6 +18,35 @@ extern int nx_text_matches_at(const NaxusString *, size_t, const NaxusString *);
 #include "naxus_console.c"
 #endif
 
+#ifdef NX_SPLIT_TEXT
+// Isolated development archive. The runtime owns only the thread-local
+// context slot. The checked storage unit chooses the layout and lifetimes.
+extern void *text_open(void);
+extern void text_close(void *);
+extern NaxusString *text_create(void *, size_t);
+extern NaxusString *text_duplicate(void *, const NaxusString *);
+extern void text_release(void *, NaxusString *);
+extern NaxusString *text_join(void *, const NaxusString *, const NaxusString *);
+extern uint64_t text_ascii(void *, const NaxusString *, size_t);
+
+static _Thread_local void *scratch;
+void nx_text_scratch_open(void) {
+    if (!scratch) scratch = text_open();
+}
+void nx_text_scratch_close(void) {
+    text_close(scratch);
+    scratch = NULL;
+}
+static NaxusString *allocate_string(size_t len) {
+    return text_create(scratch, len);
+}
+NaxusString *naxus_string_dup(const NaxusString *s) {
+    return text_duplicate(scratch, s);
+}
+void naxus_string_free(NaxusString *s) {
+    text_release(scratch, s);
+}
+#else
 #ifdef __APPLE__
 // Only the single-threaded compiler CLI opts in. Its workers are processes.
 // Views and ordinary owned strings never carry a reference count. Keep
@@ -112,6 +141,7 @@ static NaxusString *allocate_string(size_t len) {
     out->len = len;
     return out;
 }
+#endif
 
 static NaxusString *copy_string(const char *data, size_t len) {
     NaxusString *out = allocate_string(len);
@@ -133,6 +163,7 @@ NaxusString *naxus_string_from_owned_cstr(char *s) {
     return out;
 }
 
+#ifndef NX_SPLIT_TEXT
 NaxusString *naxus_string_dup(const NaxusString *s) {
     if (s == NULL) return NULL;
 #ifdef __APPLE__
@@ -195,7 +226,9 @@ void naxus_string_free(NaxusString *s) {
 #endif
     free(s);
 }
+#endif
 
+#ifndef NX_SPLIT_TEXT
 double naxus_string_eq(const NaxusString *a, const NaxusString *b) {
     if (a == NULL || b == NULL) {
         return 0.0;
@@ -211,6 +244,7 @@ double naxus_string_eq(const NaxusString *a, const NaxusString *b) {
     }
     return memcmp(a->data, b->data, a->len) == 0 ? 1.0 : 0.0;
 }
+#endif
 
 // Three words of caller storage: cached length + 1, scalar index, byte offset.
 // Invalid input consumes one byte and yields the replacement character.
@@ -251,9 +285,11 @@ int naxus_valid_utf8(const char *data, size_t len) {
     return 1;
 }
 
+#ifndef NX_SPLIT_TEXT
 long long naxus_string_bytes(const NaxusString *s) {
     return s ? (long long)s->len : 0;
 }
+#endif
 
 long long naxus_string_length(const NaxusString *s, size_t *cursor) {
     if (!s) return 0;
@@ -289,7 +325,9 @@ unsigned nx_text_next_scalar(const NaxusString *s, size_t *offset) {
 static long long seek_boundary(const NaxusString *s, long long target, int bytes, size_t *cursor) {
     if (!s || target < 0 || (size_t)target > s->len) return -1;
     size_t i = 0, off = 0, goal = (size_t)target;
-#ifdef __APPLE__
+#ifdef NX_SPLIT_TEXT
+    if (!cursor && goal >= 128 && text_ascii(scratch, s, goal)) return target;
+#elif defined(__APPLE__)
     // Method fields have no local cursor. Remember one immutable source
     // buffer's ASCII prefix only until its last reference is released.
     if (!cursor && goal >= 128 && shared_text(s)) {
@@ -447,6 +485,9 @@ long long naxus_string_index_of(const NaxusString *s, const NaxusString *needle)
 }
 
 NaxusString *naxus_string_concat(const NaxusString *a, const NaxusString *b) {
+#ifdef NX_SPLIT_TEXT
+    return text_join(scratch, a, b);
+#else
     size_t n = a ? a->len : 0, m = b ? b->len : 0;
     if (n > (size_t)-1 - m) return NULL;
     NX_STRING_COUNT(concats, 1);
@@ -457,6 +498,7 @@ NaxusString *naxus_string_concat(const NaxusString *a, const NaxusString *b) {
     if (n) memcpy(buf, a->data, n);
     if (m) memcpy(buf + n, b->data, m);
     return out;
+#endif
 }
 
 #ifndef NX_CORE_ONLY

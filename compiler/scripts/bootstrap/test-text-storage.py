@@ -10,9 +10,12 @@ from tempfile import TemporaryDirectory
 from list_member import CC, ROOT, SOURCE as MEMORY, bridge, lowering
 
 EXPORTS = {
+    "naxus_string_eq": ("dpp", "equal"),
+    "naxus_string_bytes": ("wp", "length"),
     "text_open": ("p", "open"),
     "text_close": ("vp", "close"),
     "text_create": ("ppw", "create"),
+    "text_ascii": ("wppw", "ascii"),
     "text_duplicate": ("ppp", "duplicate"),
     "text_join": ("pppp", "join"),
     "text_take": ("pp", "take"),
@@ -55,6 +58,17 @@ def bind_readers(ir):
 }}"""
         ir = ir.replace(declaration, adapter)
     return ir
+
+
+def bind_word(ir):
+    declaration = "declare i32 @nx_word_clz(i64)"
+    assert ir.count(declaration) == 1
+    return ir.replace(declaration, """declare i64 @llvm.ctlz.i64(i64, i1 immarg)
+define i32 @nx_word_clz(i64 %word) alwaysinline {
+  %count = call i64 @llvm.ctlz.i64(i64 %word, i1 false)
+  %result = trunc i64 %count to i32
+  ret i32 %result
+}""")
 
 
 def bind_owners(ir):
@@ -103,7 +117,7 @@ def build(sdk, work, *, tracked=True):
     methods = re.findall(r"define internal \w+ @((?:BorrowedSlice|OwnedSlice|StringStorage|StringScalar|StringPositions)\.[^(]+)\((.*?)(?=define |$)", ir, re.S)
     allowed = {"nx_load_word", "nx_store_word", "nx_store_byte", "nx_alloc_bytes",
                "nx_release_bytes", "nx_copy_bytes", "nx_zero_bytes", "nx_equal_bytes",
-               "nx_load_byte", "nx_text_byte", "nx_text_size", "nx_text_word", "llvm.trap"}
+               "nx_load_byte", "nx_text_byte", "nx_text_size", "nx_text_word", "nx_word_clz", "llvm.trap"}
     graph = {}
     for name, body in methods:
         calls = re.findall(r"call [^ ]+ @([^ (]+)\(", body)
@@ -120,12 +134,12 @@ def build(sdk, work, *, tracked=True):
         else:
             graph[name] = set(calls) - allowed
     assert {name.split("$")[0] for name in graph} == {
-        "StringStorage.data", "StringStorage.length", "StringStorage.create", "StringStorage.copy",
+        "StringStorage.data", "StringStorage.length", "StringStorage.equal", "StringStorage.create", "StringStorage.copy",
         "StringStorage.duplicate", "StringStorage.join", "StringStorage.take", "StringStorage.release",
         "StringStorage.open", "StringStorage.close", "StringStorage.payload", "StringStorage.shared",
         "StringStorage.largeSlot", "StringStorage.retain", "StringStorage.decrement",
         "StringStorage.bin", "StringStorage.reserve", "StringStorage.shortCopy", "StringStorage.retire",
-        "StringStorage.bins", "StringStorage.small", "StringStorage.metadata",
+        "StringStorage.bins", "StringStorage.small", "StringStorage.metadata", "StringStorage.ascii",
         "OwnedSlice.cut", "BorrowedSlice.cut", "StringPositions.advance", "StringPositions.sliceSize",
         "StringPositions.seek", "StringScalar.read",
     }, graph
@@ -144,13 +158,17 @@ def build(sdk, work, *, tracked=True):
                     MEMORY / "raw-memory.c", "-o", raw], check=True)
     target = [line for line in raw.read_text().splitlines() if line.startswith("target ")]
     assert len(target) == 2 and "target datalayout" not in ir and "target triple" not in ir
-    module.write_text("\n".join([*target, bind_readers(bind_owners(ir)), *wrappers, SLICE]))
+    module.write_text("\n".join([*target, bind_word(bind_readers(bind_owners(ir))), *wrappers, SLICE]))
     subprocess.run(["llvm-link", raw, module, "-o", linked], check=True)
     public = set(EXPORTS) | {"text_cut", "text_borrowed_cut"}
     subprocess.run(["opt", *lowering(public), "-S", linked, "-o", result], check=True)
     code = result.read_text()
-    assert "@main(" not in code and "@naxus_" not in code and "@nx_view_" not in code
-    assert set(re.findall(r"^define [^@]*@(text_\w+)\(", code, re.M)) == public
+    assert "@main(" not in code and "@nx_view_" not in code
+    # Only these two public ABI definitions are permitted. No declarations
+    # or calls into the runtime may survive, including calls to these names.
+    assert sorted(re.findall(r"@naxus_\w+", code)) == ["@naxus_string_bytes", "@naxus_string_eq"]
+    assert "@nx_word_clz(" not in code and re.search(r"\bcall [^@\n]*@llvm\.ctlz\.i64\(", code)
+    assert set(re.findall(r"^define [^@]*@((?:text_|naxus_)\w+)\(", code, re.M)) == public
     assert not re.search(r"call [^ ]+ @text_", code)
     if tracked:
         code = re.sub(r"^(define [^\n]*?) \{$", r"\1 sanitize_address {", code, flags=re.M)
@@ -183,10 +201,62 @@ def check(sdk, work):
                 if not at:
                     print(opt, "isolated text storage", *args, p.stderr.strip())
             print(opt, count, "allocation failures unwound")
+        # Repeat the public lifetime contract with the Naxus storage unit
+        # backing the runtime's ordinary entries and thread-local context.
+        runtime = work / ("thread" + opt)
+        subprocess.run([CC, opt, "-Wno-override-module", "-fsanitize=address,undefined",
+                        "-fno-sanitize-recover=all", "-DNX_ALLOC_PROFILE", "-DNX_SPLIT_TEXT",
+                        "-include", "scripts/track-alloc.h", "scripts/track-alloc.c",
+                        "scripts/bootstrap/text-lifetime.c", ROOT / "runtime/naxus_rt.c", unit, "-o", runtime],
+                       cwd=ROOT, check=True)
+        for at in (0, 1):
+            trial = {**env, "NX_FAIL_AT": "1"} if at else env
+            p = subprocess.run([runtime], cwd=work, env=trial, capture_output=True, text=True, timeout=15)
+            assert p.returncode == 0 and not p.stdout and p.stderr.endswith("remaining=0 live=0\n"), p
+            if at:
+                assert "allocations=0 bytes=0 peak=0" in p.stderr
+            else:
+                print(opt, "thread-local Naxus storage", p.stderr.strip())
+
+
+def storage_sdk(sdk, work):
+    """Replace only the runtime member in a fresh copy of the development SDK."""
+    trial = work / "trial"
+    shutil.copytree(sdk, trial)
+    unit = build(sdk, work, tracked=False)
+    # Remove the test-only slice entries and their readers before linking.
+    public = set(EXPORTS) - {"text_take"}
+    slim = work / "storage.ll"
+    subprocess.run(["opt", "-passes=internalize,globaldce,verify",
+                    "-internalize-public-api-list=" + ",".join(sorted(public)),
+                    "-S", unit, "-o", slim], check=True)
+    assert set(re.findall(r"^define [^@]*@((?:text_|naxus_)\w+)\(", slim.read_text(), re.M)) == public
+    for suffix, opt in (("_debug", "-O0"), ("", "-O2")):
+        archive = trial / "lib" / f"libnaxus_core{suffix}.a"
+        table = subprocess.check_output(["/usr/bin/ar", "t", archive], text=True).splitlines()
+        assert table.count("rt_native.o") == 1 and "text-storage.o" not in table
+        flags = ["-DNX_SPLIT_DECIMAL"] if "decimal.o" in table else []
+        runtime = work / "rt_native.o"
+        storage = work / "text-storage.o"
+        subprocess.run([CC, opt, "-DNX_SPLIT_TEXT", *flags, "-c", trial / "runtime/naxus_rt_native.c",
+                        "-o", runtime], check=True)
+        subprocess.run([CC, opt, "-Wno-override-module", "-c", slim, "-o", storage], check=True)
+        subprocess.run(["/usr/bin/ar", "rcs", archive, runtime, storage], check=True)
+        symbols = subprocess.check_output(["nm", "-g", archive], text=True)
+        for name in (*public, "naxus_string_dup", "naxus_string_free", "naxus_string_concat"):
+            assert symbols.count(" T _" + name + "\n") == 1, name
+        assert "_text_borrowed_cut" not in symbols and "_text_cut\n" not in symbols
+    return trial
 
 
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable assertions")
     with TemporaryDirectory() as tmp:
-        check(Path(sys.argv[1]).resolve(), Path(tmp).resolve())
+        sdk, work = Path(sys.argv[1]).resolve(), Path(tmp).resolve()
+        if "--self-build" in sys.argv:
+            from prefix import generations
+            generations(sdk, storage_sdk(sdk, work), work, "Naxus text storage",
+                        ("text_create", "text_duplicate", "text_join", "text_release", "text_ascii"))
+        else:
+            check(sdk, work)

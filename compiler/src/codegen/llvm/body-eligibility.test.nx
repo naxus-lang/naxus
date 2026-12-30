@@ -34,6 +34,28 @@ class BodyEligibilityTest {
     Expect.equal(this.eligibility.borrowedText(values, 1), false);
   }
 
+  @Test("a condition reads the numeric equality result without keeping the string")
+  equalityCondition() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "parameter", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "local", typeName: "string", left: 0, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "load", typeName: "string", left: 1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "same", typeName: "double", left: 2, right: 2, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "truth", typeName: "boolean", left: 3, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "return", typeName: "boolean", left: 4, right: -1, binary: BinaryOp.None });
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+    values.add(new CheckedValue { op: "finish", typeName: "boolean", left: 0, right: -1, binary: BinaryOp.None });
+    Expect.equal(this.eligibility.borrowedText(values, 1), true);
+    values[3] = new CheckedValue { op: "different", typeName: "double", left: 2, right: 2, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), true);
+    values[5] = new CheckedValue { op: "store", typeName: "void", left: 1, right: 2, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+    values[5] = new CheckedValue { op: "invoke:App.change", typeName: "void", left: -1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+    values[5] = new CheckedValue { op: "address", typeName: "int", left: 1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+  }
+
   @Test("scalar counters do not transfer borrowed input ownership")
   scalarCounter() {
     let values = new List<CheckedValue> {};

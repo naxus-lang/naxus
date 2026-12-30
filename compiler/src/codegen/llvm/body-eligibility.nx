@@ -98,6 +98,12 @@ class BodyEligibility {
     if (op == "text:ends_with") { return true; }
     if (op == "text:index_of") { return true; }
     if (op == "text:bytes") { return true; }
+    return this.textComparison(op);
+  }
+
+  textComparison(op: string): boolean {
+    if (op == "same") { return true; }
+    if (op == "different") { return true; }
     return false;
   }
 
@@ -129,6 +135,12 @@ class BodyEligibility {
       return false;
     }
     if (v.op == "text:code_point_at") { return true; }
+    // The equality ABI returns a number. An if condition consumes it
+    // through a separate truth conversion without retaining either input.
+    if (v.op == "truth") {
+      if (v.left < 0) { return false; }
+      return this.textComparison(values[v.left].op);
+    }
     if (v.op == "native:nx_text_byte") { return true; }
     if (v.op == "binary") { return true; }
     if (v.op == "if") { return true; }

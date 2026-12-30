@@ -154,6 +154,13 @@ def query_parameters(execute, cli, work, target):
   suffix(a: string, b: string): boolean { return a.endsWith(b); }
   has(a: string, b: string): boolean { return a.contains(b); }
   size(a: string): int { return a.byteLength(); }
+  same(a: string, b: string): boolean { if (a == b) { return true; } return false; }
+  different(a: string, b: string): boolean { if (a != b) { return true; } return false; }
+  replace(a: string, b: string): boolean {
+    if (a != b) { a = b; }
+    if (a == b) { return true; }
+    return false;
+  }
   change(a: string, b: string): int {
     let first = a.indexOf(b);
     a = b;
@@ -166,22 +173,27 @@ def query_parameters(execute, cli, work, target):
     if (this.suffix(s, "日")) { console.log(3); }
     if (this.has(s, "")) { console.log(4); }
     console.log(this.size(s));
+    if (this.same(s, "𐐀日A日")) { console.log(5); }
+    if (this.different(s, "𐐀日A月")) { console.log(6); }
+    if (this.replace(s, "日")) { console.log(7); }
     console.log(this.change(s, "日"));
     console.log(s);
     return 0.0;
   }
-}""", "1\n2\n3\n4\n11\n4\n𐐀日A日\n")
+}""", "1\n2\n3\n4\n11\n5\n6\n7\n4\n𐐀日A日\n")
     if target == "native":
         path = work / "queries.ll"
         run(work, cli, "compile", "main.nx", "-o", path)
         ir = path.read_text()
         for method, symbol in (("first", "index_of"), ("prefix", "starts_with"),
                                ("suffix", "ends_with"), ("has", "index_of"),
-                               ("size", "bytes"), ("change", "index_of")):
+                               ("size", "bytes"), ("change", "index_of"),
+                               ("same", "eq"), ("different", "eq"), ("replace", "eq")):
             body = ir.split(" @App." + method + "$", 1)[1].split("}", 1)[0]
-            assert "call i64 @naxus_string_" + symbol + "(" in body, method
+            kind = "double" if symbol == "eq" else "i64"
+            assert f"call {kind} @naxus_string_{symbol}(" in body, method
             for name in ("naxus_string_dup", "naxus_string_free", "nx.text.replace"):
-                assert ("@" + name + "(" in body) == (method == "change"), (method, name)
+                assert ("@" + name + "(" in body) == (method in ("change", "replace")), (method, name)
 
 
 def run(work, *args, status=0, env=None):

@@ -162,6 +162,52 @@ static void *duplicate(void *item) {
     return box(*(int *)item);
 }
 
+// Move an exactly full buffer. Cover both sides of the small byte copies,
+// including the same byte count obtained from different element counts.
+static void relocate(void) {
+    static const size_t widths[] = {1, 2, 3, 4, 5, 7, 8, 9, 12, 16, 32, 64};
+    unsigned char data[64];
+    for (size_t k = 0; k < sizeof(widths) / sizeof(*widths); ++k) {
+        size_t width = widths[k], align = width & -width;
+        for (size_t count = 0; count <= 9; ++count) {
+            void *p = naxus_list_ptr_in(NULL, count, width, align);
+            assert(p);
+            for (size_t i = 0; i < count; ++i) {
+                for (size_t j = 0; j < width; ++j) data[j] = 13 * i + j;
+                assert(naxus_list_value_push(p, data, width, align));
+            }
+            Rows before = header(p);
+            assert(naxus_list_ptr_reserve(p, count, width, align) == 1);
+            assert(naxus_list_ptr_reserve(p, count + 1, width, align * 2) == -1);
+            if (width > 1) assert(naxus_list_ptr_reserve(p, SIZE_MAX / width + 1, width, align) == -1);
+            assert(header(p).data == before.data && header(p).capacity == count);
+            assert(naxus_list_ptr_reserve(p, count + 1, width, align) == 1);
+            Rows after = header(p);
+            assert(after.length == count && after.capacity == count + 1);
+            assert(after.stride == width && after.alignment == align);
+            assert(after.data && (uintptr_t)after.data % align == 0);
+            for (size_t i = 0; i < count; ++i) {
+                unsigned char *row = naxus_list_ptr_get(p, i);
+                for (size_t j = 0; j < width; ++j) assert(row[j] == 13 * i + j);
+            }
+            naxus_list_ptr_free(p, NULL);
+        }
+    }
+    assert(!naxus_list_ptr_try_push(NULL, NULL));
+    for (size_t count = 1; count <= 17; ++count) {
+        void *p = naxus_list_ptr_in(NULL, count, 0, 0);
+        void *owned[18];
+        for (size_t i = 0; i <= count; ++i) {
+            owned[i] = box((int)i + 1);
+            assert(naxus_list_ptr_try_push(p, owned[i]));
+            assert(header(p).length == i + 1);
+            assert(header(p).capacity == (i < count ? count : count * 2));
+            for (size_t j = 0; j <= i; ++j) assert(naxus_list_ptr_get(p, j) == owned[j]);
+        }
+        naxus_list_ptr_free(p, NULL);
+    }
+}
+
 static void boxed(void) {
     void *p = naxus_list_ptr_in(NULL, 1, 0, 0);
     void *first = box(1);
@@ -411,6 +457,27 @@ static void failures(void) {
     }
     assert(header(boxes).capacity == 19 && naxus_list_ptr_len(boxes) == 2);
     assert(header(boxes).stride == 0 && naxus_list_ptr_get(boxes, 0) == borrow);
+    // Exercise transfer directly, without the copy made by value_push.
+    // A failed growth must leave the incoming allocation with its caller.
+    naxus_list_ptr_free(boxes, NULL);
+    boxes = naxus_list_ptr_in(NULL, 1, 0, 0);
+    if (!boxes) goto cleanup;
+    for (size_t i = 0; i < 2; ++i) {
+        uint64_t *row = malloc(sizeof(*row));
+        if (!row) goto cleanup;
+        *row = value + i;
+        if (!naxus_list_ptr_try_push(boxes, row)) {
+            assert(i == 1 && *row == value + 1);
+            assert(header(boxes).capacity == 1 && naxus_list_ptr_len(boxes) == 1);
+            assert(naxus_list_ptr_get(boxes, 0) == borrow && *(uint64_t *)borrow == value);
+            free(row);
+            goto cleanup;
+        }
+        assert(naxus_list_ptr_get(boxes, i) == row);
+        if (!i) borrow = row;
+    }
+    assert(header(boxes).capacity == 2 && naxus_list_ptr_len(boxes) == 2);
+    assert(naxus_list_ptr_get(boxes, 0) == borrow);
     assert(!getenv("NX_FAIL_AT"));
 cleanup:
     naxus_list_ptr_free(boxes, NULL);
@@ -421,6 +488,7 @@ cleanup:
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "scan")) {
         scan();
+        relocate();
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "inject")) {

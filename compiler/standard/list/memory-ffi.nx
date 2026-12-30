@@ -18,3 +18,5 @@ extern "C" function nx_owned_string(address: u64): u64;
 extern "C" function nx_invoke_drop(callback: u64, item: u64): void;
 extern "C" function nx_invoke_clone(callback: u64, item: u64): u64;
 extern "C" function nx_abort(): void;
+extern "C" function nx_load_word_at(base: u64, offset: u64): u64;
+extern "C" function nx_store_word_at(base: u64, offset: u64, value: u64): void;

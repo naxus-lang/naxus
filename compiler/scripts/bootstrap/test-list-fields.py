@@ -1,7 +1,9 @@
 """Check object and nested record ownership through the SDK backends."""
+import argparse
 import os
 from pathlib import Path
 import re
+import runpy
 import signal
 import shutil
 import subprocess
@@ -55,15 +57,24 @@ BODY = """
 EXPECTED = "表題\n42\n前\n後\n日本語\n2\n"
 
 
+def manifest(target):
+    assert target in ("native", "js")
+    text = 'name="probe"\nversion="1"\ntype="application"\nentry="main.nx"\n'
+    return text if target == "native" else text + 'target="js"\n'
+
+
 def write(folder, target, record, methods, body):
-    (folder / "naxus.toml").write_text('name="probe"\nversion="1"\ntype="application"\n'
-                                       f'entry="main.nx"\ntarget="{target}"\n')
+    (folder / "naxus.toml").write_text(manifest(target))
     (folder / "group.nx").write_text(record)
     (folder / "main.nx").write_text('import { Group } from "./group.nx";\n'
                                     f'class App {{\n{methods}\n  run() {{ {body}\n    return 0.0; }}\n}}\n')
 
 
 def command(cwd, *args, error=None, env=None):
+    if isinstance(args[0], Path) and args[0].name == "naxus":
+        # The shell may have another SDK selected, including the Native SDK
+        # when this particular case is using the private JS driver.
+        env = {**(os.environ if env is None else env), "NAXUS_SDK": str(args[0].parent.parent)}
     p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=60, env=env)
     if error is None:
         assert p.returncode == 0, p
@@ -191,16 +202,14 @@ def diagnose(folder, cli, expected):
     assert all(m == messages[0] for m in messages), messages
 
 
-def service_fields(folder, sdk):
-    cli = sdk / "bin/naxus"
+def service_fields(folder, sdk, js):
     case = folder / "service"
     shutil.copytree(Path(__file__).parent / "fixtures/composed/service", case)
-    manifest = case / "naxus.toml"
     catalog = case / "catalog.nx"
     source = catalog.read_text()
-    for target in ("js", "native"):
-        manifest.write_text('name="probe"\nversion="1"\ntype="application"\n'
-                            f'entry="main.nx"\ntarget="{target}"\n')
+    for target, driver in (("js", js), ("native", sdk)):
+        cli = driver / "bin/naxus"
+        (case / "naxus.toml").write_text(manifest(target))
         build(case, cli, target, "2\n1\n")
         diagnose(case, cli, None)
         for initializer, reason in [
@@ -225,6 +234,7 @@ def service_fields(folder, sdk):
         build(case, cli, target, "2\n1\n")
         diagnose(case, cli, None)
         catalog.write_text(source)
+    cli = sdk / "bin/naxus"
     tracked(case, sdk, "2\n1\n", inject=True)
 
     # The inner request starts with fresh lists. Closing it keeps the
@@ -252,8 +262,9 @@ class Catalog extends BaseCatalog {}
     diagnose(case, cli, "cannot change inherited DI scope")
 
 
-def composed(folder, sdk):
+def composed(folder, sdk, js):
     cli = sdk / "bin/naxus"
+    js_cli = js / "bin/naxus"
     fixtures = Path(__file__).parent / "fixtures/composed"
     for name, expected in [
         ("counter", "記録二先\n1\n1\n先\n記録A一\n2\n2\n一\nC初\n4\n"),
@@ -263,21 +274,19 @@ def composed(folder, sdk):
     ]:
         case = folder / name
         shutil.copytree(fixtures / name, case)
-        (case / "naxus.toml").write_text('name="probe"\nversion="1"\ntype="application"\n'
-                                         'entry="main.nx"\ntarget="native"\n')
+        project = case / "naxus.toml"
+        project.write_text(manifest("native"))
         build(case, cli, "native", expected)
         diagnose(case, cli, None)
         tracked(case, sdk, expected, inject=True)
-        manifest = case / "naxus.toml"
-        native = manifest.read_text()
-        manifest.write_text(native.replace('target="native"', 'target="js"'))
+        project.write_text(manifest("js"))
         if name == "defaults":
-            build(case, cli, "js", expected)
-            diagnose(case, cli, None)
+            build(case, js_cli, "js", expected)
+            diagnose(case, js_cli, None)
         else:
             for action in ("check", "build"):
-                command(case, cli, action, error="NX2603")
-        manifest.write_text(native)
+                command(case, js_cli, action, error="NX2603")
+        project.write_text(manifest("native"))
 
     case = folder / "defaults"
     settings = case / "settings.nx"
@@ -425,16 +434,32 @@ def negative(folder, cli, target):
     print(target, n, "invalid programs rejected at check and build")
 
 
-if __name__ == "__main__":
-    sdk = Path(sys.argv[1]).resolve()
-    for target in ("native", "js"):
+def test(native, js):
+    for target, sdk in (("native", native), ("js", js)):
         with TemporaryDirectory() as temp:
             folder = Path(temp).resolve()
             if target == "native":
-                service_fields(folder, sdk)
-                composed(folder, sdk)
+                service_fields(folder, sdk, js)
+                composed(folder, sdk, js)
             positive(folder, sdk, target)
             bounds(folder, sdk / "bin/naxus", target)
             transfers(folder, sdk / "bin/naxus", target)
             imported(folder, sdk / "bin/naxus", target)
             negative(folder, sdk / "bin/naxus", target)
+
+
+if __name__ == "__main__":
+    # Only the private comparison SDK accepts a standalone JS application.
+    # Exercise the actual Native driver, including its normal manifest.
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sdk", type=Path)
+    parser.add_argument("comparison", type=Path, nargs="?")
+    args = parser.parse_args()
+    sdk = args.sdk.resolve()
+    if args.comparison:
+        test(sdk, args.comparison.resolve())
+    else:
+        with TemporaryDirectory() as temp:
+            js = Path(temp).resolve() / "comparison"
+            runpy.run_path(str(Path(__file__).with_name("build-comparison.py")))["build"](sdk, js)
+            test(sdk, js)

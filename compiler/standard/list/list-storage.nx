@@ -1,5 +1,6 @@
 import { ListBuffer } from './list-buffer.nx';
-import { nx_load_word, nx_store_word, nx_load_byte, nx_store_byte, nx_float_value, nx_zero_bytes,
+import { nx_load_word, nx_store_word, nx_load_word_at, nx_store_word_at,
+  nx_load_byte, nx_store_byte, nx_float_value, nx_zero_bytes,
   nx_alloc_bytes, nx_realloc_bytes, nx_release_bytes, nx_copy_bytes, nx_move_bytes,
   nx_equal_bytes, nx_cstring_length, nx_empty_cstring, nx_owned_string,
   nx_invoke_drop, nx_invoke_clone, nx_abort } from './memory-ffi.nx';
@@ -163,8 +164,14 @@ class ListStorage {
 
   ptrPush(p: u64, row: u64): int {
     if (p == u64(0)) { return 0; }
-    if (this.stride(p) != u64(0)) { return 0; }
-    return this.wordPush(p, row);
+    if (nx_load_word_at(p, u64(offsetOf<ListBuffer>("stride"))) != u64(0)) { return 0; }
+    let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
+    if (n == nx_load_word_at(p, u64(offsetOf<ListBuffer>("capacity")))) {
+      return this.growAndAppend(p, row, u64(8));
+    }
+    nx_store_word_at(nx_load_word(p), n * u64(8), row);
+    nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), n + u64(1));
+    return 1;
   }
 
   // A detached row and its replacement use the same unaligned copies

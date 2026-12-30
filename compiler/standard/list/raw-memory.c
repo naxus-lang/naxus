@@ -63,3 +63,14 @@ PRIMITIVE uintptr_t nx_invoke_clone(uintptr_t callback, uintptr_t address) {
     return (uintptr_t)((void *(*)(void *))callback)((void *)address);
 }
 PRIMITIVE void nx_abort(void) { abort(); }
+
+// Keep the offset separate so LLVM can use base-relative addressing.
+// The caller has already checked that the byte range is in this allocation.
+PRIMITIVE uint64_t nx_load_word_at(uintptr_t base, size_t offset) {
+    uint64_t value;
+    __builtin_memcpy(&value, (const unsigned char *)base + offset, sizeof(value));
+    return value;
+}
+PRIMITIVE void nx_store_word_at(uintptr_t base, size_t offset, uint64_t value) {
+    __builtin_memcpy((unsigned char *)base + offset, &value, sizeof(value));
+}

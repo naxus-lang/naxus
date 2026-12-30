@@ -128,7 +128,7 @@ def boundary(sdk, work, implementation):
             assert p.stdout == ("" if args else "ok\n") and p.stderr.endswith("remaining=0 live=0\n"), p
             print(mode, implementation, args, p.stderr.strip(), flush=True)
         count = int(re.search(r"allocations=(\d+)", p.stderr)[1])
-        assert count >= 20  # Includes packed and individually owned row reservations.
+        assert count >= 25  # Includes reservation and growth with an incoming owned row.
         profiles.append(p.stderr)
         for at in range(1, count + 1):
             failed = run(work, exe, "inject", env={**env, "NX_FAIL_AT": str(at)})

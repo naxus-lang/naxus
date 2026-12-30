@@ -1,0 +1,10 @@
+import { Available, ApplicationKind } from '@naxus/platform';
+
+// The native generator binds this single SDK call to the application loop.
+@Available(ApplicationKind.Desktop)
+class DesktopWindow {
+  show(title: string, named: boolean, width: int, height: int, minWidth: int, minHeight: int,
+      maxWidth: int, maxHeight: int, resizable: boolean, fullscreen: boolean): double {
+    return 1.0;
+  }
+}

@@ -1,0 +1,69 @@
+import { Available, ApplicationKind } from '@naxus/platform';
+import { WindowOptions } from './window-options.nx';
+import { DesktopWindow } from './desktop-window.nx';
+
+@Available(ApplicationKind.Desktop)
+class DesktopHost {
+  constructor(private window: DesktopWindow) {}
+
+  open(): double {
+    return this.open(new WindowOptions {});
+  }
+
+  // Missing bounds are represented by zero only at the adapter boundary.
+  // Explicit zero, inverted bounds and out-of-range requests are errors.
+  dimension(value: int, specified: boolean, low: int, high: int): int {
+    if (high > 0) { if (low > high) { return -1; } }
+    if (specified) {
+      if (value < 1) { return -1; }
+      if (value < low) { return -1; }
+      if (high > 0) { if (value > high) { return -1; } }
+      return value;
+    }
+    if (value < low) { return low; }
+    if (high > 0) { if (value > high) { return high; } }
+    return value;
+  }
+
+  open(options: WindowOptions): double {
+    let title = "";
+    let named = false;
+    if (options.title != null) { named = true; title = options.title; }
+    let minWidth = 0;
+    let minHeight = 0;
+    let maxWidth = 0;
+    let maxHeight = 0;
+    if (options.minWidth != null) {
+      if (options.minWidth < 1) { return 1.0; }
+      minWidth = options.minWidth;
+    }
+    if (options.minHeight != null) {
+      if (options.minHeight < 1) { return 1.0; }
+      minHeight = options.minHeight;
+    }
+    if (options.maxWidth != null) {
+      if (options.maxWidth < 1) { return 1.0; }
+      maxWidth = options.maxWidth;
+    }
+    if (options.maxHeight != null) {
+      if (options.maxHeight < 1) { return 1.0; }
+      maxHeight = options.maxHeight;
+    }
+    // Preserve the current adapter's initial content size.
+    let width = 460;
+    let height = 460;
+    let hasWidth = false;
+    let hasHeight = false;
+    if (options.width != null) { hasWidth = true; width = options.width; }
+    if (options.height != null) { hasHeight = true; height = options.height; }
+    width = this.dimension(width, hasWidth, minWidth, maxWidth);
+    height = this.dimension(height, hasHeight, minHeight, maxHeight);
+    if (width < 1) { return 1.0; }
+    if (height < 1) { return 1.0; }
+    let resizable = true;
+    let fullscreen = false;
+    if (options.resizable != null) { resizable = options.resizable; }
+    if (options.fullscreen != null) { fullscreen = options.fullscreen; }
+    return this.window.show(title, named, width, height, minWidth, minHeight, maxWidth, maxHeight, resizable, fullscreen);
+  }
+}

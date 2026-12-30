@@ -1,11 +1,12 @@
-import { DesktopApplication } from '@naxus/desktop/desktop-application';
+import { DesktopApplication } from '@naxus/app';
+import { DesktopHost } from '@naxus/desktop/desktop-host';
 import { SearchComponent } from './features/search/search-component.nx';
 
+@DesktopApplication({ root: SearchComponent })
 class App {
-  constructor(private ui: DesktopApplication) {}
+  constructor(private desktop: DesktopHost) {}
 
   run() {
-    this.ui.mount<SearchComponent>();
-    return 0.0;
+    return this.desktop.open();
   }
 }

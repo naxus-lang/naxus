@@ -137,7 +137,7 @@ class DesktopEmitter {
     return "";
   }
 
-  emit(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, steps: List<DesktopStep>, rules: List<int>): string {
+  emit(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, steps: List<DesktopStep>, rules: List<int>, packageName: string): string {
     let data = new List<string> {};
     let code = this.declarations();
     let root = p.entry();
@@ -165,7 +165,7 @@ class DesktopEmitter {
     }
     let roots = new List<string> {};
     for (let i = 0; i < targets.length(); i = i + 1) { roots.add(v[targets[i]].op); }
-    this.bindings.mount(v);
+    this.bindings.mount(g, v);
     this.reach.roots(v, roots, true);
     let attach = "";
     let detach = "";
@@ -221,6 +221,10 @@ class DesktopEmitter {
     code = code + actions + "propagate: " + inputs + "br label %statusCheck statusCheck: %failed = call i1 @ui_cancelled(ptr %c) %status = zext i1 %failed to i32 ret i32 %status invalid: ret i32 1 } ";
     if (this.bindings.lower(v, p, targets, data) == false) { return this.fail(g, "value binding"); }
     for (let i = 0; i < data.length(); i = i + 1) { code = code + data[i]; }
-    return code + "define internal void @.mount(ptr %self, ptr %failed) { %exit = call i32 @ui_run(ptr @desktop_event) %bad = icmp ne i32 %exit, 0 store i1 %bad, ptr %failed ret void }";
+    code = code + this.literals.literal("@.windowName", packageName);
+    code = code + "declare void @ui_window(ptr,ptr,i1,i32,i32,i32,i32,i32,i32,i1,i1) ";
+    code = code + "define internal double @.mount(ptr %self, ptr %title, i1 %named, i32 %w, i32 %h, i32 %minW, i32 %minH, i32 %maxW, i32 %maxH, i1 %resize, i1 %full, ptr %failed) { ";
+    code = code + "call void @ui_window(ptr @.windowName, ptr %title, i1 %named, i32 %w, i32 %h, i32 %minW, i32 %minH, i32 %maxW, i32 %maxH, i1 %resize, i1 %full) ";
+    return code + "%exit = call i32 @ui_run(ptr @desktop_event) %status = sitofp i32 %exit to double ret double %status }";
   }
 }

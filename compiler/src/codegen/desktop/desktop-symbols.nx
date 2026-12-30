@@ -1,10 +1,21 @@
 import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
 
 // Slots are private to one checked module. No source identifier is interpolated
 // into an LLVM symbol, and no expression or source text is evaluated at runtime.
 class DesktopSymbols {
+  // Resolve the SDK hook through its defining file even when names collide.
+  window(g: SourceGraph): string {
+    for (let file = 0; file < g.size(); file = file + 1) {
+      if (g.uiDeclaration(file, "desktop/desktop-window")) {
+        return "invoke:" + g.symbol(file, "DesktopWindow") + ".show$.string.boolean.int.int.int.int.int.int.boolean.boolean";
+      }
+    }
+    return "";
+  }
+
   id(n: int): string {
     let digits = new IntegerLiteral { text: "" };
     return digits.decimal(n);

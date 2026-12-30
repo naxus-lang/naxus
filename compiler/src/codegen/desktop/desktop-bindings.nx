@@ -5,6 +5,7 @@ import { CleanupEmitter } from '../llvm/cleanup-emitter.nx';
 import { ModuleHeader } from '../llvm/module-header.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
 
 // UI -> Native calls use the selected method header. Native -> UI calls
@@ -103,10 +104,11 @@ class DesktopBindings {
 
   // Replace the checked platform hook before reachability. Its empty
   // source declaration must not become a second implementation.
-  mount(v: List<CheckedValue>): void {
+  mount(g: SourceGraph, v: List<CheckedValue>): void {
+    let window = this.sym.window(g);
     for (let i = 0; i < v.length(); i = i + 1) {
-      if (v[i].op == "invoke:DesktopApplication.mount$") {
-        v[i] = this.instruction("void", "invoke:.mount", v[i].left, -1);
+      if (v[i].op == window) {
+        v[i] = this.instruction("double", "invoke:.mount", v[i].left, v[i].right);
       }
     }
   }

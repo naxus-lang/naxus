@@ -81,7 +81,7 @@ def prepare(root, kind):
     program = program.replace("private store: Store<SearchState>", "private store: Store<SearchState>" + inject)
     source.write_text(imports + program)
     if kind in ("files", "transfer", "start"):
-        entry.write_text(entry.read_text().replace("this.ui.mount", 'console.log("start");\n    this.ui.mount'))
+        entry.write_text(entry.read_text().replace("return this.desktop.open", 'console.log("start");\n    return this.desktop.open'))
     if read and kind != "unused":
         plain = root / "plain"
         plain.mkdir()
@@ -222,6 +222,102 @@ def lifecycle(root, sdk, kind):
         print(kind, profile, "lifecycle PASS", flush=True)
 
 
+def startup(root, sdk):
+    # Exercise the real program and AppKit adapter through configuration.
+    # Replace only the final event loop in a separate test binary. This
+    # also makes an unexpected open on an error path fail without any UI.
+    demo = prepare(root, "city")
+    main = demo / "main.nx"
+    original = main.read_text()
+    fixtures = runpy.run_path(str(HERE / "test-native-plan.py"))
+    run, inputs = fixtures["run"], fixtures["inputs"]
+    open_window = "return this.desktop.open();"
+
+    def set_entry(lines):
+        main.write_text(original.replace(open_window, lines))
+        run(demo, "check", sdk=sdk)
+
+    adapter = root / "window.m"
+    adapter.write_text(r"""#import "naxus_macos_loop.h"
+static void observe(id owner);
+#define nx_mac_run(owner) observe(owner)
+#import "naxus_desktop.m"
+static void observe(id owner) {
+    NXApplication *app = owner;
+    NXWindowSize s = app.size;
+    printf("%s|%d %d %d %d %d %d %d %d\n", app.title.UTF8String,
+           s.width, s.height, s.minWidth, s.minHeight,
+           s.maxWidth, s.maxHeight, s.resizable, s.fullscreen);
+    app.status = 13;
+}
+""")
+    obj = root / "window.o"
+    subprocess.run(["/usr/bin/clang", "-fobjc-arc", "-fmodules",
+                    f"-fmodules-cache-path={root / 'modules'}", "-I", sdk / "runtime",
+                    "-c", adapter, "-o", obj], check=True, timeout=60)
+    binary = root / "observed"
+
+    def observe(name, code, output, *flags):
+        dest = root / name
+        result = run(demo, "build", main, sdk, dest, *flags, compiler=True, sdk=sdk)
+        subprocess.run(["/usr/bin/clang", dest / "main.o", obj, *inputs(result), "-o", binary],
+                       check=True, timeout=60)
+        proc = subprocess.run([binary], cwd=demo, text=True, capture_output=True, timeout=5)
+        assert (proc.returncode, proc.stdout, proc.stderr) == (code, output, ""), proc
+
+    observe("standard", 13, "store-search|460 460 0 0 0 0 1 0\n")
+    set_entry('return this.desktop.open({ title: "", width: null, minWidth: 800, maxHeight: 400 });')
+    observe("clamped", 13, "|800 400 800 0 0 400 1 0\n")
+    set_entry('let name = "文"; return this.desktop.open({ title: name + "書", '
+              'minWidth: 720, maxWidth: 720, resizable: false });')
+    observe("dynamic", 13, "文書|720 460 720 0 720 0 0 0\n")
+
+    # Keep an actual call behind a dynamic early exit.
+    set_entry('console.log("before"); let answer = 7; if (answer > 0) { return 7.0; } ' + open_window)
+    observe("early", 7, "before\n")
+    for i, invalid in enumerate(("width: 0", "minHeight: 0", "minWidth: 7, maxWidth: 6",
+                                 "minWidth: 800, width: 640", "height: 900, maxHeight: 899")):
+        set_entry("return this.desktop.open({ " + invalid + " });")
+        observe(f"invalid-{i}", 1, "")
+    set_entry('return this.desktop.open({ title: "エディタ", width: 1200, height: 800, '
+              'minWidth: 800, minHeight: 600, resizable: false, fullscreen: true });')
+    observe("custom", 13, "エディタ|1200 800 800 600 0 0 0 1\n", "--release")
+
+    for options in ("", "{}", "{ width: 7 }", "{ root: SearchComponent, root: SearchComponent }"):
+        main.write_text(original.replace("{ root: SearchComponent }", options))
+        for cmd in ("check", "build"):
+            run(demo, cmd, error="DesktopApplication:", sdk=sdk)
+
+    (demo / "startup.nx").write_text("""import { DesktopHost } from '@naxus/desktop/desktop-host';
+class Startup {
+  constructor(private host: DesktopHost) {}
+  start(): double { return this.host.open({ minWidth: 800 }); }
+}
+""")
+    for role in ("Cli", "Web", "Api"):
+        decorator = "" if role == "Cli" else f"@{role}Application() "
+        app = "" if not decorator else f"import {{ {role}Application }} from '@naxus/app';\n"
+        for dep, module, method in (("Startup", "./startup.nx", "start"),
+                                    ("DesktopHost", "@naxus/desktop/desktop-host", "open")):
+            main.write_text(app + f"import {{ {dep} }} from '{module}';\n" + decorator +
+                            "class App { constructor(private dep: " + dep + ") {} run() { return this.dep." +
+                            method + "(); } }")
+            path = role + (" -> ./startup.nx/Startup" if dep == "Startup" else "")
+            diagnostic = "unavailable dependency " + path + " -> @naxus/desktop/desktop-host/DesktopHost"
+            checked = run(demo, "check", error=diagnostic, sdk=sdk)
+            built = run(demo, "build", error=diagnostic, sdk=sdk)
+            assert checked.stdout == built.stdout and str(main) in checked.stdout, (checked, built)
+    main.write_text("""import { DesktopApplication } from '@naxus/desktop/desktop-application';
+import { SearchComponent } from '../store/features/search/search-component.nx';
+class App { constructor(private ui: DesktopApplication) {}
+  run() { this.ui.mount<SearchComponent>(); return 0.0; }
+}
+""")
+    proc = subprocess.run([sdk / "bin/naxus", "check"], cwd=demo, capture_output=True, timeout=30)
+    assert proc.returncode == 1 and b"desktop-application" in proc.stdout, proc
+    print("Desktop entry, early exit, window options and direct/indirect application availability passed")
+
+
 def main():
     if not __debug__:
         raise SystemExit("enable assertions")
@@ -233,6 +329,7 @@ def main():
     if args.keep:
         args.keep = args.keep.resolve()
     with TemporaryDirectory() as folder:
+        startup((args.keep or Path(folder)) / "startup", args.sdk.resolve())
         for kind in ("city", "files", "transfer", "unused", "pair", "start", "utf16"):
             verify((args.keep or Path(folder)) / kind, args.sdk.resolve(), kind)
         if args.lifecycle:

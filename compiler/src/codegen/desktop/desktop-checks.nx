@@ -8,6 +8,7 @@ import { DesktopSymbols } from './desktop-symbols.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
 
 // One fixed root. Each direct child owns the slots of a distinct type.
@@ -213,15 +214,60 @@ class DesktopChecks {
     return false;
   }
 
+  // Capture the SDK declaration before the general application pass
+  // consumes its decorator. A type-only import never selects the host.
+  registration(g: SourceGraph, packages: string): int {
+    let root = g.nodeAt(0, g.declarationRoot(0));
+    if (root.kind != NodeKind.Decorated) { return -1; }
+    for (let p = root.left; p >= 0; p = g.nodeAt(0, p).left) {
+      let attr = g.nodeAt(0, p).right;
+      if (g.standard(0, g.wordAt(0, attr), packages + "/@naxus/app/") == "DesktopApplication") {
+        if (g.find(packages + "/@naxus/desktop/desktop-host.nx") < 0) { return -1; }
+        return attr;
+      }
+    }
+    return -1;
+  }
+
+  // Check exactly one imported component. Duplicate or extra options
+  // cannot be used as a second source of window configuration.
+  root(g: SourceGraph, site: int, p: ViewPlan): boolean {
+    let args = g.nodeAt(0, site).left;
+    if (args < 0) { return this.invalid(g, site, "missing root"); }
+    let seq = g.nodeAt(0, args).left;
+    if (seq < 0) { return this.invalid(g, site, "missing root"); }
+    if (g.nodeAt(0, seq).left >= 0) { return this.invalid(g, site, "expected a single root"); }
+    let options = g.nodeAt(0, g.nodeAt(0, seq).right);
+    if (options.kind != NodeKind.Anonymous) { return this.invalid(g, site, "expected root registration"); }
+    if (options.left < 0) { return this.invalid(g, site, "missing root"); }
+    let list = g.nodeAt(0, options.left);
+    if (list.left >= 0) { return this.invalid(g, site, "expected a single root"); }
+    let prop = g.nodeAt(0, list.right);
+    if (prop.kind != NodeKind.Initializer) { return this.invalid(g, site, "expected root registration"); }
+    if (g.wordAt(0, list.right) != "root") { return this.invalid(g, site, "expected root registration"); }
+    if (g.nodeAt(0, prop.left).kind != NodeKind.Atom) { return this.invalid(g, site, "expected component name"); }
+    let file = g.importedFile(0, g.wordAt(0, prop.left));
+    if (file < 0) { return this.invalid(g, site, "expected directly imported root component"); }
+    p.mount(file);
+    return true;
+  }
+
+  invalid(g: SourceGraph, site: int, message: string): boolean {
+    this.diagnostics.error(g, 0, g.tokenAt(0, g.nodeAt(0, site).token).start, "DesktopApplication: " + message);
+    return false;
+  }
+
   fail(g: SourceGraph, message: string): boolean {
     this.diagnostics.error(g, 0, 0, "unsupported desktop " + message);
     return false;
   }
 
   program(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, result: int): boolean {
+    let window = this.sym.window(g);
+    if (window == "") { return this.fail(g, "window registration"); }
     let mounted = false;
     for (let i = 0; i <= result; i = i + 1) {
-      if (v[i].op == "invoke:DesktopApplication.mount$") { mounted = true; }
+      if (v[i].op == window) { mounted = true; }
     }
     if (mounted == false) { return this.fail(g, "entry"); }
     let state = -1;

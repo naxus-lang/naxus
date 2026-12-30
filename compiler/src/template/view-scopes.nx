@@ -65,7 +65,15 @@ class ViewScopes {
   mounts(g: SourceGraph, plan: ViewPlan): boolean {
     let name = "BrowserApplication";
     let path = "browser/browser-application";
-    if (g.desktop()) { name = "DesktopApplication"; path = "desktop/desktop-application"; }
+    if (g.desktop()) {
+      let root = plan.entry();
+      if (plan.find(root) < 0) { return this.fail(g, 0, g.declarationRoot(0), "expected directly imported root component"); }
+      for (let j = 0; j < plan.size(); j = j + 1) {
+        let b = plan.binding(j);
+        if (b.file == root) { if (b.required) { return this.fail(g, 0, g.declarationRoot(0), "missing required root input " + b.name); } }
+      }
+      return true;
+    }
     let app = g.importedFile(0, name);
     if (g.uiDeclaration(app, path) == false) { return true; }
     let unmount = -1;
@@ -82,7 +90,6 @@ class ViewScopes {
           if (receiver.kind == NodeKind.Field) {
             if (g.constructorType(0, g.wordAt(0, call.left)) == name) {
               if (call.kind != NodeKind.GenericInvoke) {
-                if (g.desktop()) { return this.fail(g, 0, i, "expected mount<Component>()"); }
                 return this.fail(g, 0, i, "expected mount<Component>(id)");
               }
               let args = g.nodeAt(0, call.right);
@@ -195,7 +202,6 @@ class ViewScopes {
           let typeName = g.wordAt(file, g.nodeAt(file, arg).left);
           let id = g.importedFile(file, typeName);
           if (file != 0) {
-            if (g.uiDeclaration(id, "desktop/desktop-application")) { return this.fail(g, file, arg, "mount from App only"); }
             if (typeName == "BrowserApplication") { return this.fail(g, file, arg, "mount from App only"); }
           }
           if (plan.host() < 0) {

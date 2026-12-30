@@ -265,7 +265,28 @@ static NSRect accessibleRect(NSView *view, NXPart *part) {
 }
 @end
 
+// The host validates each axis before crossing this boundary. Borrow the
+// title only until ui_run has copied it, before entering the application loop.
+typedef struct {
+  int32_t width, height, minWidth, minHeight, maxWidth, maxHeight;
+  _Bool resizable, fullscreen;
+} NXWindowSize;
+
+static _Thread_local NXWindowSize nextSize;
+static _Thread_local NaxusString nextTitle;
+
+void ui_window(const char *packageName, const NaxusString *title, _Bool named,
+               int32_t width, int32_t height, int32_t minWidth, int32_t minHeight,
+               int32_t maxWidth, int32_t maxHeight, _Bool resizable, _Bool fullscreen) {
+  nextSize = (NXWindowSize){width, height, minWidth, minHeight, maxWidth,
+                            maxHeight, resizable, fullscreen};
+  nextTitle = named ? *title : (NaxusString){packageName, strlen(packageName)};
+}
+
 @interface NXScreen : NXTree <NSWindowDelegate, NSTextFieldDelegate>
+@property NXWindowSize size;
+@property(copy) NSString *title;
+@property NSRect normalFrame;
 @property(strong) NXCanvas *canvas;
 - (void)repaint;
 @property NXEntry entry;
@@ -715,11 +736,34 @@ static NSRect accessibleRect(NSView *view, NXPart *part) {
   [self send:NXClose part:nil value:nil];
   return NO;
 }
+- (void)normalLimits {
+  NXWindowSize s = self.size;
+  self.window.contentMinSize = NSMakeSize(s.minWidth, s.minHeight);
+  self.window.contentMaxSize = NSMakeSize(s.maxWidth ? s.maxWidth : CGFLOAT_MAX,
+                                          s.maxHeight ? s.maxHeight : CGFLOAT_MAX);
+  if (!s.resizable)
+    self.window.styleMask &= ~NSWindowStyleMaskResizable;
+}
+- (void)windowWillEnterFullScreen:(NSNotification *)notification {
+  self.normalFrame = self.window.frame;
+  self.window.contentMinSize = NSZeroSize;
+  self.window.contentMaxSize = NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
+}
+- (void)restoreNormalWindow {
+  [self normalLimits];
+  [self.window setFrame:self.normalFrame display:YES];
+}
+- (void)windowDidExitFullScreen:(NSNotification *)notification {
+  [self restoreNormalWindow];
+}
+- (void)windowDidFailToEnterFullScreen:(NSWindow *)window {
+  [self restoreNormalWindow];
+}
 - (void)start {
   self.parts = [NSMutableDictionary new];
   self.queue = [NSMutableArray new];
   self.window = [[NSWindow alloc]
-      initWithContentRect:NSMakeRect(120, 200, 460, 460)
+      initWithContentRect:NSMakeRect(120, 200, self.size.width, self.size.height)
                 styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                           NSWindowStyleMaskResizable
                   backing:NSBackingStoreBuffered
@@ -740,10 +784,15 @@ static NSRect accessibleRect(NSView *view, NXPart *part) {
   }
   self.window.autorecalculatesKeyViewLoop = NO;
   self.window.delegate = self;
-  self.window.title = @"Naxus";
+  self.window.title = self.title;
+  self.window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
+  if (!self.size.fullscreen)
+    [self normalLimits];
   [self send:NXMount part:nil value:nil];
   [self send:NXRender part:nil value:nil];
   [self.window makeKeyAndOrderFront:nil];
+  if (self.size.fullscreen)
+    [self.window toggleFullScreen:nil];
   // AppKit does not automatically enter a custom field in a background window.
   if ([self.window.initialFirstResponder isKindOfClass:NXLineInput.class])
     [self.window makeFirstResponder:self.window.initialFirstResponder];
@@ -751,6 +800,8 @@ static NSRect accessibleRect(NSView *view, NXPart *part) {
 @end
 
 @interface NXApplication : NSObject <NSApplicationDelegate>
+@property NXWindowSize size;
+@property(copy) NSString *title;
 @property NXEntry entry;
 @property(strong) NSMutableArray<NXScreen *> *screens;
 @property int status;
@@ -760,6 +811,8 @@ static NSRect accessibleRect(NSView *view, NXPart *part) {
 - (NXScreen *)open {
   NXScreen *s = [NXScreen new];
   s.entry = self.entry;
+  s.size = self.size;
+  s.title = self.title;
   [self.screens addObject:s];
   __weak NXApplication *weak = self;
   s.closed = ^(NXScreen *screen) {
@@ -814,6 +867,13 @@ int ui_run(NXEntry entry) {
   @autoreleasepool {
     NXApplication *app = [NXApplication new];
     app.entry = entry;
+    app.size = nextSize;
+    app.title = [[NSString alloc] initWithBytes:nextTitle.data
+                                       length:nextTitle.len
+                                     encoding:NSUTF8StringEncoding];
+    nextTitle = (NaxusString){0};
+    if (!app.title)
+      return 1;
     nx_mac_run(app);
     return app.status;
   }

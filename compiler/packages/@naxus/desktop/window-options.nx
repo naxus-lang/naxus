@@ -1,0 +1,11 @@
+struct WindowOptions {
+  title?: string;
+  width?: int;
+  height?: int;
+  minWidth?: int;
+  minHeight?: int;
+  maxWidth?: int;
+  maxHeight?: int;
+  resizable?: boolean;
+  fullscreen?: boolean;
+}

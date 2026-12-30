@@ -167,6 +167,40 @@ class Availability {
     return mask;
   }
 
+  // An injected service can inherit a restriction from its own constructor.
+  // Keep the diagnostic at the original use, following only local, resolved
+  // bindings. Stop at a package export or an explicitly restricted type.
+  injectedPath(g: SourceGraph, binding: int, app: int, route: string): string {
+    let path = route;
+    let next = binding;
+    for (let depth = 0; depth < g.size(); depth = depth + 1) {
+      let edge = g.edge(next);
+      path = path + " -> " + edge.path + "/" + g.spelling(edge.declaration);
+      if (edge.path.startsWith(".") == false) { return path; }
+      if ((g.declaration(edge.declaration).available & app) == 0) { return path; }
+      if ((g.injection(edge.target) & app) != 0) { return path; }
+      let first = -1;
+      for (let i = 0; i < g.callCount(); i = i + 1) {
+        let use = g.call(i);
+        if (use.file == edge.target) {
+          if (use.caller == -1) {
+            if (use.method == -1) {
+              if (use.binding >= 0) {
+                if ((g.edge(use.binding).available & app) == 0) {
+                  if (first < 0) { first = i; }
+                  else { if (g.callToken(i).start < g.callToken(first).start) { first = i; } }
+                }
+              }
+            }
+          }
+        }
+      }
+      if (first < 0) { return path; }
+      next = g.call(first).binding;
+    }
+    return path;
+  }
+
   // An unused import is not a call. Follow constructor injection from App.
   injected(g: SourceGraph, file: int, app: int, route: string, seen: List<int>): boolean {
     for (let s = 0; s < seen.length(); s = s + 1) { if (seen[s] == file) { return true; } }
@@ -186,7 +220,7 @@ class Availability {
             if (g.localName(k) == ty) {
               let next = route + " -> " + edge.path + "/" + g.spelling(edge.declaration);
               if ((edge.available & app) == 0) {
-                this.invalid(g, file, typeNode, "unavailable dependency " + next);
+                this.invalid(g, file, typeNode, "unavailable dependency " + this.injectedPath(g, k, app, route));
                 return false;
               }
               if (this.injected(g, edge.target, app, next, seen) == false) { return false; }

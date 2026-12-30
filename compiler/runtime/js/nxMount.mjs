@@ -178,7 +178,12 @@ function nxElement(parent, tag) {
 }
 
 function nxMount(id) {
-  const host = document.getElementById(id);
+  return nxMountHost(document.getElementById(id), id);
+}
+
+// Registered screens use the element itself as the key. Existing explicit
+// mounts retain the string key used by nxUnmount and the debugger.
+function nxMountHost(host, id = host) {
   if (!host) throw new Error("Missing element #" + id);
   if (nxRoots.has(id)) throw new Error("Already mounted #" + id);
   const slot = {host, create: nxRoot, values: () => ({}), outputs: {}};

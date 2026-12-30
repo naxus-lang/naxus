@@ -448,9 +448,10 @@ class JsEmitter {
     if (entry == limit) { code = code + main; }
     if (graph.screens()) {
       let selector = plan.item(plan.find(plan.entry())).selector;
+      let mount = "nxMountHost";
+      if (graph.hasServerRoutes()) { mount = "nxMountServerHost"; }
       code = code + "for(const host of document.querySelectorAll(" + this.quote(selector) + ")){" + lf
-        + "  const slot={host,create:nxRoot,values:()=>({}),outputs:{}};" + lf
-        + "  host.replaceChildren();nxCreate(slot);nxRoots.set(host,slot.current);" + lf + "}" + lf;
+        + "  " + mount + "(host);" + lf + "}" + lf;
     }
     if (status) {
       let result = "0";

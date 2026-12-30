@@ -1,16 +1,19 @@
-// Only the first matching document can seed a view. Navigation and additional
-// mounts keep their normal factories. Do not retain the payload after attach.
+// Each host may claim its initial document once. Navigation keeps its normal
+// factory and the initial payload is released after attach.
 const nxInitial = new WeakMap();
 
 function nxMountServer(id) {
-  const host = document.getElementById(id);
+  return nxMountServerHost(document.getElementById(id), id);
+}
+
+function nxMountServerHost(host, id = host) {
   const seed = host?.firstChild;
-  if (seed?.localName !== "template" || !seed.hasAttribute("data-nx-route")) return nxMount(id);
+  if (seed?.localName !== "template" || !seed.hasAttribute("data-nx-route")) return nxMountHost(host, id);
   if (nxRoots.has(id)) throw Error("Already mounted #" + id);
   const match = nxInitialRoute().route;
   if (nxServerRoutes.get(match.index) !== seed.getAttribute("data-nx-version") ||
       seed.getAttribute("data-nx-route") !== String(match.index))
-    return nxMount(id);
+    return nxMountHost(host, id);
   seed.remove();
   nxInitial.set(host, seed);
   const slot = {host, create: nxRoot, values: () => ({}), outputs: {}};

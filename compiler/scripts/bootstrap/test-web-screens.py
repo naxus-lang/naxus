@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -413,6 +414,167 @@ def calculation(sdk, comparison, root, name, executable, expected):
     print(name, "private JS generator and Native execution agree", flush=True)
 
 
+def shared_roots(sdk, app, chrome):
+    routing = runpy.run_path(str(HERE / "test-routing.py"))
+    dev = routing["DEV"]
+    until = dev["until"]
+    src, _, _ = pages(app)
+    write(app / "index.html", HOST)
+    write(src / "shared-value.nx", 'struct SharedValue { label: string = "initial"; }')
+    write(src / "set-label.nx", "struct SetLabel { label: string; }")
+    write(src / "shared-state.nx", """import { State } from '@naxus/store/state';
+import { Action } from '@naxus/store/action';
+import { Selector } from '@naxus/store/selector';
+import { SharedValue } from './shared-value.nx';
+import { SetLabel } from './set-label.nx';
+
+@State(SharedValue)
+class SharedState {
+  @Action(SetLabel)
+  setLabel(ctx: StateContext<SharedValue>, action: SetLabel): void {
+    ctx.setState(patch({ label: action.label }));
+  }
+  @Selector()
+  current(model: SharedValue): string { return model.label; }
+}
+""")
+    write(src / "shell.nx", """import { Store } from '@naxus/store/store';
+import { SharedState } from './shared-state.nx';
+import { SetLabel } from './set-label.nx';
+@Component({ selector: "app-root", templateUrl: "./shell.html" })
+class Shell {
+  count: int = 0;
+  shared: string = "";
+  constructor(private store: Store<SharedState>) {}
+  onInit(): void { this.store.select(SharedState.current).subscribe(this, x => this.show(x)); }
+  show(value: string): void { this.shared = value; }
+  increment(): void {
+    this.count = this.count + 1;
+    this.store.dispatch(new SetLabel { label: "changed" });
+  }
+}
+""")
+    write(src / "shell.html", OUTLET.replace("<button", "<span>{{ shared }}</span><button"))
+    run(sdk, app, "build")
+    if not chrome:
+        return
+    with routing["serve"](sdk, app) as url:
+        with dev["tab"](chrome, app.parent / "share-profile", url + "/?tag=home") as evaluate:
+            def texts(selector):
+                return evaluate(f"Array.from(document.querySelectorAll('app-root {selector}'), e => e.textContent.trim())")
+
+            until(lambda: texts("span") == ["initial", "initial"])
+            until(lambda: texts("p") == ["home", "home"])
+            evaluate("document.querySelector('app-root button').click()")
+            until(lambda: texts("button") == ["1", "0"])
+            until(lambda: texts("span") == ["changed", "changed"])
+            evaluate("history.pushState({}, '', '/article/first?tag=new'); dispatchEvent(new PopStateEvent('popstate'))")
+            until(lambda: texts("p") == ["first:new", "first:new"])
+            assert texts("button") == ["1", "0"] and texts("span") == ["changed", "changed"]
+    print("Two mounted roots share the Store and URL while preserving local state", flush=True)
+
+
+def pause_on_page(dev, app, url, events, evaluate, command):
+    """Lazy factories share typed event handlers in main.mjs."""
+    disk = json.loads((app / "out/debug/main.mjs.map").read_bytes())
+    with urlopen(url + "/__naxus/1/main.mjs.map", timeout=5) as response:
+        live = json.load(response)
+    points = dev["decode"](disk["mappings"], disk["names"])
+    assert points and points == dev["decode"](live["mappings"], live["names"])
+    for key in ("sources", "sourcesContent"):
+        assert disk[key] == live[key]
+    home = disk["sources"].index("src/home.nx")
+    body = (app / "src/home.nx").read_text()
+    assert disk["sourcesContent"][home] == body
+    line = next(i for i, text in enumerate(body.splitlines()) if "increment():" in text)
+    # Select the mapped assignment, then resolve the actual V8 location.
+    source = body.splitlines()[line]
+    target = source.index("this.count =")
+    statements = [(pos, origin) for pos, origin in points.items()
+                  if origin[:2] == (home, line) and origin[2] >= target]
+    assert statements, points
+    (row, col), origin = max(statements)
+    assert "result" in command("Debugger.enable")
+    scripts = [event["params"] for event in events if event["method"] == "Debugger.scriptParsed"]
+    (main,) = [script for script in scripts if script["url"].split("?")[0].endswith("/main.mjs")]
+    assert any("/screen-" in script["url"] and ".mjs" in script["url"] for script in scripts)
+    location = dict(scriptId=main["scriptId"], lineNumber=row, columnNumber=col)
+    breakpoint = command("Debugger.setBreakpoint", location=location)["result"]
+    assert breakpoint["actualLocation"]["lineNumber"] == row, (location, breakpoint)
+    evaluate("setTimeout(() => document.querySelector('app-root button').click(), 0)")
+
+    def paused():
+        command("Page.getFrameTree")
+        return any(event["method"] == "Debugger.paused" for event in events)
+
+    try:
+        dev["until"](paused)
+        event = next(event["params"] for event in events if event["method"] == "Debugger.paused")
+        assert breakpoint["breakpointId"] in event["hitBreakpoints"], event
+        at = event["callFrames"][0]["location"]
+        assert at == breakpoint["actualLocation"]
+        mapped = max(pos for pos in points if pos[0] == at["lineNumber"] and pos[1] <= at["columnNumber"])
+        assert points[mapped] == origin, (mapped, origin)
+    finally:
+        command("Debugger.resume")
+        command("Debugger.disable")
+    print("Lazy page stopped at the handler in the matching build and live source maps", flush=True)
+
+
+def resume_roots(sdk, app, chrome=None):
+    """Supply the paired initial HTML format independently to each registered host."""
+    src = fixture(app)
+    write(src / "main.nx", ROUTED)
+    # The initial shell is static. The routed page owns the resumed field.
+    write(src / "shell.html", "<main><h1>Before</h1><router-outlet></router-outlet></main>")
+    write(src / "home.nx", SHELL.replace('selector: "app-root", ', '').replace("shell.html", "home.html").replace("class Shell", "class Home"))
+    write(src / "home.html", '<p>Child</p><button (click)="increment()">{{ count }}</button>')
+    write(src / "app-routes.nx", "import { RenderMode } from '@naxus/router/render-mode';\n" +
+          TABLE.replace('path: "/"', 'path: "/", render: RenderMode.Server'))
+    run(sdk, app, "build")
+    js = (app / "out/debug/main.mjs").read_text()
+    table = next(line for line in js.splitlines() if line.startswith("const nxServerRoutes="))
+    (version,) = re.findall(r'\[0,"([^"]+)"\]', table)
+    # Page factories can be split even for eagerly loaded routes.
+    js += "".join(file.read_text() for file in (app / "out/debug/.naxus-web/public").glob("screen-*.mjs"))
+    (field,) = set(re.findall(r"nxSeed\(c\.host,'(data-nx-v\d+-\d+)'", js))
+    (key,) = re.findall(r"""h\.element\(c\.host,"button",'(\d+-\d+)'""", js)
+    attr = f' data-nx-node="{key}"'
+    if not chrome:
+        assert "nxMountServerHost(host);" in js
+        return
+    routing = runpy.run_path(str(HERE / "test-routing.py"))
+    dev = routing["DEV"]
+
+    def markup(count, stamp):
+        return (f'<app-root><template data-nx-route="0" data-nx-version="{stamp}" {field}="{count}"></template>'
+                '<main data-original><h1>Before</h1><router-outlet><p data-original>Child</p>'
+                f'<button{attr}><!--nx-->{count}<!--/nx--></button></router-outlet></main></app-root>')
+
+    for index, stamps in enumerate(((version,), (version, version), ("old", version))):
+        content = "".join(markup(i + 3, stamp) for i, stamp in enumerate(stamps))
+        write(app / "index.html", "<!doctype html><body>" + content + "</body>")
+        with routing["serve"](sdk, app) as url:
+            events = []
+            with dev["tab"](chrome, app.parent / f"resume-{index}", url, commands=True, on_event=events.append) as tab:
+                evaluate, command = tab
+                dev["until"](lambda: evaluate("!document.querySelector('app-root template') && !!document.querySelector('app-root p')"))
+                expected = [stamp == version for stamp in stamps]
+                for tag in ("main", "p"):
+                    retained = evaluate(f"Array.from(document.querySelectorAll('app-root {tag}'), n => n.hasAttribute('data-original'))")
+                    assert retained == expected, (index, tag, retained, expected, evaluate("document.body.innerHTML"))
+                counts = [i + 3 if keep else 0 for i, keep in enumerate(expected)]
+                values = "Array.from(document.querySelectorAll('app-root button'), n => Number(n.textContent))"
+                assert evaluate(values) == counts
+                if index == 0:
+                    pause_on_page(dev, app, url, events, evaluate, command)
+                else:
+                    evaluate("document.querySelector('app-root button').click()")
+                counts[0] += 1
+                dev["until"](lambda: evaluate(values) == counts)
+    print("Matching initial DOM retained once per root, stale sibling replaced independently", flush=True)
+
+
 def live(sdk, app, chrome):
     routing = runpy.run_path(str(HERE / "test-routing.py"))
     dev = routing["DEV"]
@@ -467,11 +629,14 @@ if __name__ == "__main__":
         root = Path(folder).resolve()
         if args.chrome:
             live(sdk, root / "live", args.chrome)
+            shared_roots(sdk, root / "store", args.chrome)
+            resume_roots(sdk, root / "initial", args.chrome)
         else:
             if args.comparison:
                 comparison = args.comparison.resolve()
                 calculation(sdk, comparison, root / "greeting", "js", "hello-js", "Hello, Naxus!\n")
                 calculation(sdk, comparison, root / "calculation", "js-calculation", "js-calculation", "21\n")
+            resume_roots(sdk, root / "initial")
             diagnostics(sdk, root / "errors")
             explicit(sdk, root / "explicit")
             for mode, flags in PLAN["PROFILES"]:

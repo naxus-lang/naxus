@@ -1,3 +1,4 @@
+import { JsonSyntax, JsonPolicy } from '@naxus/json';
 import { ReactivePolicy } from '@naxus/reactive';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { JsKind } from './js-kind.nx';
@@ -18,9 +19,16 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { Host } from 'tooling';
 
 class JsEmitter {
-  constructor(private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar, private stateValues: StateValues) {}
+  constructor(private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar, private stateValues: StateValues, private json: JsonSyntax) {}
 
   quote(text: string): string { return this.literal.quote(text); }
+
+  schemaSlot(schemas: List<string>, key: string): int {
+    for (let i = 0; i < schemas.length(); i = i + 1) {
+      if (schemas[i] == key) { return i; }
+    }
+    return schemas.length();
+  }
 
   objectReceiver(graph: SourceGraph, symbol: string): boolean {
     let end = symbol.indexOf(".");
@@ -118,6 +126,7 @@ class JsEmitter {
     let code = "";
     let helpers = "";
     let linked = "|";
+    let jsonSchemas = new List<string> {};
     let initial = new List<string> {};
     let bound = false;
     let indexed = false;
@@ -265,7 +274,7 @@ class JsEmitter {
           .TextValue => { expr = "(" + a + '??"")'; }
           .Envelope => {
             if (linked.contains("|nxJsonEnvelope|") == false) {
-              let source = live.helper("nxJsonEnvelope");
+              let source = live.helper("nxJsonEnvelopeRules") + lf + live.helper("nxJsonEnvelope");
               helpers = helpers + source + lf;
               linked = linked + "nxJsonEnvelope|";
             }
@@ -277,13 +286,24 @@ class JsEmitter {
           .Strict => {
             if (linked.contains("|nxJsonStrict|") == false) {
               let source = live.helper("nxJsonStrict");
-              helpers = helpers + source + lf;
+              let syntax = this.quote(this.json.alphabet()) + "," + this.quote(this.json.numberEdges()) + "," + this.quote(this.json.numberFinal());
+              let policy = new JsonPolicy { api: "strict" };
+              syntax = syntax + "," + this.quote(policy.reason("root")) + "," + this.quote(policy.unknown()) + "," + this.quote(policy.duplicate());
+              syntax = syntax + "," + this.quote(this.json.container(false)) + "," + this.quote(this.json.container(true));
+              syntax = syntax + "," + this.quote(this.json.nil()) + "," + this.quote(this.json.truth(true)) + "," + this.quote(this.json.truth(false));
+              helpers = helpers + "const nxJsonSyntax=[" + syntax + "];" + lf + source + lf;
               linked = linked + "nxJsonStrict|";
             }
             let schema = values[v.right].op;
+            let slot = this.schemaSlot(jsonSchemas, schema);
+            let descriptor = "nxSchema" + ids.decimal(slot);
+            if (slot == jsonSchemas.length()) {
+              jsonSchemas.add(schema);
+              helpers = helpers + "const " + descriptor + "=nxJsonSlots(" + schema.substring(12, schema.length()) + ");" + lf;
+            }
             let reader = "";
             if (target >= 0) { reader = ",m" + ids.decimal(live.slot(target)); }
-            line = "const {value:" + name + ",error:e" + id + "}=nxJsonStrict(" + a + "," + schema.substring(12, schema.length()) + reader + ");";
+            line = "const {value:" + name + ",error:e" + id + "}=nxJsonStrict(" + a + "," + descriptor + reader + ");";
           }
           .Record => {
             let keys = "";
@@ -298,7 +318,7 @@ class JsEmitter {
               keys = keys + key;
             }
             if (linked.contains("|nxJsonRecord|") == false) {
-              let source = live.helper("nxJsonRecord");
+              let source = live.helper("nxJsonRecordRules") + lf + live.helper("nxJsonRecord");
               helpers = helpers + source + lf;
               linked = linked + "nxJsonRecord|";
             }

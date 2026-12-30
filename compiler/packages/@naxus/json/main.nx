@@ -1,6 +1,8 @@
 import { Module } from '@naxus/app';
 import { JsonInteger } from './json-integer.nx';
 import { JsonIntegerResult } from './json-integer-result.nx';
+import { JsonSyntax } from './json-syntax.nx';
+import { JsonPolicy } from './json-policy.nx';
 
-@Module({ exports: [JsonInteger, JsonIntegerResult] })
+@Module({ exports: [JsonInteger, JsonIntegerResult, JsonSyntax, JsonPolicy] })
 class JsonModule {}

@@ -1,46 +1,20 @@
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { CallTarget } from '../../ir/call-target.nx';
 import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
-import { JsonInteger, JsonIntegerResult } from '@naxus/json';
+import { JsonInteger, JsonIntegerResult, JsonPolicy, JsonSyntax } from '@naxus/json';
 import { LlvmFormat } from './llvm-format.nx';
 import { Literals } from './literals.nx';
 
 // Decode arrays of flat records. String views borrow the parsed tree until
 // push copies them. Failure drops the entire prefix, including its strings.
 class JsonDecoder {
-  constructor(private format: LlvmFormat, private literals: Literals, private integers: JsonInteger, private targets: CallTarget) {}
+  constructor(private format: LlvmFormat, private literals: Literals, private integers: JsonInteger, private targets: CallTarget, private syntax: JsonSyntax) {}
 
   declarations(): string {
-    return "declare ptr @naxus_json_parse_value(ptr) declare void @naxus_json_free(ptr) declare i32 @naxus_json_value_kind(ptr) declare i64 @naxus_json_array_len(ptr) declare ptr @naxus_json_array_at(ptr, i64) declare ptr @naxus_json_object_field(ptr, ptr) declare i32 @naxus_json_object_unknown_key(ptr, ptr, i64) declare ptr @naxus_json_value_as_cstr(ptr) declare ptr @naxus_json_number_token(ptr) declare double @naxus_json_value_as_number(ptr) ";
-  }
-
-  // Recognize a bounded subset only. A miss (including valid alternate
-  // spellings) keeps the ordinary decoder and its error reporting.
-  spaces(text: string, start: int): int {
-    for (let i = start; i < text.length(); i = i + 1) {
-      let c = text.codePointAt(i);
-      if (c != 32) { if (c != 9) { if (c != 10) { if (c != 13) { return i; } } } }
-    }
-    return text.length();
-  }
-
-  consume(text: string, start: int, token: string): int {
-    let pos = this.spaces(text, start);
-    let end = pos + token.length();
-    if (end > text.length()) { return -1; }
-    if (text.substring(pos, end) != token) { return -1; }
-    return this.spaces(text, end);
-  }
-
-  // Locate a field boundary only. JsonInteger owns the entire token grammar.
-  tokenEnd(text: string, pos: int): int {
-    for (let i = pos; i < text.length(); i = i + 1) {
-      let c = text.codePointAt(i);
-      if (c == 44) { return i; }
-      if (c == 125) { return i; }
-      if (c <= 32) { return i; }
-    }
-    return text.length();
+    let policy = new JsonPolicy { api: "list" };
+    let duplicate = "";
+    if (policy.duplicate() == "reject") { duplicate = "declare i32 @naxus_json_duplicate_key(ptr, ptr) "; }
+    return duplicate + "declare ptr @naxus_json_parse_value(ptr) declare void @naxus_json_free(ptr) declare i32 @naxus_json_value_kind(ptr) declare i64 @naxus_json_array_len(ptr) declare ptr @naxus_json_array_at(ptr, i64) declare ptr @naxus_json_object_field(ptr, ptr) declare i32 @naxus_json_object_unknown_key(ptr, ptr, i64) declare ptr @naxus_json_value_as_cstr(ptr) declare ptr @naxus_json_number_token(ptr) declare double @naxus_json_value_as_number(ptr) ";
   }
 
   read(text: string, start: int, end: int, kind: string): JsonIntegerResult {
@@ -49,31 +23,22 @@ class JsonDecoder {
     return this.integers.readSigned(text, start, end, wide);
   }
 
-  quotedEnd(text: string, pos: int): int {
-    if (text.codePointAt(pos) != 34) { return -1; }
-    for (let n = pos + 1; n < text.length(); n = n + 1) {
-      let c = text.codePointAt(n);
-      if (c == 34) { return n; }
-      if (c == 92) { return -1; }
-      if (c < 32) { return -1; }
-    }
-    return -1;
-  }
-
   constantRows(values: List<CheckedValue>, index: int, row: string, id: string): string {
     let source = values[values[index].left].op;
     if (source.startsWith("literal:") == false) { return ""; }
     if (source.length() > 2056) { return ""; }
     let text = source.substring(8, source.length());
-    let pos = this.consume(text, 0, "[");
+    let sequence = this.syntax.container(false);
+    let record = this.syntax.container(true);
+    let pos = this.syntax.consume(text, 0, sequence.substring(0, 1));
     if (pos < 0) { return ""; }
     let constants = "";
     let body = "";
     let count = 0;
     let fields = 0;
     for (; pos < text.length();) {
-      if (text.codePointAt(pos) == 93) {
-        if (this.spaces(text, pos + 1) != text.length()) { return ""; }
+      if (text.codePointAt(pos) == sequence.codePointAt(1)) {
+        if (this.syntax.spaces(text, pos + 1) != text.length()) { return ""; }
         let code = "define internal ptr @decode." + id + "(ptr %text) { entry: %list = call ptr @naxus_list_ptr_new() ";
         if (count == 0) { return code + "ret ptr %list } "; }
         code = code + "%ok = icmp ne ptr %list, null br i1 %ok, label %add0, label %invalid ";
@@ -81,28 +46,28 @@ class JsonDecoder {
       }
       if (count >= 16) { return ""; }
       if (count > 0) {
-        pos = this.consume(text, pos, ",");
+        pos = this.syntax.consume(text, pos, sequence.substring(2, 3));
         if (pos < 0) { return ""; }
       }
-      pos = this.consume(text, pos, "{");
+      pos = this.syntax.consume(text, pos, record.substring(0, 1));
       if (pos < 0) { return ""; }
       let init = "";
       for (let j = values[index].right; j >= 0; j = values[j].right) {
         if (fields >= 64) { return ""; }
         if (init != "") {
-          pos = this.consume(text, pos, ",");
+          pos = this.syntax.consume(text, pos, record.substring(2, 3));
           if (pos < 0) { return ""; }
           init = init + ", ";
         }
         let field = values[j];
         let key = this.key(field.op);
-        pos = this.consume(text, pos, '"' + key + '"');
+        pos = this.syntax.consume(text, pos, '"' + key + '"');
         if (pos < 0) { return ""; }
-        pos = this.consume(text, pos, ":");
+        pos = this.syntax.consume(text, pos, record.substring(3, 4));
         if (pos < 0) { return ""; }
         if (pos >= text.length()) { return ""; }
         if (field.left >= 0) {
-          let end = this.tokenEnd(text, pos);
+          let end = this.syntax.tokenEnd(text, pos);
           let result = this.read(text, pos, end, field.typeName);
           if (result.ok == false) { return ""; }
           let literal = new IntegerLiteral { text: "" };
@@ -112,7 +77,7 @@ class JsonDecoder {
           pos = end;
         } else {
           if (field.typeName != "string") { return ""; }
-          let end = this.quotedEnd(text, pos);
+          let end = this.syntax.quotedEnd(text, pos);
           if (end < 0) { return ""; }
           let word = text.substring(pos + 1, end);
           let symbol = "@json." + id + "." + this.format.id(fields);
@@ -123,7 +88,7 @@ class JsonDecoder {
         }
         fields = fields + 1;
       }
-      pos = this.consume(text, pos, "}");
+      pos = this.syntax.consume(text, pos, record.substring(1, 2));
       if (pos < 0) { return ""; }
       // Each call still constructs an independent list. push duplicates
       // strings and rolls back partially initialized records on failure.
@@ -160,6 +125,7 @@ class JsonDecoder {
     let id = this.format.id(index);
     let kind = values[index].typeName;
     let row = kind.substring(5, kind.length());
+    let policy = new JsonPolicy { api: "list" };
     let fixed = this.constantRows(values, index, row, id);
     if (fixed != "") { return fixed; }
     let ty = "%row." + row;
@@ -177,11 +143,14 @@ class JsonDecoder {
       constants = constants + this.literals.literal(key, this.key(field.op));
       if (count > 0) { keys = keys + ", "; }
       keys = keys + "ptr " + key;
-      let tag = "2";
-      if (field.typeName == "string") { tag = "1"; }
+      let tag = this.format.id(policy.valueKind(field.typeName));
+      if (policy.duplicate() == "reject") {
+        fields = fields + "%dup" + n + " = call i32 @naxus_json_duplicate_key(ptr %obj, ptr " + key + ") %unique" + n + " = icmp eq i32 %dup" + n + ", 0 br i1 %unique" + n + ", label %get" + n + ", label %fail get" + n + ": ";
+      }
       fields = fields + "%f" + n + " = call ptr @naxus_json_object_field(ptr %obj, ptr " + key + ") ";
       let marker = field.op.indexOf("=");
-      if (marker >= 0) {
+      let fallback = policy.missing(false, marker >= 0, false, false);
+      if (fallback == "default") {
         // Only a missing key has a null pointer. An explicit JSON null
         // still reaches the ordinary kind check and fails for these rows.
         fields = fields + "%missing" + n + " = icmp eq ptr %f" + n + ", null br i1 %missing" + n + ", label %default" + n + ", label %present" + n + " present" + n + ": ";
@@ -208,7 +177,7 @@ class JsonDecoder {
           value = "i32 %narrow" + n;
         }
       }
-      if (marker >= 0) {
+      if (fallback == "default") {
         let initial = field.op.substring(marker + 1, field.op.length());
         if (field.typeName == "string") {
           let symbol = "@initial." + id + "." + n;
@@ -235,10 +204,16 @@ class JsonDecoder {
     let width = this.format.id(count);
     constants = constants + "@keys." + id + " = private constant [" + width + " x ptr] [" + keys + "] ";
     let code = "define internal ptr @decode." + id + "(ptr %text) { entry: " + slots;
-    code = code + "%data = load ptr, ptr %text %tree = call ptr @naxus_json_parse_value(ptr %data) %tag = call i32 @naxus_json_value_kind(ptr %tree) %array = icmp eq i32 %tag, 5 br i1 %array, label %start, label %invalid ";
+    code = code + "%data = load ptr, ptr %text %tree = call ptr @naxus_json_parse_value(ptr %data) %tag = call i32 @naxus_json_value_kind(ptr %tree) %array = icmp eq i32 %tag, " + this.format.id(policy.valueKind("List:record")) + " br i1 %array, label %start, label %invalid ";
     code = code + "start: %length = call i64 @naxus_json_array_len(ptr %tree) %list = call ptr @naxus_list_ptr_new() %created = icmp ne ptr %list, null br i1 %created, label %loop, label %invalid ";
     code = code + "loop: %i = phi i64 [ 0, %start ], [ %next, %push ] %more = icmp ult i64 %i, %length br i1 %more, label %item, label %done ";
-    code = code + "item: %obj = call ptr @naxus_json_array_at(ptr %tree, i64 %i) %unknown = call i32 @naxus_json_object_unknown_key(ptr %obj, ptr @keys." + id + ", i64 " + width + ") %valid = icmp eq i32 %unknown, 0 br i1 %valid, label %fill, label %fail fill: " + fields;
+    code = code + "item: %obj = call ptr @naxus_json_array_at(ptr %tree, i64 %i) ";
+    if (policy.unknown() == "reject") {
+      code = code + "%unknown = call i32 @naxus_json_object_unknown_key(ptr %obj, ptr @keys." + id + ", i64 " + width + ") %valid = icmp eq i32 %unknown, 0 br i1 %valid, label %fill, label %fail fill: ";
+    } else {
+      code = code + "%kind = call i32 @naxus_json_value_kind(ptr %obj) %valid = icmp eq i32 %kind, " + this.format.id(policy.valueKind("record")) + " br i1 %valid, label %fill, label %fail fill: ";
+    }
+    code = code + fields;
     code = code + "br label %push push: %added = call i1 @push." + row + "(ptr %list, " + ty + " " + current + ") %next = add i64 %i, 1 br i1 %added, label %loop, label %fail ";
     code = code + "done: call void @naxus_json_free(ptr %tree) ret ptr %list fail: call void @naxus_list_ptr_free(ptr %list, ptr @drop." + row + ") br label %invalid invalid: call void @naxus_json_free(ptr %tree) ret ptr null } ";
     return constants + code;

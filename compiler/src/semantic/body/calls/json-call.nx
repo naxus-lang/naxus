@@ -1,3 +1,4 @@
+import { JsonPolicy } from '@naxus/json';
 import { BodySyntax } from '../body-syntax.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { Node } from '../../../syntax/ast/node.nx';
@@ -31,8 +32,10 @@ object JsonCall {
     return syntax.fail(nodes, index, "expected preceding decode");
   }
 
-  // The fourth element, when present, is a quoted, checked JSON value.
+  // The fourth element is either a checked default or a null slot for
+  // an absent field. A literal JSON null is still validated as input.
   schema(kind: string, members: List<Member>): string {
+    let policy = new JsonPolicy { api: "strict" };
     let fields = "";
     for (let i = 0; i < members.length(); i = i + 1) {
       let field = members[i];
@@ -46,7 +49,8 @@ object JsonCall {
         if (i > 0) {
           if (members[i - 1].owner == "wire-default:" + kind) { initial = "," + members[i - 1].typeName; }
         }
-        fields = fields + '["' + field.name + '","' + ty + '",' + child + initial + "]";
+        if (policy.missing(false, initial.length() > 0, policy.absentStrict(ty), false) == "null") { initial = ",null"; }
+        fields = fields + '["' + field.name + '","' + policy.reader(ty) + '",' + child + initial + "]";
       }
     }
     return "[" + fields + "]";

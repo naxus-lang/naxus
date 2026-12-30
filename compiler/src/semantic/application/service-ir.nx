@@ -1,3 +1,4 @@
+import { JsonPolicy } from '@naxus/json';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { IntegerLiteral } from '../types/integer-literal.nx';
@@ -191,32 +192,48 @@ class ServiceIr {
   // Walk in reverse declaration order. Lowering reverses this list to
   // match the wire tree, with a slot for each parent followed by its fields.
   // A missing rule, @Required(), and a JSON string literal "" are distinct.
-  inputRules(g: SourceGraph, out: List<CheckedValue>, rules: List<int>, row: string, patch: boolean): boolean {
+  inputRules(g: SourceGraph, out: List<CheckedValue>, rules: List<int>, row: string, api: string): boolean {
+    let policy = new JsonPolicy { api: api };
     let f = g.named(row);
     if (f < 0) { return false; }
     for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
       let link = g.nodeAt(f, p);
       let field = g.nodeAt(f, link.right);
       let ty = this.typeOf(g, f, field.left);
-      if (ty != "string") {
-        if (ty != "List:string") {
-          if (this.inputRules(g, out, rules, ty, patch) == false) { return false; }
-          ty = "Wire:" + ty;
+      if (api == "flat") {
+        // Only Map<string, string> has JSON value storage in this ABI.
+        if (ty == "Map") {
+          let argument = g.nodeAt(f, field.left).left;
+          for (let k = 0; k < 2; k = k + 1) {
+            if (argument < 0) { return false; }
+            let item = g.nodeAt(f, argument).right;
+            if (g.wordAt(f, item) != "string") { return false; }
+            if (g.nodeAt(f, item).left >= 0) { return false; }
+            argument = g.nodeAt(f, argument).left;
+          }
+          if (argument >= 0) { return false; }
+        }
+      } else {
+        if (ty != "string") {
+          if (ty != "List:string") {
+            if (this.inputRules(g, out, rules, ty, api) == false) { return false; }
+            ty = "Wire:" + ty;
+          }
         }
       }
-      if (field.kind == NodeKind.Optional) { ty = "Json:Text"; }
-      let rule = -1;
+      let nullable = field.kind == NodeKind.Optional;
+      if (nullable) { if (ty == "string") { ty = "Json:Text"; } }
+      let required = link.token >= 0;
+      if (required) { if (g.wordAt(f, p) != "Required") { return false; } }
+      let encoded = "";
       if (field.right >= 0) {
-        let encoded = this.defaults.encode(g, f, field.right, ty);
+        encoded = this.defaults.encode(g, f, field.right, ty);
         if (encoded == "") { return false; }
-        if (patch == false) {
-          if (link.token < 0) { rule = this.text(out, encoded); }
-        }
       }
-      if (link.token >= 0) {
-        if (g.wordAt(f, p) != "Required") { return false; }
-        rule = this.text(out, "");
-      }
+      let rule = -1;
+      let action = policy.missing(required, field.right >= 0, nullable, false);
+      if (action == "default") { rule = this.text(out, encoded); }
+      if (required) { rule = this.text(out, ""); }
       rules.add(rule);
     }
     return true;
@@ -262,19 +279,29 @@ class ServiceIr {
     let chain = this.arg(out, this.arg(out, -1, body), fields);
     chain = this.arg(out, chain, this.number(out, out[fields].right));
     chain = this.arg(out, chain, optional);
+    let api = "input";
+    if (patch) { api = "patch"; }
+    return this.decoder(g, out, row, chain, "app:decode_input", api);
+  }
+
+  decoder(g: SourceGraph, out: List<CheckedValue>, row: string, chain: int, op: string, api: string): int {
     let rules = new List<int> {};
-    if (this.inputRules(g, out, rules, row, patch) == false) { return -1; }
+    if (this.inputRules(g, out, rules, row, api) == false) { return -1; }
     let needed = false;
     for (let k = 0; k < rules.length(); k = k + 1) {
       if (rules[k] >= 0) { needed = true; }
     }
-    if (needed == false) { return this.emit(out, row, "app:decode_input", chain, -1); }
+    if (needed == false) {
+      if (api == "flat") { chain = this.arg(out, chain, this.number(out, 0)); }
+      return this.emit(out, row, op, chain, -1);
+    }
     let start = out.length();
     for (let j = rules.length() - 1; j >= 0; j = j - 1) {
       this.emit(out, "void", "input-rule", rules[j], -1);
     }
     let table = this.emit(out, "void", "input-rules", start, rules.length());
-    return this.emit(out, row, "app:decode_input_rules", this.arg(out, chain, table), -1);
+    if (api == "flat") { return this.emit(out, row, op, this.arg(out, chain, table), -1); }
+    return this.emit(out, row, op + "_rules", this.arg(out, chain, table), -1);
   }
 
   codec(g: SourceGraph, out: List<CheckedValue>, row: string, value: int, decode: boolean): int {
@@ -295,11 +322,24 @@ class ServiceIr {
     if (decode) {
       if (out[value].typeName != "string") { return -1; }
       if (list != 0) { return -1; }
-      return this.three(out, row, "decode", value, schema, size);
+      let args = this.arg(out, this.arg(out, this.arg(out, -1, value), schema), size);
+      let reader = -1;
+      for (let k = out[schema].left; k < schema; k = k + 1) {
+        if ((out[k].left & 7) == 1) {
+          let file = g.completedInput("@naxus/json/JsonInteger");
+          if (file < 0) { return -1; }
+          let symbol = g.symbol(file, "JsonInteger") + ".readSigned$.string.int.int.boolean";
+          reader = this.emit(out, g.symbol(file, "JsonIntegerResult"), "json reader:" + symbol, -1, -1);
+          k = schema;
+        }
+      }
+      if (reader < 0) { reader = this.number(out, 0); }
+      return this.decoder(g, out, row, this.arg(out, args, reader), "app:decode_checked", "flat");
     }
     for (let i = out[schema].left; i < schema; i = i + 1) {
       // A request-local string list owns Text views, not an array of records.
-      if (out[i].left > 4) { return -1; }
+      // Explicit i64 uses the same integer storage slot with the width flag.
+      if (out[i].left > 4) { if (out[i].left != 17) { return -1; } }
       if (out[i].left == 4) { if (list != 0) { return -1; } }
     }
     let args = this.arg(out, this.arg(out, this.arg(out, -1, value), schema), size);

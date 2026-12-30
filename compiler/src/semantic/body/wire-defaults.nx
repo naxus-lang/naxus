@@ -51,6 +51,11 @@ class WireDefaults {
       if (g.nodeAt(target, g.declarationRoot(target)).kind != NodeKind.Namespace) { return ""; }
       return this.encode(g, target, atom, ty);
     }
+    if (ty == "double") {
+      if (this.defaults.valid(g, file, index, ty) == false) { return ""; }
+      let initial = this.flat(g, file, index, ty);
+      return initial.substring(1, initial.length());
+    }
     if ("|int|i64|".contains("|" + ty + "|")) {
       let negative = n.kind == NodeKind.Unary;
       let value = index;

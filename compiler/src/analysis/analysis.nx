@@ -1,3 +1,4 @@
+import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
 import { SyntaxImage } from '../project/syntax-image.nx';
 import { SyntaxCache } from '../source/syntax-cache.nx';
@@ -46,7 +47,29 @@ class Analysis {
           let node = g.nodeAt(file, i);
           if (g.wordAt(file, node.left) == "Json") {
             if (js) { return true; }
-            if (g.wordAt(file, g.nodeAt(file, node.right).right) == "List") { return true; }
+            let target = g.nodeAt(file, node.right).right;
+            if (g.wordAt(file, target) == "List") {
+              let args = g.nodeAt(file, target).left;
+              if (args < 0) { return false; }
+              target = g.nodeAt(file, args).right;
+            }
+            // Only a native integer slot needs the decimal reader. Resolve
+            // from this call's imports, including renamed package exports.
+            let owner = g.importedFile(file, g.wordAt(file, target));
+            if (owner >= 0) {
+              let root = g.declarationRoot(owner);
+              if (g.nodeAt(owner, root).kind == NodeKind.Decorated) { root = g.nodeAt(owner, root).right; }
+              if (g.nodeAt(owner, root).kind == NodeKind.Struct) {
+                if (g.nodeAt(owner, root).right >= 0) { return true; }
+                for (let p = g.nodeAt(owner, root).left; p >= 0; p = g.nodeAt(owner, p).left) {
+                  let field = g.nodeAt(owner, g.nodeAt(owner, p).right);
+                  let ty = g.wordAt(owner, field.left);
+                  if (ty == "int") { return true; }
+                  if (ty == "i32") { return true; }
+                  if (ty == "i64") { return true; }
+                }
+              }
+            }
           }
         }
       }

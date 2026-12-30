@@ -397,7 +397,7 @@ def tracked(root):
     for opt in ("-O0", "-O2"):
         run(ROOT, *CLANG, opt, "-fsanitize=address", "-DNX_ALLOC_PROFILE", "-Iruntime",
             "-include", "scripts/track-alloc.h", "scripts/track-alloc.c",
-            "scripts/bootstrap/json-record.c", "runtime/naxus_application.c",
+            "scripts/bootstrap/json-record.c", "runtime/naxus_application.c", "runtime/naxus_application_json.c",
             "runtime/naxus_json.c", "runtime/naxus_rt.c", "runtime/naxus_list.c",
             "runtime/naxus_service_http.c", "runtime/naxus_http.c",
             "runtime/naxus_map.c", "-lm", "-o", binary)

@@ -68,6 +68,7 @@ class NativeReachability {
       for (let i = start; i < end; i = i + 1) { methods.add(values[i]); }
       for (let i = 0; i < start; i = i + 1) {
         if (values[i].op.startsWith("request:")) { methods.add(values[i]); }
+        if (values[i].op.startsWith("json reader:")) { methods.add(values[i]); }
       }
       this.prune(methods, exports);
       for (let i = start; i < end; i = i + 1) { values[i] = methods[i - start]; }

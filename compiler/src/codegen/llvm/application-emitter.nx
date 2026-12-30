@@ -79,6 +79,23 @@ class ApplicationEmitter {
     return "";
   }
 
+  // Adapt the ordinary checked row return to a borrowed token and an
+  // output slot. The runtime never owns the temporary result or its error.
+  integerAdapter(reader: CheckedValue): string {
+    let symbol = this.fmt.symbol(reader.op.substring(12, reader.op.length()));
+    let row = this.fmt.symbol(reader.typeName);
+    let ty = "%row." + row;
+    let code = "define internal i32 @json.read(ptr %text, i64 %size, i32 %flags, ptr %out) { entry: ";
+    code = code + "%fits = icmp ule i64 %size, 2147483647 br i1 %fits, label %parse, label %bad parse: ";
+    code = code + "%length = trunc i64 %size to i32 %width = and i32 %flags, 16 %wide = icmp ne i32 %width, 0 ";
+    code = code + "%result = alloca " + ty + " store " + ty + " zeroinitializer, ptr %result ";
+    code = code + "%failed = alloca { i1, ptr, i64, i32, i1 } store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
+    code = code + "%value = call " + ty + " @" + symbol + "(ptr null, ptr %text, i32 0, i32 %length, i1 %wide, ptr %result, ptr %failed) ";
+    code = code + "call void @drop." + row + "(ptr %result) %error = load i1, ptr %failed br i1 %error, label %bad, label %check ";
+    code = code + "check: %ok = extractvalue " + ty + " %value, 0 br i1 %ok, label %save, label %bad ";
+    return code + "save: %number = extractvalue " + ty + " %value, 1 store i64 %number, ptr %out ret i32 1 bad: ret i32 0 } ";
+  }
+
   emit(values: List<CheckedValue>, end: int, native: string, ioError: boolean): string {
     let names = new List<string> {};
     let declared = new List<string> {};
@@ -99,6 +116,7 @@ class ApplicationEmitter {
     // Native request methods and the stream queue share the same abort
     // entry. Emit its declaration once, even when both are present.
     let needsAbort = false;
+    let adapter = "";
     if (native != "") {
       needsAbort = true;
       header = header + "declare ptr @nx_app_keep(ptr, ptr, ptr) ";
@@ -110,6 +128,10 @@ class ApplicationEmitter {
       let op = v.op;
       let id = this.id(n);
       let name = "%v" + id;
+      if (op.startsWith("json reader:")) {
+        if (adapter == "") { adapter = this.integerAdapter(v); }
+        name = "ptrtoint (ptr @json.read to i64)";
+      }
       if (op == "response") { slots = slots + "%selected = alloca i64 "; }
       if (op == "local-row") {
         slots = slots + "%row" + id + " = alloca i64, i64 " + this.id(v.left) + " " + name + " = ptrtoint ptr %row" + id + " to i64 ";
@@ -223,7 +245,7 @@ class ApplicationEmitter {
       } else { code = code + this.instructions(v, n, names, values); }
     }
     if (needsAbort) { header = "declare void @nx_app_abort(ptr) " + header; }
-    let body = native + "define i64 @nx_application_body(ptr %ctx) { entry: " + slots + code + "ret i64 0 " + failure + "} ";
+    let body = native + adapter + "define i64 @nx_application_body(ptr %ctx) { entry: " + slots + code + "ret i64 0 " + failure + "} ";
     if (server == "") {
       return header + body + "declare i64 @nx_app_invoke(ptr, ptr) define i32 @main() { %word = call i64 @nx_app_invoke(ptr null, ptr null) %status = trunc i64 %word to i32 ret i32 %status }";
     }

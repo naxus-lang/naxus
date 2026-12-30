@@ -27,6 +27,7 @@ def build_archives(sdk):
     # Keep object boundaries so ld can select the members used by the IR.
     # All inputs come from this SDK's verified runtime snapshot.
     groups = {"core": ("rt_native.c", "legacy_prefix.c", "list.c", "map.c", "json.c"),
+              "application_json": ("application_json.c",),
               "host": ("io_binary.c", "io_text.c", "process.c", "path.c", "file_kind.c"),
               "child": ("child.c",),
               "environment": ("environment.c",),

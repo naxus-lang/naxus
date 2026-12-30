@@ -237,7 +237,7 @@ int main(int argc, char **argv) {
         run(work, sdk / "bin/naxus", "build", *(["--release"] if profile == "release" else []))
         module = work / "out" / profile / "main.mjs"
         run(work, *BASE["CLANG"], opt, f"-DFIELD_KIND={field}", "-I", runtime, decoder,
-            *(runtime / f"naxus_{name}.c" for name in ("application", "json", "rt", "list", "map")),
+            *(runtime / f"naxus_{name}.c" for name in ("application", "application_json", "json", "rt", "list", "map")),
             "-lm", "-o", work / "integers")
         for result in (run(work, "node", module), run(work, work / "integers", *inputs)):
             assert result.stdout.splitlines() == expected, (profile, result)

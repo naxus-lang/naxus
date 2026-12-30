@@ -1,0 +1,150 @@
+// JSON syntax shared by specialization and the stream adapters.
+// Work with Unicode scalars. All delimiters and number tokens are ASCII.
+class JsonSyntax {
+  // Container grammar. Both readers and writers use the same tuple of
+  // opening, closing, member and key separators. A missing key separator
+  // identifies a sequence of values, with no member names.
+  container(named: boolean): string {
+    if (named) { return "{},:"; }
+    return "[],";
+  }
+
+  truth(value: boolean): string {
+    if (value) { return "true"; }
+    return "false";
+  }
+
+  nil(): string { return "null"; }
+
+  // Token tags agree with valueKind. A literal still needs a complete
+  // spelling check. Invalid inputs must not be classified as JSON null.
+  token(c: int): int {
+    if (c == 34) { return 1; }
+    if (c == this.container(true).codePointAt(0)) { return 4; }
+    if (c == this.container(false).codePointAt(0)) { return 5; }
+    if (c == this.truth(true).codePointAt(0)) { return 3; }
+    if (c == this.truth(false).codePointAt(0)) { return 3; }
+    if (c == this.nil().codePointAt(0)) { return 0; }
+    if (this.numberEdges().codePointAt(7 + this.numberInput(c)) != 48) { return 2; }
+    return -1;
+  }
+
+  hex(c: int): int {
+    if (c >= 48) { if (c <= 57) { return c - 48; } }
+    if (c >= 65) { if (c <= 70) { return c - 55; } }
+    if (c >= 97) { if (c <= 102) { return c - 87; } }
+    return -1;
+  }
+
+  requestDepth(): int { return 32; }
+
+  space(c: int): boolean {
+    if (c == 32) { return true; }
+    if (c == 9) { return true; }
+    if (c == 10) { return true; }
+    if (c == 13) { return true; }
+    return false;
+  }
+
+  // 0 = copy, 1 = prefix with a backslash, 2 = encode as a hex unit.
+  escape(c: int): int {
+    if (c < 32) { return 2; }
+    if (c == 34) { return 1; }
+    if (c == 92) { return 1; }
+    return 0;
+  }
+
+  // Negative means invalid, zero introduces a UTF-16 escape.
+  unescape(c: int): int {
+    if (c == 110) { return 10; }
+    if (c == 114) { return 13; }
+    if (c == 116) { return 9; }
+    if (c == 102) { return 12; }
+    if (c == 98) { return 8; }
+    if (c == 117) { return 0; }
+    if (c == 34) { return c; }
+    if (c == 92) { return c; }
+    if (c == 47) { return c; }
+    return -1;
+  }
+
+  // Number-token automaton. Index by zero, nonzero, minus, plus, point,
+  // exponent. State 0 stops the token. Only final states may stop.
+  numberInput(c: int): int {
+    if (c == 48) { return 1; }
+    if (c >= 49) { if (c <= 57) { return 2; } }
+    if (c == 45) { return 3; }
+    if (c == 43) { return 4; }
+    if (c == 46) { return 5; }
+    if (c == 69) { return 6; }
+    if (c == 101) { return 6; }
+    return 0;
+  }
+
+  numberEdges(): string {
+    // terminator, zero, digit, -, +, ., e/E
+    return "0000000" + // stop
+           "0342000" + // start
+           "0340000" + // sign
+           "0000057" + // leading zero
+           "0440057" + // integer digits
+           "0660000" + // point
+           "0660007" + // fraction
+           "0998800" + // exponent
+           "0990000" + // exponent sign
+           "0990000";  // exponent digits
+  }
+
+  numberFinal(): string { return "0001101001"; }
+
+  // A compact alphabet for hosts with indexed strings. The numeric
+  // classes fit a digit. Whitespace has its own marker outside the DFA.
+  alphabet(): string {
+    let digits = "0123456";
+    let chars = "";
+    for (let i = 0; i < 128; i = i + 1) {
+      let index = this.numberInput(i);
+      if (this.space(i)) { chars = chars + "s"; }
+      else { chars = chars + digits.substring(index, index + 1); }
+    }
+    return chars;
+  }
+
+  spaces(text: string, start: int): int {
+    for (let i = start; i < text.length(); i = i + 1) {
+      if (this.space(text.codePointAt(i)) == false) { return i; }
+    }
+    return text.length();
+  }
+
+  consume(text: string, start: int, token: string): int {
+    let pos = this.spaces(text, start);
+    let end = pos + token.length();
+    if (end > text.length()) { return -1; }
+    if (text.substring(pos, end) != token) { return -1; }
+    return this.spaces(text, end);
+  }
+
+  // A delimiter just bounds the candidate. The destination reader checks
+  // the complete original span, including any malformed exponent.
+  tokenEnd(text: string, pos: int): int {
+    for (let i = pos; i < text.length(); i = i + 1) {
+      let c = text.codePointAt(i);
+      if (c == this.container(true).codePointAt(2)) { return i; }
+      if (c == this.container(true).codePointAt(1)) { return i; }
+      if (this.space(c)) { return i; }
+    }
+    return text.length();
+  }
+
+  // Only specialize a string if the decoded text is exactly its content.
+  quotedEnd(text: string, pos: int): int {
+    if (text.codePointAt(pos) != 34) { return -1; }
+    for (let n = pos + 1; n < text.length(); n = n + 1) {
+      let c = text.codePointAt(n);
+      if (c == 34) { return n; }
+      if (this.escape(c) != 0) { return -1; }
+    }
+    return -1;
+  }
+}

@@ -49,6 +49,13 @@ class NativeSelection {
       if (op == "text:starts_with") { usage.require(NativeFeature.TextPrefix); }
       if (op == "loopRead:text:starts_with") { usage.require(NativeFeature.TextPrefix); }
       if (op == "application") { usage.require(NativeFeature.Application); }
+      if (op.startsWith("app:")) {
+        if (op.startsWith("app:decode")) { usage.require(NativeFeature.Json); }
+        if (op.startsWith("app:encode")) { usage.require(NativeFeature.Json); }
+        if (op == "app:json_container") { usage.require(NativeFeature.Json); }
+        if (op == "app:input_state") { usage.require(NativeFeature.Json); }
+        if (op == "app:valid") { usage.require(NativeFeature.Json); }
+      }
       if (op == "http") { usage.require(NativeFeature.Http); }
       if (op == "web") { usage.require(NativeFeature.Web); }
       if (op == "web-tls") { usage.require(NativeFeature.ServerTls); }

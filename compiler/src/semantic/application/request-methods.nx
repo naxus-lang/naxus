@@ -79,8 +79,9 @@ class RequestMethods {
     let first = 0;
     let searching = first < end;
     for (; searching; ) {
+      if (service[first].op.startsWith("json reader:")) { searching = false; }
       if (service[first].op.startsWith("request:")) { searching = false; }
-      else { first = first + 1; searching = first < end; }
+      if (searching) { first = first + 1; searching = first < end; }
     }
     if (first == end) { return end; }
     let out = new List<CheckedValue> {};
@@ -89,8 +90,15 @@ class RequestMethods {
       starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}, owned: new List<ServiceObject> {}
     };
     let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
+    let bound = false;
     for (let i = first; i < end; i = i + 1) {
       let call = service[i];
+      if (call.op.startsWith("json reader:")) {
+        if (bound == false) {
+          if (this.objects.jsonReader(g, signatures, cache, out) == false) { return -1; }
+          bound = true;
+        }
+      }
       if (call.op.startsWith("request:")) {
         let origin = service[call.right];
         let f = origin.left;

@@ -1,0 +1,97 @@
+// Finite decisions for a declared field. Neither storage tags nor compiler
+// nodes cross this boundary. "missing" never means an explicit JSON null.
+object JsonPolicy {
+  private api: string;
+
+  unknown(): string {
+    if (this.api == "input") { return "ignore"; }
+    if (this.api == "patch") { return "ignore"; }
+    if (this.api == "map") { return "keep"; }
+    if (this.api == "rows") { return "keep"; }
+    return "reject";
+  }
+
+  duplicate(): string {
+    if (this.api == "list") { return "first"; }
+    if (this.api == "flat") { return "first"; }
+    if (this.api == "rows") { return "last"; }
+    if (this.api == "map") { return "last"; }
+    return "reject";
+  }
+
+  missing(required: boolean, initial: boolean, nullable: boolean, emptyList: boolean): string {
+    if (required) { return "reject"; }
+    if (this.api == "patch") { return "omit"; }
+    if (initial) { return "default"; }
+    if (nullable) { return "null"; }
+    if (this.api == "input") { if (emptyList) { return "empty"; } }
+    return "reject";
+  }
+
+  explicitNull(nullable: boolean): string {
+    if (nullable) { return "null"; }
+    return "reject";
+  }
+
+  // States returned by inputState and accepted by encodePatch.
+  state(present: boolean, isNull: boolean): string {
+    if (present == false) { return this.missing(false, false, true, false); }
+    if (isNull) { return this.explicitNull(true); }
+    return "value";
+  }
+
+  // The input API reports only declared paths. The simple JS record API
+  // also distinguishes wrong root and wrong element from invalid syntax.
+  reason(error: string): string {
+    if (this.api == "record") {
+      if (error == "root") { return "expected object"; }
+      if (error == "missing") { return "missing "; }
+      if (error == "list") { return "expected array: "; }
+      if (error == "item") { return "expected string: "; }
+      if (error == "unknown") { if (this.unknown() == "reject") { return "unknown field"; } return ""; }
+      if (error == "duplicate") { if (this.duplicate() == "reject") { return "duplicate field"; } return ""; }
+      return "invalid JSON";
+    }
+    if (this.api == "strict") { return "$"; }
+    if (error == "type") { return "$type."; }
+    if (error == "duplicate") { return "$duplicate"; }
+    return "$json";
+  }
+
+  // Specialize a typed JS slot once. No declaration names or nullable
+  // language types are needed while traversing a response.
+  reader(kind: string): string {
+    if (kind == "Json:Text") {
+      if (this.explicitNull(true) == "null") { return "optional"; }
+      return "string";
+    }
+    if (kind == "Json:Params") { return "params"; }
+    if (kind == "List:string") { return "strings"; }
+    if (kind.startsWith("List:Wire:")) { return "records"; }
+    if (kind.startsWith("Wire:")) { return "record"; }
+    return kind;
+  }
+
+  // JsonParams can be absent but, unlike an optional string, cannot be null.
+  absentStrict(kind: string): boolean {
+    if (kind == "Json:Params") { return true; }
+    if (kind == "Json:Text") { return true; }
+    return false;
+  }
+
+  // JSON value kinds used by the Native storage interface. Declaration
+  // resolution and the choice between the integer readers stay with the caller.
+  valueKind(kind: string): int {
+    if (kind == "string") { return 1; }
+    if (kind == "int") { return 2; }
+    if (kind == "i32") { return 2; }
+    if (kind == "i64") { return 2; }
+    if (kind == "double") { return 2; }
+    if (kind == "boolean") { return 3; }
+    if (kind == "record") { return 4; }
+    if (kind == "Map") { return 4; }
+    if (kind == "List:string") { return 5; }
+    if (kind == "List:record") { return 5; }
+    return -1;
+  }
+}

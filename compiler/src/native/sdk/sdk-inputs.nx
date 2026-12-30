@@ -104,7 +104,7 @@ class SdkInputs {
     if (use.has(NativeFeature.Kv)) { plan.add(NativeInputKind.Source, runtime + "kv.c"); }
     if (core == "") {
       if (this.either(app, use.has(NativeFeature.Maps))) { plan.add(NativeInputKind.Source, runtime + "map.c"); }
-      if (this.either(app, use.has(NativeFeature.Json))) { plan.add(NativeInputKind.Source, runtime + "json.c"); }
+      if (use.has(NativeFeature.Json)) { plan.add(NativeInputKind.Source, runtime + "json.c"); }
     }
     let web = use.has(NativeFeature.Web);
     let reactive = use.has(NativeFeature.Reactive);
@@ -127,7 +127,10 @@ class SdkInputs {
         plan.add(NativeInputKind.Source, runtime + "observers.c");
       }
     }
-    if (app) { plan.add(NativeInputKind.Source, runtime + "application.c"); }
+    if (app) {
+      plan.add(NativeInputKind.Source, runtime + "application.c");
+      if (use.has(NativeFeature.Json)) { this.component(root, "application_json", level, plan); }
+    }
     if (this.either(web, use.has(NativeFeature.Http))) {
       plan.add(NativeInputKind.Flag, "-DNX_HTTP_PACKAGE");
       plan.add(NativeInputKind.Source, runtime + "http.c");

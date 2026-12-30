@@ -6,7 +6,7 @@ import {join} from "node:path";
 
 const names = ["nxHttpRequest", "nxHttpStatus", "nxHttpBody", "nxHttpContentType",
                "nxHttpCount", "nxHttpCancel", "nxJsonRecord"];
-const helpers = names.map(name => readFileSync(join(process.argv[2], name + ".mjs"), "utf8"));
+const helpers = [...names, "nxJsonRecordRules"].map(name => readFileSync(join(process.argv[2], name + ".mjs"), "utf8"));
 const pending = [];
 const fetch = (_, options) => new Promise(resolve => pending.push({options, resolve}));
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -110,7 +110,7 @@ console.log("Error status, media type and raw error body scoped to the callback 
 // transport completion cannot reach a cancelled writer, even if fetch resolves.
 const env = {baseURI: "https://local.invalid/editor", cookie: ""};
 const [write, stop, queue, envelope] = Function("fetch", "document", "location",
-    ["nxHttpRequest", "nxHttpWrite", "nxHttpCancel", "nxJsonEnvelope"].map(
+    ["nxHttpRequest", "nxHttpWrite", "nxHttpCancel", "nxJsonEnvelopeRules", "nxJsonEnvelope"].map(
         name => readFileSync(join(process.argv[2], name + ".mjs"), "utf8")).join("\n") +
     "\nreturn [nxHttpWrite,nxHttpCancel,nxHttpRequest,nxJsonEnvelope];")(
         fetch, env, new URL(env.baseURI));

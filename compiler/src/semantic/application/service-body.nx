@@ -308,6 +308,13 @@ class ServiceBody {
         }
       }
       if (text == "<") { return this.ir.emit(out, "boolean", "cmp:slt", left, right); }
+      if (kind == out[right].typeName) {
+        if ("|int|i64|".contains("|" + kind + "|")) {
+          if (text == ">") { return this.ir.emit(out, "boolean", "cmp:sgt", left, right); }
+          if (text == ">=") { return this.ir.emit(out, "boolean", "cmp:sge", left, right); }
+          if (text == "<=") { return this.ir.emit(out, "boolean", "cmp:sle", left, right); }
+        }
+      }
       if (text != "==") { if (text != "!=") { return -1; } }
       let equal = -1;
       if (kind == "string") { equal = this.ir.two(out, "boolean", "equal", left, right); }

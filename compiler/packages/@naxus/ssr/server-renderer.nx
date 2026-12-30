@@ -19,6 +19,11 @@ class ServerRenderer {
     return text + value.substring(start, value.length());
   }
 
+  truth(value: boolean): string {
+    if (value) { return "true"; }
+    return "false";
+  }
+
   decimal(value: int): string { return this.wideDecimal(i64(value)); }
 
   // Negate only the remainder so INT64_MIN also has a decimal representation.

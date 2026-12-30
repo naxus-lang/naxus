@@ -1,0 +1,20 @@
+// Combine adjacent runs, keeping retained copies logarithmic in the
+// number of fragments. Works in both Native and request-scoped methods.
+class ServerFragments {
+  join(parts: List<string>): string {
+    let start = 0;
+    let end = parts.length();
+    if (end == 0) { return ""; }
+    for (; start + 1 < end; ) {
+      let next = end;
+      for (let i = start; i < end; i = i + 2) {
+        let run = parts[i];
+        if (i + 1 < end) { run = run + parts[i + 1]; }
+        parts.add(run);
+      }
+      start = next;
+      end = parts.length();
+    }
+    return parts[start];
+  }
+}

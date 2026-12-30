@@ -406,6 +406,14 @@ class JsViews {
         if (view.scope >= 0) { code = code + this.stores.emit(g, plan, values, live, initial, view.scope, lf, links); }
         let connect = "";
         let claim = plan.initialBase(f) >= 0;
+        // The fixed-node claim builder cannot install a dynamic range or
+        // wire a child's input/output. Keep the ordinary factory intact.
+        if (claim) {
+          for (let j = plan.base(f); j < plan.end(f); j = j + 1) {
+            let op = plan.webPart(j).operation;
+            if ("|nxBranch|nxRepeat|input|output|channel|".contains("|" + op + "|")) { claim = false; }
+          }
+        }
         for (let j = 0; j < live.declarations(); j = j + 1) {
           let i = live.declaration(j);
           if (initial[i] != "") {

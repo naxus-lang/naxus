@@ -5,32 +5,36 @@ import { UiNode } from '../../template/ui-node.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
 import { UiRole } from '../../template/ui-role.nx';
 
-// Only the shell, opted-in screens and their direct children participate.
+// Only the shell, opted-in screens and their reachable children participate.
 // An action is cached once per node, never the rendered source or a reason.
 class HtmlChecks {
   constructor(private diagnostics: Diagnostics) {}
 
   binding(plan: ViewPlan, n: UiNode, kind: string): string {
-    if (n.file == plan.host()) { return ""; }
-    if (n.limit != n.first + 1) { return ""; }
-    let u = plan.use(n.first);
-    if (u.source != n.file) { return ""; }
-    if (u.kind != "field") { return ""; }
-    if (u.typeName == "int") { return kind; }
-    if (u.typeName == "i64") { return kind; }
-    if (u.typeName == "string") { return kind; }
-    return "";
+    if (n.limit <= n.first) { return ""; }
+    for (let k = n.first; k < n.limit; k = k + 1) {
+      let u = plan.use(k);
+      if ("|field|for|literal|compare|member|".contains("|" + u.kind + "|") == false) { return ""; }
+      if (u.kind == "field") {
+        if (u.source != n.file) { return ""; }
+        if (u.typeName.startsWith("List:")) {
+          if (kind != "for") { return ""; }
+        } else {
+          if ("|int|i64|boolean|string|".contains("|" + u.typeName + "|") == false) { return ""; }
+        }
+      }
+    }
+    return kind;
   }
 
-  checkChild(plan: ViewPlan, n: UiNode, i: int, nested: boolean): string {
-    if (nested) { return ""; }
-    if (n.file == plan.host()) { return ""; }
-    if (plan.repeated(i)) { return ""; }
-    return "child";
+  input(plan: ViewPlan, n: UiNode, h: HtmlPart): string {
+    if (n.input < 0) { return ""; }
+    if (h.kind == "fixed") { return "input"; }
+    return this.binding(plan, n, "input");
   }
 
   checkElement(h: HtmlPart): string {
-    if ("|table|tr|td|th|thead|tbody|textarea|select|option|pre|".contains("|" + h.name + "|")) { return ""; }
+    if ("|table|tr|td|th|thead|tbody|select|option|pre|".contains("|" + h.name + "|")) { return ""; }
     return "element";
   }
 
@@ -40,6 +44,7 @@ class HtmlChecks {
   }
 
   checkTwoWay(plan: ViewPlan, n: UiNode, h: HtmlPart): string {
+    if (n.input >= 0) { return this.input(plan, n, h); }
     if (h.name != "value") { return ""; }
     return this.binding(plan, n, "attribute");
   }
@@ -54,17 +59,18 @@ class HtmlChecks {
   }
 
   checkFixed(h: HtmlPart): string {
-    if ("|method|novalidate|data-nx-node|".contains("|" + h.name + "|")) { return ""; }
+    if ("|method|novalidate|".contains("|" + h.name + "|")) { return ""; }
+    if (h.name.startsWith("data-nx-")) { return ""; }
     if (h.name == "type") { if (h.value == "password") { return ""; } }
     if (h.name == "formControlName") { return "skip"; }
     return "fixed";
   }
 
-  operation(g: SourceGraph, plan: ViewPlan, i: int, nested: boolean): string {
+  operation(g: SourceGraph, plan: ViewPlan, i: int): string {
     let n = plan.node(i);
     let h = plan.htmlPart(i);
     match (n.role) {
-      .Child => { return this.checkChild(plan, n, i, nested); }
+      .Child => { return "child"; }
       .Heading => { return "element"; }
       .Paragraph => { return "element"; }
       .List => { return "element"; }
@@ -74,8 +80,8 @@ class HtmlChecks {
       .Button => { return "element"; }
       .Element => { return this.checkElement(h); }
       .Outlet => { return this.checkOutlet(plan, i); }
-      .Output => { return ""; }
-      .Input => { return ""; }
+      .Output => { return "skip"; }
+      .Input => { return this.input(plan, n, h); }
       .TwoWay => { return this.checkTwoWay(plan, n, h); }
       .Commit => { return "skip"; }
       .Edit => { return "skip"; }
@@ -88,62 +94,57 @@ class HtmlChecks {
       .Reference => { return "skip"; }
       .Literal => { return "literal"; }
       .Text => { return this.binding(plan, n, "text"); }
-      .If => { return ""; }
-      .Else => { return ""; }
-      .For => { return ""; }
-      .Empty => { return ""; }
-      .Track => { return ""; }
+      .If => { return this.binding(plan, n, "if"); }
+      .Else => { return "else"; }
+      .For => { return this.binding(plan, n, "for"); }
+      .Empty => { return "empty"; }
+      .Track => { return this.binding(plan, n, "track"); }
       .Unknown => { return ""; }
     }
   }
 
-  reject(g: SourceGraph, plan: ViewPlan, i: int, nested: boolean): boolean {
+  reject(g: SourceGraph, plan: ViewPlan, i: int): boolean {
     let n = plan.node(i);
     let h = plan.htmlPart(i);
     let reason = "SSR prototype: unsupported " + h.kind;
     if (h.name != "") { if (h.kind != h.name) { reason = reason + " " + h.name; } }
-    if (n.role == UiRole.Text) { reason = reason + " (expected a direct string or int field)"; }
-    if (n.role == UiRole.Child) {
-      if (nested) { reason = reason + " (nested child)"; }
-      else {
-        if (n.file == plan.host()) { reason = reason + " (child in route shell)"; }
-        else { reason = reason + " (repeated child)"; }
-      }
-    }
     if (n.keyEnd > n.key) { this.diagnostics.range(g, n.html, n.key, n.keyEnd, reason); }
     else { this.diagnostics.range(g, n.html, n.start, n.end, reason); }
     return false;
   }
 
-  component(g: SourceGraph, plan: ViewPlan, file: int, nested: boolean, ops: List<string>): boolean {
-    if (plan.initialBase(file) >= 0) {
-      // A screen reused as a child is subject to the stricter depth limit.
-      if (nested) {
-        for (let j = 0; j < plan.placementCount(); j = j + 1) {
-          let child = plan.placement(j);
-          if (child.file == file) { return this.reject(g, plan, plan.base(file) + child.index, true); }
-        }
-      }
-      return true;
+  // Each repeated placement owns its local state. A local list would
+  // require one list per instance, which the current signature cannot carry.
+  // Reject the original loop even if this component was previously checked
+  // at a non-repeated site. Nested loops within a single view are supported.
+  inRows(g: SourceGraph, plan: ViewPlan, file: int): boolean {
+    for (let i = plan.base(file); i < plan.end(file); i = i + 1) {
+      let node = plan.node(i);
+      if (node.role == UiRole.For) { return this.reject(g, plan, i); }
+      if (node.child >= 0) { if (this.inRows(g, plan, node.child) == false) { return false; } }
     }
+    return true;
+  }
+
+  component(g: SourceGraph, plan: ViewPlan, file: int, ops: List<string>): boolean {
+    if (plan.initialBase(file) >= 0) { return true; }
     plan.startInitial(file, ops.length());
     let base = plan.base(file);
     let limit = plan.end(file);
     for (let end = base; end < limit; end = end + 1) {
-      let n = plan.node(end);
-      if (n.owner >= 0) {
-        if (plan.node(base + n.owner).child >= 0) { return this.reject(g, plan, end, nested); }
-      }
-      let op = this.operation(g, plan, end, nested);
-      if (op == "") { return this.reject(g, plan, end, nested); }
+      let op = this.operation(g, plan, end);
+      if (op == "") { return this.reject(g, plan, end); }
       ops.add(op);
     }
-    if (nested == false) {
-      for (let j = 0; j < plan.placementCount(); j = j + 1) {
-        let child = plan.placement(j);
-        if (child.file == file) {
-          if (this.component(g, plan, child.child, true, ops) == false) { return false; }
+    for (let j = 0; j < plan.placementCount(); j = j + 1) {
+      let child = plan.placement(j);
+      if (child.file == file) {
+        let rows = false;
+        for (let k = child.lifetime; k >= 0; k = plan.node(base + k).lifetime) {
+          if (plan.node(base + k).role == UiRole.For) { rows = true; }
         }
+        if (rows) { if (this.inRows(g, plan, child.child) == false) { return false; } }
+        if (this.component(g, plan, child.child, ops) == false) { return false; }
       }
     }
     return true;
@@ -154,17 +155,17 @@ class HtmlChecks {
       let route = g.route(r);
       if (route.server) {
         if (route.page < 0) {
-          if (this.component(g, plan, route.screen, false, ops) == false) { return false; }
+          if (this.component(g, plan, route.screen, ops) == false) { return false; }
         } else {
           for (let k = route.page; k >= 0; k = plan.page(k).parent) {
             let file = plan.page(k).screen;
             if (file >= 0) {
-              if (this.component(g, plan, file, false, ops) == false) { return false; }
+              if (this.component(g, plan, file, ops) == false) { return false; }
             }
           }
         }
       }
     }
-    return this.component(g, plan, plan.host(), false, ops);
+    return this.component(g, plan, plan.host(), ops);
   }
 }

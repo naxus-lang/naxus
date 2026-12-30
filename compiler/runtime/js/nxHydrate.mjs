@@ -9,6 +9,9 @@ function nxMountServer(id) {
 function nxMountServerHost(host, id = host) {
   const seed = host?.firstChild;
   if (seed?.localName !== "template" || !seed.hasAttribute("data-nx-route")) return nxMountHost(host, id);
+  // A dynamic document needs keyed ranges and per-placement seeds.
+  // Never claim it with the fixed-layout protocol.
+  if (seed.hasAttribute("data-nx-dynamic")) return nxMountHost(host, id);
   if (nxRoots.has(id)) throw Error("Already mounted #" + id);
   const match = nxInitialRoute().route;
   if (nxServerRoutes.get(match.index) !== seed.getAttribute("data-nx-version") ||

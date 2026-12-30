@@ -11,7 +11,7 @@ import { SourceGraph } from '../../source/source-graph.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
 
-// One fixed root. Each direct child owns the slots of a distinct type.
+// One fixed root. Component declarations can have many placements.
 // Only explicitly supported roles and operand shapes reach the adapter.
 class DesktopChecks {
   constructor(private types: NativeBindings, private styles: DesktopStyles, private sym: DesktopSymbols, private diagnostics: Diagnostics) {}
@@ -26,7 +26,7 @@ class DesktopChecks {
 
   column(g: SourceGraph, p: ViewPlan, i: int, loop: int): int {
     let n = p.node(i);
-    if (n.limit != n.first + 2) { return -1; }
+    if (n.limit < n.first + 2) { return -1; }
     let row = p.use(n.first);
     if (row.kind != "for") { return -1; }
     if (row.declaration != loop) { return -1; }
@@ -58,9 +58,19 @@ class DesktopChecks {
       args = "string/";
     } else {
       if (n.role == UiRole.Output) {
-        if (n.limit != n.first + 2) { return -1; }
-        if (p.use(n.first).kind != "payload") { return -1; }
-        args = p.use(n.first).typeName + "/";
+        let payload = n.first;
+        if (n.limit == n.first + 5) {
+          // A checked string column followed by the string payload.
+          if (p.use(n.first + 1).typeName != "string") { return -1; }
+          if (p.use(n.first + 2).kind != "separator") { return -1; }
+          payload = payload + 3;
+          if (p.use(payload).argument != 1) { return -1; }
+          if (p.use(payload).typeName != "string") { return -1; }
+          args = "string/";
+        }
+        if (n.limit != payload + 2) { return -1; }
+        if (p.use(payload).kind != "payload") { return -1; }
+        args = args + p.use(payload).typeName + "/";
       } else { if (n.limit != n.first + 1) { return -1; } }
     }
     // TemplateScope has already selected one declaration. Use its ordered
@@ -81,10 +91,24 @@ class DesktopChecks {
   // The common schema and link check have already resolved bindings.
   // A blank action rejects the node before any LLVM or CSS is emitted.
   checkChild(p: ViewPlan, n: UiNode, i: int): string {
-    if (n.file != p.entry()) { return ""; }
-    if (n.owner >= 0) { return ""; }
-    if (p.repeated(i)) { return ""; }
-    return "child";
+    // Reuse the linked placement, including the parent template even
+    // when another parent has the very same local number.
+    for (let k = 0; k < p.placementCount(); k = k + 1) {
+      let site = p.placement(k);
+      if (p.base(site.file) + site.index == i) {
+        if (site.child == n.child) { return "child"; }
+      }
+    }
+    return "";
+  }
+
+  region(p: ViewPlan, i: int): int {
+    let node = p.node(i);
+    let base = i - node.index;
+    for (let j = node.lifetime; j >= 0; j = p.node(base + j).lifetime) {
+      if (p.node(base + j).role == UiRole.For) { return base + j; }
+    }
+    return -1;
   }
 
   checkItem(parent: UiRole): string {
@@ -128,8 +152,10 @@ class DesktopChecks {
   }
 
   checkIf(p: ViewPlan, n: UiNode): string {
-    if (n.owner >= 0) { return ""; }
-    if (n.alternate < 0) { return ""; }
+    if (n.limit == n.first + 1) {
+      let test = p.use(n.first);
+      if (test.kind == "field") { if (test.typeName == "boolean") { return "if"; } }
+    }
     if (n.limit != n.first + 3) { return ""; }
     let first = p.use(n.first);
     let last = p.use(n.first + 2);
@@ -143,7 +169,7 @@ class DesktopChecks {
 
   checkFor(parent: UiRole): string {
     if (parent == UiRole.List) { return "rows"; }
-    return "";
+    return "repeat";
   }
 
   checkTrack(parent: UiRole): string {
@@ -182,7 +208,7 @@ class DesktopChecks {
       .If => { return this.checkIf(p, n); }
       .Else => { return "else"; }
       .For => { return this.checkFor(parent); }
-      .Empty => { return ""; }
+      .Empty => { return "empty"; }
       .Track => { return this.checkTrack(parent); }
       .Unknown => { return ""; }
     }
@@ -201,13 +227,12 @@ class DesktopChecks {
     let reason = h.kind;
     if (h.name != "") { if (h.kind != h.name) { reason = reason + " " + h.name; } }
     if (n.role == UiRole.Child) {
-      reason = "child (expected a direct child of the root)";
-      if (n.file == p.entry()) { if (n.owner < 0) { reason = "child (repeated child)"; } }
+      reason = "child (expected a checked placement outside a flex panel)";
     }
-    if (n.role == UiRole.Input) { reason = "input (expected a field)"; }
+    if (n.role == UiRole.Input) { reason = "input (expected a field, fixed string or row column)"; }
     if (n.role == UiRole.Output) { reason = "output (expected a payload handler)"; }
-    if (n.role == UiRole.If) { reason = "if (expected one root integer > 0 condition with else)"; }
-    if (n.role == UiRole.For) { reason = "for (expected a list with one keyed item)"; }
+    if (n.role == UiRole.If) { reason = "if (expected a boolean field or integer > 0)"; }
+    if (n.role == UiRole.For) { reason = "for (expected a list with one keyed item or keyed children)"; }
     let message = "unsupported desktop binding: " + reason;
     if (n.keyEnd > n.key) { this.diagnostics.range(g, n.html, n.key, n.keyEnd, message); }
     else { this.diagnostics.range(g, n.html, n.start, n.end, message); }
@@ -276,25 +301,39 @@ class DesktopChecks {
       if (item.component) {
         if (p.enabled(item.file) == false) { return this.fail(g, "unmounted component"); }
       } else {
-        if (g.isState(item.file) == false) { return this.fail(g, "service"); }
-        if (state >= 0) { return this.fail(g, "multiple stores"); }
-        if (item.scope < 0) { return this.fail(g, "unscoped store"); }
-        if (item.scope != p.item(p.find(p.entry())).scope) { return this.fail(g, "nested store scope"); }
-        state = item.file;
+        if (g.isState(item.file) == false) {
+          // A root-scoped service uses the application frame's native
+          // storage. A nested service scope needs a separate frame.
+          if (item.scope >= 0) {
+            if (item.scope != p.item(p.find(p.entry())).scope) { return this.fail(g, "nested service scope"); }
+          }
+        } else {
+          if (state >= 0) { return this.fail(g, "multiple stores"); }
+          if (item.scope < 0) { return this.fail(g, "unscoped store"); }
+          if (item.scope != p.item(p.find(p.entry())).scope) { return this.fail(g, "nested store scope"); }
+          state = item.file;
+        }
       }
       let prefix = "static:Object:" + item.name + ".";
-      for (let j = 0; j < v.length(); j = j + 1) {
+      let count = 0;
+      if (item.component) { count = v.length(); }
+      if (g.isState(item.file)) { count = v.length(); }
+      for (let j = 0; j < count; j = j + 1) {
         let x = v[j];
         if (x.op.startsWith(prefix)) {
           let valid = false;
           if (x.left >= 0) {
             if (x.typeName == "string") { valid = v[x.left].op.startsWith("literal:"); }
+            if (x.typeName == "boolean") { if (v[x.left].typeName == "boolean") { valid = true; } }
             if (x.typeName == "int") { valid = v[x.left].left == -3; }
             if (x.typeName == "i64") { valid = v[x.left].left == -3; }
           }
           else {
             if (x.typeName.startsWith("List:")) { valid = true; }
             if (x.typeName.startsWith("EventEmitter:")) { valid = true; }
+            if (x.typeName.startsWith("Object:")) {
+              valid = this.sym.find(v, "method:.view.init." + this.sym.id(j)) >= 0;
+            }
             if (x.typeName == "string") { valid = true; }
           }
           if (valid == false) { return this.fail(g, "initializer in " + item.name); }
@@ -305,7 +344,6 @@ class DesktopChecks {
   }
 
   check(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, steps: List<DesktopStep>, rules: List<int>): boolean {
-    let branch = -1;
     for (let i = 0; i < p.length(); i = i + 1) {
       let n = p.node(i);
       let base = i - n.index;
@@ -316,8 +354,15 @@ class DesktopChecks {
       if (parent == UiRole.Element) {
         if ("|class|space|button|textInput|paragraph|".contains("|" + action + "|") == false) { return this.reject(g, p, i); }
       }
-      if (parent == UiRole.For) {
-        if ("|key|item|space|".contains("|" + action + "|") == false) { return this.reject(g, p, i); }
+      let region = this.region(p, i);
+      if (region >= 0) {
+        if (steps[region].action == "rows") {
+          if (parent == UiRole.For) {
+            if ("|key|item|space|".contains("|" + action + "|") == false) { return this.reject(g, p, i); }
+          }
+        } else {
+          if ("|key|child|input|output|space|repeat|if|else|empty|".contains("|" + action + "|") == false) { return this.reject(g, p, i); }
+        }
       }
       let first = rules.length();
       let kind = 0;
@@ -334,19 +379,26 @@ class DesktopChecks {
       let target = -1;
       let key = -1;
       let label = -1;
+      let source = -1;
       if (action == "if") {
-        if (branch == n.file) { return this.reject(g, p, i); }
-        branch = n.file;
         slot = this.sym.field(v, p, n.file, p.use(n.first).token);
         if (slot < 0) { return this.reject(g, p, i); }
       }
-      if ("|input|value|attribute|rows|".contains("|" + action + "|")) {
+      if ("|value|attribute|rows|repeat|".contains("|" + action + "|")) {
         slot = this.field(v, p, i);
         if (slot < 0) { return this.reject(g, p, i); }
       }
-      if (action == "rows") {
+      if ("|rows|repeat|".contains("|" + action + "|")) {
+        let track = p.node(base + n.track);
+        if (track.limit != track.first + 2) { return this.reject(g, p, base + n.track); }
         key = this.column(g, p, base + n.track, n.index);
         if (key < 0) { return this.reject(g, p, base + n.track); }
+        if (action == "repeat") {
+          let ty = p.use(track.first + 1).typeName;
+          if (ty != "int") { if (ty != "i64") { return this.reject(g, p, base + n.track); } }
+        }
+      }
+      if (action == "rows") {
         for (let j = i + 1; j < base + n.after; j = base + p.node(j).after) {
           let item = p.node(j);
           if (item.role == UiRole.Item) {
@@ -364,12 +416,35 @@ class DesktopChecks {
         if (slot < 0) { return this.reject(g, p, i); }
       }
       if ("|input|output|".contains("|" + action + "|")) {
+        let row = false;
+        if (action == "input") {
+          if (p.htmlPart(i).kind != "fixed") {
+            if (n.limit == n.first + 2) { row = true; }
+            else {
+              slot = this.field(v, p, i);
+              if (slot < 0) { return this.reject(g, p, i); }
+            }
+          }
+        } else { if (n.limit == n.first + 5) { row = true; } }
+        if (row) {
+          let loop = p.use(n.first).declaration;
+          key = this.column(g, p, i, loop);
+          if (key < 0) { return this.reject(g, p, i); }
+          source = base + loop;
+          let scope = region;
+          let linked = false;
+          for (; scope >= 0; ) {
+            if (scope == source) { linked = true; }
+            scope = steps[scope].region;
+          }
+          if (linked == false) { return this.reject(g, p, i); }
+        }
         let binding = n.input;
         if (action == "output") { binding = n.output; }
         target = this.sym.field(v, p, p.node(base + n.owner).child, p.binding(binding).name);
         if (target < 0) { return this.reject(g, p, i); }
       }
-      steps.add(new DesktopStep { action: action, kind: kind, slot: slot, target: target,
+      steps.add(new DesktopStep { region: region, source: source, action: action, kind: kind, slot: slot, target: target,
         key: key, label: label, first: first, limit: rules.length() });
     }
     return true;

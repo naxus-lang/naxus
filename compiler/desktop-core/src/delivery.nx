@@ -1,0 +1,7 @@
+// A request number is window-local. It may only be used by the live mount
+// that issued it, even when a later mount reuses the same owner slot.
+struct Delivery {
+  number: int;
+  owner: int;
+  generation: i64;
+}

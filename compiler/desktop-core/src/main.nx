@@ -1,3 +1,7 @@
+import { Deliveries } from './deliveries.nx';
+import { Delivery } from './delivery.nx';
+import { Instance } from './instance.nx';
+import { Instances } from './instances.nx';
 import { Mount } from './mount.nx';
 import { Declaration } from './declaration.nx';
 import { Dispatch } from './dispatch.nx';
@@ -13,5 +17,5 @@ import { Module } from '@naxus/app';
 import { Elements } from './elements.nx';
 import { Input } from './input.nx';
 
-@Module({ exports: [Elements, Mount, Input, Declaration, FlexItem, Layout, Paint, Editor, Change, Selection, Subscription, Subscriptions, Dispatch] })
+@Module({ exports: [Deliveries, Delivery, Instances, Instance, Elements, Mount, Input, Declaration, FlexItem, Layout, Paint, Editor, Change, Selection, Subscription, Subscriptions, Dispatch] })
 class DesktopCore {}

@@ -23,6 +23,21 @@ typedef struct {
   extern result (*const nx_ui_##name)(void *, __VA_ARGS__, NXUIFailure *)
 #endif
 
+NX_BIND(requestPort, int32_t, "Deliveries.port$.string.string.i64", const NaxusString *, const NaxusString *, int64_t);
+NX_BIND(requestLimit, _Bool, "Deliveries.accepts$.i64", int64_t);
+NX_BIND(requestTimeout, int32_t, "Deliveries.deadline$.int", int32_t);
+NX_BIND(issueRequest, int32_t, "Deliveries.issue$.List$Delivery.int.int.i64", void *, int32_t, int32_t, int64_t);
+NX_BIND(pendingRequest, int32_t, "Deliveries.pending$.List$Delivery.int.int.i64", void *, int32_t, int32_t, int64_t);
+NX_BIND(takeRequest, _Bool, "Deliveries.take$.List$Delivery.int.int.i64", void *, int32_t, int32_t, int64_t);
+NX_BIND(retireRequest, int32_t, "Deliveries.retire$.List$Delivery.int", void *, int32_t);
+NX_BIND(generation, int64_t, "Instances.generation$.List$Instance.int", void *, int32_t);
+NX_BIND(attach, int32_t, "Instances.attach$.List$Instance.int.i64", void *, int32_t, int64_t);
+NX_BIND(visit, int32_t, "Instances.visit$.List$Instance.int.int.i64.int.i64.int",
+        void *, int32_t, int32_t, int64_t, int32_t, int64_t, int32_t);
+NX_BIND(mute, int32_t, "Instances.mute$.List$Instance.int.boolean", void *, int32_t, _Bool);
+NX_BIND(invalidate, int32_t, "Instances.invalidate$.List$Instance.i64", void *, int64_t);
+NX_BIND(retiring, int32_t, "Instances.retiring$.List$Instance", void *);
+NX_BIND(release, int32_t, "Instances.release$.List$Instance.int.i64", void *, int32_t, int64_t);
 NX_BIND(stage, int32_t, "Elements.stage$.List$Mount.List$Mount.boolean.int.int.int.i64.int",
         void *, void *, _Bool, int32_t, int32_t, int32_t, int64_t, int32_t);
 NX_BIND(previous, int32_t, "Elements.previous$.List$Mount.int", void *, int32_t);

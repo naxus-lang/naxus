@@ -63,8 +63,10 @@ def cases(name, good):
             yield good.replace('[value]="query"', '[value]="123"'), "123", "expected string, got int"
         else:
             yield good + "<router-outlet></router-outlet>", "router-outlet", "unsupported desktop binding: element router-outlet"
-            yield good + child, "app-search-input", "child (repeated child)"
-            yield nested, "app-search-input", "child (expected a direct child of the root)"
+            yield good + child, "", ""
+            yield nested, "", ""
+            yield good + child.replace('[value]="query"', '[value]="123"'), "123", "expected string, got int"
+            yield good.replace('[value]="query"', '[value]="\'extra\'"'), "value", "input (expected a field, fixed string or row column)"
             yield good.replace("data-query", "data-other"), "data-other", "unsupported desktop binding: attribute"
 
 

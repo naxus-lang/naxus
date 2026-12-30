@@ -1,11 +1,12 @@
+import { UiRole } from '../../template/ui-role.nx';
 import { DesktopStep } from './desktop-step.nx';
 import { DesktopStyles } from './desktop-styles.nx';
 import { DesktopSymbols } from './desktop-symbols.nx';
 import { Literals } from '../llvm/literals.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
 
-// One fixed root. Each direct child owns the slots of a distinct type.
-// Only explicitly supported roles and operand shapes reach the adapter.
+// Emit one Native traversal per definition. The caller supplies the
+// component instance, independently of the lexical loop region.
 class DesktopViews {
   constructor(private styles: DesktopStyles, private sym: DesktopSymbols, private literals: Literals) {}
 
@@ -15,7 +16,7 @@ class DesktopViews {
     let key = step.key;
     let label = step.label;
     let id = this.sym.id(i);
-    return "%rows" + id + " = call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") call void @ui_rows(ptr %c, i32 " + this.sym.id(n.file) + ", i32 " + id + ", ptr %rows" + id + ", i32 " + this.sym.id(key) + ", i32 " + this.sym.id(label) + ") ";
+    return "%rows" + id + " = call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") call void @ui_rows(ptr %c, i32 %owner, i32 " + id + ", ptr %rows" + id + ", i32 " + this.sym.id(key) + ", i32 " + this.sym.id(label) + ") ";
   }
 
   // ViewPlan owners are template-local. Top-level child nodes belong to
@@ -23,11 +24,14 @@ class DesktopViews {
   parentId(p: ViewPlan, i: int): string {
     let n = p.node(i);
     if (n.owner < 0) { return "%host"; }
-    return this.sym.id(i - n.index + n.owner);
+    let at = i - n.index + n.owner;
+    if (p.node(at).role == UiRole.For) { return this.parentId(p, at); }
+    if (this.inLoop(p, at)) { return this.parentId(p, at); }
+    return this.sym.id(at);
   }
 
   group(p: ViewPlan, i: int, kind: int): string {
-    return "call void @ui_group(ptr %c, i32 " + this.sym.id(p.node(i).file) + ", i32 " + this.sym.id(i) + ", i32 " + this.parentId(p, i) + ", i32 " + this.sym.id(kind) + ") ";
+    return "call void @ui_group(ptr %c, i32 %owner, i32 " + this.sym.id(i) + ", i32 " + this.parentId(p, i) + ", i32 " + this.sym.id(kind) + ") ";
   }
 
   element(p: ViewPlan, steps: List<DesktopStep>, i: int, kind: int, data: List<string>): string {
@@ -64,41 +68,131 @@ class DesktopViews {
         }
       }
     }
-    return code + "call void @ui_element(ptr %c, i32 " + this.sym.id(n.file) + ", i32 " + id + ", i32 " + this.parentId(p, i) + ", i32 " + this.sym.id(kind) + ", ptr " + text + ", ptr " + attr + ", i32 " + event + ") ";
+    return code + "call void @ui_element(ptr %c, i32 %owner, i32 " + id + ", i32 " + this.parentId(p, i) + ", i32 " + this.sym.id(kind) + ", ptr " + text + ", ptr " + attr + ", i32 " + event + ") ";
+  }
+
+  inLoop(p: ViewPlan, i: int): boolean {
+    let n = p.node(i);
+    let base = i - n.index;
+    for (let j = n.lifetime; j >= 0; j = p.node(base + j).lifetime) {
+      if (p.node(base + j).role == UiRole.For) { return true; }
+    }
+    return false;
+  }
+
+  frame(step: DesktopStep): string {
+    if (step.region < 0) { return "%owner"; }
+    return "%region" + this.sym.id(step.region);
+  }
+
+  paint(id: string, body: string): string {
+    return "br i1 %paint, label %draw" + id + ", label %skip" + id + " draw" + id + ": " + body + "br label %skip" + id + " skip" + id + ": ";
+  }
+
+  // Only the operands of an individual placement appear here. Its hooks,
+  // field initializers, handlers and subtree remain shared by all callers.
+  child(p: ViewPlan, steps: List<DesktopStep>, i: int, data: List<string>): string {
+    let site = p.node(i);
+    let id = this.sym.id(i);
+    let file = this.sym.id(site.child);
+    let owner = "%child" + id;
+    let code = owner + " = call i32 @ui_visit(ptr %c, i32 " + this.frame(steps[i]) + ", i32 " + id + ", ptr null, i32 " + file + ") ";
+    code = code + "%use" + id + " = icmp sge i32 " + owner + ", 0 br i1 %use" + id + ", label %bind" + id + ", label %end" + id + " bind" + id + ": ";
+    code = code + "call void @ui_select(ptr %c, i32 " + owner + ") %fresh" + id + " = call i1 @prepare" + file + "(ptr %c, i32 " + owner + ") ";
+    let changed = "false";
+    for (let j = i + 1; j < i - site.index + site.after; j = j + 1) {
+      let step = steps[j];
+      if (p.node(j).owner == site.index) {
+        let seq = this.sym.id(j);
+        let value = "null";
+        if (step.source >= 0) {
+          value = "%capture" + seq;
+          code = code + value + " = call ptr @ui_field(ptr %row" + this.sym.id(step.source) + ", i32 " + this.sym.id(step.key) + ") ";
+        }
+        if (step.action == "input") {
+          if (value == "null") {
+            value = "%from" + seq;
+            if (step.slot >= 0) {
+              code = code + value + " = call ptr @ui_read(ptr %c, i32 %owner, i32 " + this.sym.id(step.slot) + ") ";
+            } else {
+              let raw = p.htmlPart(j).value;
+              data.add(this.literals.literal("@fixed" + seq, raw));
+              code = code + value + " = call ptr @ui_string(ptr @fixed" + seq + ", i64 " + this.sym.id(raw.byteOffset(raw.length())) + ") ";
+            }
+          }
+          code = code + "%input" + seq + " = call i1 @ui_input(ptr %c, i32 " + this.sym.id(step.target) + ", ptr " + value + ", i1 %fresh" + id + ") ";
+          code = code + "%change" + seq + " = or i1 " + changed + ", %input" + seq + " ";
+          changed = "%change" + seq;
+        }
+        if (step.action == "output") {
+          code = code + "call void @ui_bind_output(ptr %c, i32 " + owner + ", i32 %owner, i32 " + this.sym.id(step.target) + ", ptr @.receive." + this.sym.id(step.slot) + ", ptr " + value + ") ";
+        }
+      }
+    }
+    code = code + "call void @activate" + file + "(ptr %c, i1 %fresh" + id + ", i1 " + changed + ") ";
+    code = code + this.paint(id, "call void @ui_host(ptr %c, i32 " + owner + ", i32 %owner, i32 " + this.parentId(p, i) + ") ");
+    code = code + "call void @render" + file + "(ptr %c, i32 " + owner + ", i32 -2, i1 %paint) ";
+    return code + "call void @ui_select(ptr %c, i32 %owner) br label %end" + id + " end" + id + ": ";
+  }
+
+  loop(step: DesktopStep, id: string, body: string): string {
+    let code = "br label %begin" + id + " begin" + id + ": br label %test" + id + " test" + id + ": ";
+    code = code + "%index" + id + " = phi i64 [ 0, %begin" + id + " ], [ %next" + id + ", %advance" + id + " ] ";
+    code = code + "%more" + id + " = icmp ult i64 %index" + id + ", %length" + id + " br i1 %more" + id + ", label %item" + id + ", label %exit" + id + " item" + id + ": ";
+    code = code + "%offset" + id + " = call ptr @ui_int(i64 %index" + id + ") %row" + id + " = call ptr @ui_at(ptr %list" + id + ", ptr %offset" + id + ") ";
+    code = code + "%track" + id + " = call ptr @ui_field(ptr %row" + id + ", i32 " + this.sym.id(step.key) + ") ";
+    code = code + "%region" + id + " = call i32 @ui_visit(ptr %c, i32 " + this.frame(step) + ", i32 " + id + ", ptr %track" + id + ", i32 -1) ";
+    return code + body + "br label %advance" + id + " advance" + id + ": %next" + id + " = add i64 %index" + id + ", 1 br label %test" + id + " exit" + id + ": ";
+  }
+
+  // Walk the checked subtree links, including the alternative of each
+  // nested branch. LLVM names are local to this definition and site.
+  block(p: ViewPlan, steps: List<DesktopStep>, rules: List<int>, start: int, limit: int, data: List<string>): string {
+    let code = "";
+    for (let i = start; i < limit; ) {
+      let step = steps[i];
+      let n = p.node(i);
+      let id = this.sym.id(i);
+      let base = i - n.index;
+      let next = i + 1;
+      if (step.kind > 0) {
+        let draw = this.element(p, steps, i, step.kind, data);
+        code = code + this.paint(id, draw + this.styles.emit(p, i, rules, step.first, step.limit, data));
+      }
+      if (step.action == "child") {
+        code = code + this.child(p, steps, i, data);
+        next = base + n.after;
+      }
+      if (step.action == "list") { code = code + this.paint(id, this.group(p, i, 10)); }
+      if ("|if|repeat|rows|".contains("|" + step.action + "|")) {
+        next = base + n.after;
+        let body = this.block(p, steps, rules, i + 1, next, data);
+        let other = "";
+        if (n.alternate >= 0) {
+          let alternate = base + n.alternate;
+          next = base + p.node(alternate).after;
+          if (step.region < 0) { other = this.paint(this.sym.id(alternate), this.group(p, alternate, 9)); }
+          other = other + this.block(p, steps, rules, alternate + 1, next, data);
+        }
+        if (step.action == "if") {
+          if (step.region < 0) { body = this.paint(id, this.group(p, i, 9)) + body; }
+          code = code + "%count" + id + " = call ptr @ui_get(ptr %c, i32 " + this.sym.id(step.slot) + ") %cond" + id + " = call i1 @ui_positive(ptr %count" + id + ") ";
+        } else {
+          code = code + "%list" + id + " = call ptr @ui_get(ptr %c, i32 " + this.sym.id(step.slot) + ") %size" + id + " = call ptr @ui_length(ptr %list" + id + ") ";
+          code = code + "%length" + id + " = call i64 @ui_number(ptr %size" + id + ") %cond" + id + " = icmp ne i64 %length" + id + ", 0 ";
+          if (step.action == "rows") { body = this.paint(id, this.group(p, i, 11) + this.rows(p, i, step)); }
+          else { body = this.loop(step, id, body); }
+        }
+        code = code + "br i1 %cond" + id + ", label %yes" + id + ", label %no" + id + " yes" + id + ": " + body;
+        code = code + "br label %after" + id + " no" + id + ": " + other + "br label %after" + id + " after" + id + ": ";
+      }
+      i = next;
+    }
+    return code;
   }
 
   render(p: ViewPlan, steps: List<DesktopStep>, rules: List<int>, file: int, data: List<string>): string {
-    let code = "define internal void @render" + this.sym.id(file) + "(ptr %c, i32 %host) uwtable { ";
-    if (file != p.entry()) {
-      // Skip the entire subtree, including styles, while detached.
-      code = code + "%active = call i1 @ui_attached(ptr %c, i32 " + this.sym.id(file) + ") br i1 %active, label %draw, label %skip skip: ret void draw: call void @ui_group(ptr %c, i32 " + this.sym.id(file) + ", i32 %host, i32 -1, i32 8) ";
-    }
-    let base = p.base(file);
-    let limit = p.end(file);
-    let after = -1;
-    for (let i = base; i < limit; i = i + 1) {
-      let step = steps[i];
-      if (step.kind > 0) {
-        code = code + this.element(p, steps, i, step.kind, data);
-        code = code + this.styles.emit(p, i, rules, step.first, step.limit, data);
-      } else {
-        let line = " ";
-        if (step.action == "child") {
-          line = "call void @render" + this.sym.id(p.node(i).child) + "(ptr %c, i32 " + this.sym.id(i) + ") ";
-        }
-        if (step.action == "if") {
-          line = "%count = call ptr @ui_get(ptr %c, i32 " + this.sym.id(step.slot) + ") %cond = call i1 @ui_positive(ptr %count) br i1 %cond, label %yes, label %no yes: " + this.group(p, i, 9);
-        }
-        if (step.action == "else") {
-          line = "br label %after no: " + this.group(p, i, 9);
-          after = base + p.node(i).after;
-        }
-        if (step.action == "rows") { line = this.group(p, i, 11) + this.rows(p, i, step); }
-        if (step.action == "list") { line = this.group(p, i, 10); }
-        code = code + line;
-      }
-      if (i + 1 == after) { code = code + "br label %after after: "; }
-    }
-    return code + "ret void } ";
+    let code = "define internal void @render" + this.sym.id(file) + "(ptr %c, i32 %owner, i32 %host, i1 %paint) uwtable { ";
+    return code + this.block(p, steps, rules, p.base(file), p.end(file), data) + "ret void } ";
   }
 }

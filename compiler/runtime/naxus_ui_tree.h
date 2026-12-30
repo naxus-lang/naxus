@@ -1,6 +1,6 @@
 // macOS handles for the private Desktop ABI. Elements.stage validates
 // each proposed mount before any control is detached.
-// Keys are module-wide ViewPlan indices or (loop index, track value).
+// Element keys include the numeric owner and the local control slot.
 #import "naxus_desktop_store.h"
 
 // Logical units, top left origin. The frame and clip are in root coordinates.
@@ -16,7 +16,8 @@ typedef struct {
 @interface NXElement : NSObject
 @property NXLayout layout;
 @property(strong) NSMutableDictionary<NSString *, NSNumber *> *style;
-@property int owner, event, kind, parentIndex;
+@property int owner, event, kind;
+@property int64_t parentIndex;
 @property NSInteger ordinal;
 @property(strong) NSNumber *generation;
 @property(strong) id key;
@@ -78,8 +79,8 @@ void ui_element(NXTree *s, int owner, int index, int parent, int kind,
   if (!s.owners[@(owner)])
     return;
   NXElement *p = [NXElement new];
-  p.key = @(index);
-  p.parentIndex = parent;
+  p.key = nxSlot(s.current, index);
+  p.parentIndex = parent == -1 ? -1 : nxSlot(s.current, parent).longLongValue;
   p.kind = kind;
   p.owner = owner;
   p.generation = s.owners[@(owner)];
@@ -100,13 +101,20 @@ void ui_group(NXTree *s, int owner, int index, int parent, int kind) {
   ui_element(s, owner, index, parent, kind, nil, nil, 0);
 }
 
+// A child host is the one edge across two local element namespaces.
+void ui_host(NXTree *s, int owner, int receiver, int parent) {
+  ui_group(s, owner, -2, -1, 8);
+  if (parent != -1)
+    s.draft.lastObject.parentIndex = nxSlot(receiver, parent).longLongValue;
+}
+
 void ui_rows(NXTree *s, int owner, int index, NSArray *rows, int key,
              int label) {
   if (!s.owners[@(owner)])
     return;
   for (NSArray *row in rows) {
     ui_element(s, owner, index, index, 6, [row[label] description], nil, 0);
-    s.draft.lastObject.key = @[ @(index), row[key] ];
+    s.draft.lastObject.key = @[ nxSlot(s.current, index), row[key] ];
   }
 }
 
@@ -145,8 +153,8 @@ void ui_rows(NXTree *s, int owner, int index, NSArray *rows, int key,
     [node.children removeAllObjects];
     if (next[node.key] == node)
       continue;
-    if (owner >= 0 && node.parent == _root)
-      [_root.children removeObjectIdenticalTo:node];
+    if (owner >= 0)
+      [node.parent.children removeObjectIdenticalTo:node];
     node.parent = nil;
     handles[i] = NSNull.null;
     [_elements removeObjectForKey:node.key];

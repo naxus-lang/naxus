@@ -1,0 +1,14 @@
+import { Available, ApplicationKind } from '@naxus/platform';
+
+// Review prototype. The Desktop adapter implements these SDK hooks only
+// for a mounted component. Completion is delivered on the UI thread.
+@Available(ApplicationKind.Desktop)
+class HttpClient {
+  private events = new Subject<int>();
+
+  request(method: string, url: string, body: string): int { return 0; }
+  completed(ticket: int): Observable<int> { return this.events; }
+  cancel(ticket: int): void {}
+  status(ticket: int): int { return 0; }
+  body(ticket: int): string { return ""; }
+}

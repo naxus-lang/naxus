@@ -36,12 +36,17 @@ class DesktopSymbols {
     return this.find(v, "method:" + plan.item(plan.find(file)).name + "." + name + "$");
   }
 
-  owner(plan: ViewPlan, key: string): int {
+  // Declaration lookup only. Instance identity is supplied by the active visit.
+  definition(g: SourceGraph, plan: ViewPlan, key: string): int {
     let end = key.indexOf(".");
     if (end < 8) { return -1; }
     let target = plan.named(key.substring(7, end));
     if (target < 0) { return -1; }
-    return plan.item(target).file;
+    let item = plan.item(target);
+    if (item.component == false) {
+      if (g.isState(item.file) == false) { return -1; }
+    }
+    return item.file;
   }
 
   selector(plan: ViewPlan, key: string): boolean {

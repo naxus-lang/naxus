@@ -1,54 +1,50 @@
 // Per-mount storage. No AppKit dependency. All calls take place on the UI
 // thread. A method borrows its arguments for the current autorelease pool.
-@import Foundation;
-#import "naxus_string.h"
-#import "naxus_macos_core.h"
+#import "naxus_desktop_scope.h"
 #ifndef NX_UI_TRACE
 #define NX_UI_TRACE(scope, kind, index) ((void)0)
 #endif
-typedef id (*NXMethod)(id, id);
-typedef int (*NXEntry)(id, int, id);
-enum {
-  NXMount = -1,
-  NXAttach = -2,
-  NXDetach = -3,
-  NXDestroy = -4,
-  NXClose = -5,
-  NXRender = -6,
-  NXQuit = -7
-};
-@interface NXBinding : NSObject
-@property int owner, slot, receiver;
-@property int64_t token;
-@property NXMethod method;
-@property void *deps;
-@end
 @implementation NXBinding
 - (void)dealloc {
   naxus_list_ptr_free(_deps, NULL);
 }
 @end
 
-@interface NXScope : NSObject
-@property(strong) NSMutableDictionary *values, *outputs, *owners;
-@property(strong) NSMutableArray<NXBinding *> *selectors, *subscriptions;
-@property(strong) NSMutableSet *pending;
-@property BOOL busy, initializing;
-@property BOOL cancelled;
-@property NSUInteger generation;
-@property int64_t sequence;
-@property(readonly) void *registration;
-- (void)schedule;
-- (void)detach:(int)owner;
-- (void)clearBindings;
+// This replaces the owner dictionary. All fixed entries share one Native
+// value buffer, with no component object, hook closure or per-owner map.
+@implementation NXOwners
+- (instancetype)init {
+  if ((self = [super init])) {
+    _rows = naxus_list_ptr_new();
+    if (!_rows)
+      [NSException raise:NSMallocException format:@"Cannot allocate owner table"];
+  }
+  return self;
+}
+- (NSNumber *)objectForKeyedSubscript:(NSNumber *)index {
+  int64_t value = NX_UI_CALL(generation, _rows, index.intValue);
+  return value ? @(value) : nil;
+}
+- (void)dealloc { naxus_list_ptr_free(_rows, NULL); }
 @end
+
+@implementation NXWatch
+- (void)cancel {
+  if (_ticket) {
+    _releaseTicket(_ticket);
+    _ticket = NULL;
+  }
+}
+- (void)dealloc { [self cancel]; }
+@end
+
 
 @implementation NXScope
 - (instancetype)init {
   if ((self = [super init])) {
     _values = [NSMutableDictionary new];
     _outputs = [NSMutableDictionary new];
-    _owners = [NSMutableDictionary new];
+    _owners = [NXOwners new];
     _selectors = [NSMutableArray new];
     _subscriptions = [NSMutableArray new];
     _pending = [NSMutableSet new];
@@ -59,6 +55,7 @@ enum {
   return self;
 }
 - (void)dealloc {
+  naxus_list_ptr_free(_deliveries, NULL);
   naxus_list_ptr_free(_registration, NULL);
 }
 - (void)clearBindings {
@@ -69,8 +66,20 @@ enum {
 - (void)schedule {
 }
 - (void)detach:(int)owner {
-  [_owners removeObjectForKey:@(owner)];
+  if (_owners[@(owner)]) {
+    NX_UI_CALL(attach, _owners.rows, owner, 0);
+    _owners.count--;
+  }
   [_pending removeObject:@(owner)];
+  if (_cancelRequests)
+    _cancelRequests(self, owner);
+  for (NSUInteger i = _watches.count; i > 0; --i) {
+    NXWatch *watch = _watches[i - 1];
+    if (watch.owner == owner) {
+      [watch cancel];
+      [_watches removeObjectAtIndex:i - 1];
+    }
+  }
   if (_registration) {
     NX_UI_CALL(unlisten, _registration, owner);
     for (NSUInteger i = _subscriptions.count; i > 0; --i)
@@ -122,9 +131,71 @@ void ui_push(NSMutableArray *list, NSArray *row) {
 id ui_length(NSArray *list) { return @(list.count); }
 _Bool ui_positive(NSNumber *a) { return a.longLongValue > 0; }
 
-id ui_get(NXScope *s, int slot) { return s.values[@(slot)]; }
+// Slot zero's namespace also holds the root-scoped Store. Declaration
+// slots are module-wide. A child can only access a parent via its bindings.
+static NSNumber *nxSlot(int owner, int slot) {
+  return @(((int64_t)owner << 32) | (uint32_t)slot);
+}
+id ui_read(NXScope *s, int owner, int slot) {
+  return s.values[nxSlot(owner, slot)];
+}
+id ui_get(NXScope *s, int slot) { return ui_read(s, s.current, slot); }
+id ui_shared(NXScope *s, int slot) { return ui_read(s, 0, slot); }
 void ui_set(NXScope *s, int slot, id value) {
-  s.values[@(slot)] = [value copy];
+  s.values[nxSlot(s.current, slot)] = [value copy];
+}
+// Keep the Native owning return until the instance releases its field.
+// Only an explicit owned object needs this holder.
+@interface NXOwned : NSObject <NSCopying>
+@property void *raw;
+@property void (*drop)(void *);
+@end
+@implementation NXOwned
+- (id)copyWithZone:(NSZone *)zone { return self; }
+- (void)dealloc { if (_raw) _drop(_raw); }
+@end
+id ui_own(void *raw, void (*drop)(void *)) {
+  NXOwned *field = [NXOwned new];
+  field.raw = raw;
+  field.drop = drop;
+  return field;
+}
+void *ui_object(NXScope *s, int slot) {
+  NXOwned *field = ui_get(s, slot);
+  return field.raw;
+}
+
+void ui_append(NXScope *s, int slot, id value) {
+  NSArray *rows = ui_get(s, slot);
+  ui_set(s, slot, [rows arrayByAddingObject:[value copy]]);
+}
+int ui_owner(NXScope *s) { return s.current; }
+void ui_select(NXScope *s, int owner) { s.current = owner; }
+void ui_walk(NXScope *s) {
+  s.current = 0;
+  s.order = 0;
+  s.epoch++;
+}
+void ui_mute(NXScope *s, NSNumber *target, _Bool muted) {
+  NX_UI_CALL(mute, s.owners.rows, target ? target.intValue : -1, muted);
+}
+int ui_visit(NXScope *s, int parent, int site, NSNumber *key, int definition) {
+  int owner = NX_UI_CALL(visit, s.owners.rows, parent, site, key.longLongValue,
+                         definition, s.epoch, s.order++);
+  if (owner == -2)
+    [NSException raise:NSInvalidArgumentException format:@"duplicate desktop key"];
+  return owner;
+}
+void ui_prune(NXScope *s, void (*destroy)(NXScope *, int)) {
+  int count = NX_UI_CALL(invalidate, s.owners.rows, s.epoch);
+  s.owners.count -= count;
+  while (count-- > 0) {
+    int owner = NX_UI_CALL(retiring, s.owners.rows);
+    s.current = owner;
+    int definition = NX_UI_CALL(release, s.owners.rows, owner, s.epoch);
+    destroy(s, definition);
+  }
+  s.current = 0;
 }
 _Bool ui_attached(NXScope *s, int owner) {
   return s.owners[@(owner)] != nil;
@@ -136,7 +207,9 @@ _Bool ui_transition(NXScope *s, int owner, NSNumber *target, _Bool attach) {
                     ui_attached(s, owner), attach);
 }
 void ui_attach(NXScope *s, int owner) {
-  s.owners[@(owner)] = @(++s.generation);
+  if (!ui_attached(s, owner))
+    s.owners.count++;
+  NX_UI_CALL(attach, s.owners.rows, owner, ++s.generation);
 }
 void ui_detach(NXScope *s, int owner) { [s detach:owner]; }
 void ui_schedule(NXScope *s, int owner) {
@@ -145,32 +218,82 @@ void ui_schedule(NXScope *s, int owner) {
   [s.pending addObject:@(owner)];
   [s schedule];
 }
-_Bool ui_input(NXScope *s, int owner, int to, int from) {
-  if (s.owners[@(owner)] &&
-      (s.initializing || ![ui_get(s, to) isEqual:ui_get(s, from)])) {
-    ui_set(s, to, ui_get(s, from));
+static void nxReceive(void *context, int64_t value, void *failed) {
+  NXWatch *watch = (__bridge NXWatch *)context;
+  NXScope *s = watch.scope;
+  int owner = watch.owner;
+  if (!watch.ticket || !s ||
+      !NX_UI_CALL(live, s.owners[@(owner)].longLongValue, watch.generation, true))
+    return;
+  int prior = s.current;
+  @try {
+    s.current = owner;
+    watch.sink((__bridge void *)s, value, failed);
+  } @finally {
+    s.current = prior;
     ui_schedule(s, owner);
+  }
+}
+
+void *ui_watch(NXScope *s, void *source, NXSink sink, NXObserve observe,
+               void (*releaseTicket)(void *)) {
+  NXWatch *watch = [NXWatch new];
+  watch.scope = s;
+  watch.owner = s.current;
+  watch.generation = s.owners[@(s.current)].longLongValue;
+  if (!watch.generation || !source)
+    return NULL;
+  watch.source = source;
+  watch.sink = sink;
+  watch.releaseTicket = releaseTicket;
+  watch.ticket = observe(source, (__bridge void *)watch, NULL, nxReceive, -1, 0);
+  if (watch.ticket) {
+    if (!s.watches)
+      s.watches = [NSMutableArray new];
+    [s.watches addObject:watch];
+  }
+  return watch.ticket;
+}
+
+_Bool ui_input(NXScope *s, int to, id value, _Bool fresh) {
+  if (fresh || ![ui_get(s, to) isEqual:value]) {
+    ui_set(s, to, value);
+    if (!fresh)
+      ui_schedule(s, s.current);
     return 1;
   }
   return 0;
 }
 void ui_bind_output(NXScope *s, int owner, int receiver, int slot,
-                    NXMethod output) {
-  NXBinding *b = [NXBinding new];
+                    NXMethod output, id capture) {
+  NSNumber *address = nxSlot(owner, slot);
+  NXBinding *b = s.outputs[address];
+  if (b) {
+    b.capture = capture;
+    return;
+  }
+  b = [NXBinding new];
+  b.capture = capture;
+  b.generation = s.owners[@(owner)].longLongValue;
+  b.receiverGeneration = s.owners[@(receiver)].longLongValue;
   b.owner = owner;
   b.receiver = receiver;
   b.method = output;
-  s.outputs[@(slot)] = b;
+  s.outputs[address] = b;
 }
 void ui_emit(NXScope *s, int slot, id arg) {
-  NXBinding *b = s.outputs[@(slot)];
-  if (!b || !ui_attached(s, b.receiver))
+  int sender = s.current;
+  NXBinding *b = s.outputs[nxSlot(sender, slot)];
+  if (!b || !NX_UI_CALL(live, s.owners[@(sender)].longLongValue, b.generation, true)
+      || !NX_UI_CALL(live, s.owners[@(b.receiver)].longLongValue, b.receiverGeneration, true))
     return;
   @try {
-    b.method(s, arg);
+    s.current = b.receiver;
+    b.method(s, b.capture ? @[ b.capture, arg ] : arg);
   } @finally {
     // An output also runs a parent handler, even when its Store dispatch
     // leaves every selector equal. Match the parent invalidation in nxHandle.
+    s.current = sender;
     ui_schedule(s, b.receiver);
   }
 }
@@ -190,23 +313,28 @@ void ui_dep(NXScope *s, int slot) {
 }
 
 static void deliver(NXScope *s, NXBinding *b, NSUInteger index, void *changed) {
+  BOOL live = NX_UI_CALL(live, s.owners[@(b.owner)].longLongValue, b.generation, true);
   if (!NX_UI_CALL(notify, !changed, changed && NX_UI_CALL(changed, changed, b.slot),
-                  index < s.subscriptions.count && s.subscriptions[index] == b, ui_attached(s, b.owner)))
+                  index < s.subscriptions.count && s.subscriptions[index] == b, live))
     return;
   NX_UI_TRACE(s, "notify", index);
+  int prior = s.current;
   @try {
-    b.method(s, [ui_get(s, b.slot) copy]);
+    s.current = b.owner;
+    b.method(s, [ui_shared(s, b.slot) copy]);
   } @finally {
+    s.current = prior;
     ui_schedule(s, b.owner);
   }
 }
 void ui_subscribe(NXScope *s, int owner, int slot, NXMethod receiver) {
-  if (!s.registration)
+  if (!s.registration || !ui_attached(s, owner))
     return;
   NXBinding *b = [NXBinding new];
   b.slot = slot;
   b.owner = owner;
   b.method = receiver;
+  b.generation = s.owners[@(owner)].longLongValue;
   b.token = ++s.sequence;
   NSUInteger index = NX_UI_CALL(listen, s.registration, owner, b.token);
   [s.subscriptions addObject:b];
@@ -226,6 +354,8 @@ void ui_action(NXScope *s, NXMethod reduce, id action) {
   if (!changed)
     [NSException raise:NSMallocException format:@"Cannot allocate Store changes"];
   s.busy = YES;
+  int sender = s.current;
+  s.current = 0;
   NSMutableDictionary *old = s.values;
   BOOL committed = NO;
   @try {
@@ -238,7 +368,8 @@ void ui_action(NXScope *s, NXMethod reduce, id action) {
     if (s.cancelled)
       return;
     for (NSNumber *key in s.values)
-      NX_UI_CALL(record, changed, key.longLongValue, [s.values[key] isEqual:old[key]]);
+      if (key.longLongValue <= INT32_MAX)
+        NX_UI_CALL(record, changed, key.intValue, [s.values[key] isEqual:old[key]]);
     for (NXBinding *b in s.selectors) {
       if (!NX_UI_CALL(evaluate, b.deps, changed))
         continue;
@@ -264,6 +395,7 @@ void ui_action(NXScope *s, NXMethod reduce, id action) {
     if (!committed)
       s.values = old;
     naxus_list_ptr_free(changed, NULL);
+    s.current = sender;
     s.busy = NO;
   }
 }

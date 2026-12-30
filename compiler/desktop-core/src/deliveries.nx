@@ -1,0 +1,96 @@
+import { Delivery } from './delivery.nx';
+
+class Deliveries {
+  // Development transport. Require the exact host spelling and an
+  // explicit nonzero port. No authority, user info or fragment in path.
+  port(method: string, url: string, bytes: i64): int {
+    if (method != "POST") {
+      if (method != "GET") { return 0; }
+      if (bytes != 0) { return 0; }
+    }
+    if (this.accepts(bytes) == false) { return 0; }
+    let prefix = "http://127.0.0.1:";
+    if (url.startsWith(prefix) == false) { return 0; }
+    if (url.byteLength() > 8192) { return 0; }
+    let port = 0;
+    let path = false;
+    for (let i = prefix.length(); i < url.length(); i = i + 1) {
+      let code = url.codePointAt(i);
+      if (path) {
+        if (code < 33) { return 0; }
+        if (code == 35) { return 0; }
+        if (code == 92) { return 0; }
+        if (code == 127) { return 0; }
+      } else {
+        if (code == 47) { path = true; }
+        else {
+          if (code < 48) { return 0; }
+          if (code > 57) { return 0; }
+          port = port * 10 + code - 48;
+          if (port == 0) { return 0; }
+          if (port > 65535) { return 0; }
+        }
+      }
+    }
+    if (path == false) { return 0; }
+    return port;
+  }
+
+  accepts(bytes: i64): boolean {
+    if (bytes < 0) { return false; }
+    return bytes <= 1048576;
+  }
+
+  deadline(port: int): int {
+    if (port <= 0) { return 0; }
+    return 15;
+  }
+
+  // The caller keeps the high-water mark even after every cancellation.
+  // Never recycle a number while an OS completion could still carry it.
+  issue(entries: List<Delivery>, previous: int, owner: int, generation: i64): int {
+    if (generation <= 0) { return 0; }
+    if (previous == 2147483647) { return 0; }
+    let number = previous + 1;
+    entries.add(new Delivery { number: number, owner: owner, generation: generation });
+    return number;
+  }
+
+  pending(entries: List<Delivery>, number: int, owner: int, generation: i64): int {
+    if (number <= 0) { return -1; }
+    if (generation <= 0) { return -1; }
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let entry = entries[i];
+      if (entry.number == number) {
+        if (entry.owner != owner) { return -1; }
+        if (entry.generation != generation) { return -1; }
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  remove(entries: List<Delivery>, index: int): int {
+    let number = entries[index].number;
+    let last = entries.pop();
+    if (index < entries.length()) { entries[index] = last; }
+    return number;
+  }
+
+  // Delivery and explicit cancellation compete for a single registration.
+  take(entries: List<Delivery>, number: int, owner: int, generation: i64): boolean {
+    let i = this.pending(entries, number, owner, generation);
+    if (i < 0) { return false; }
+    this.remove(entries, i);
+    return true;
+  }
+
+  // The generation has already been invalidated. Drain the owner's
+  // registrations before recycling its slot or invoking a user hook.
+  retire(entries: List<Delivery>, owner: int): int {
+    for (let i = entries.length() - 1; i >= 0; i = i - 1) {
+      if (entries[i].owner == owner) { return this.remove(entries, i); }
+    }
+    return 0;
+  }
+}

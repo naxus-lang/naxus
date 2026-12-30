@@ -1,0 +1,12 @@
+// One value row, not an object per child. A repeated region owns its nested
+// regions and placements, but is never an event or subscription destination.
+struct Instance {
+  parent: int;
+  site: int;
+  key: i64;
+  definition: int;
+  generation: i64;
+  seen: i64;
+  order: int;
+  muted: boolean;
+}

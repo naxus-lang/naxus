@@ -38,7 +38,7 @@ class Elements {
     let candidate = old;
     let previousParent = -1;
     if (parent >= 0) {
-      root = draft[parent].rootOwner;
+      if (kind != 8) { root = draft[parent].rootOwner; }
       previousParent = draft[parent].previous;
       if (previousParent < 0) { candidate = -1; }
     }

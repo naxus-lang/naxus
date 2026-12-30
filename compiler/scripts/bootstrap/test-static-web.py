@@ -186,6 +186,7 @@ import { Home } from './home.nx';
 import { Params } from './params.nx';
 @Routes({ pages: [
   { path: "/", component: Home },
+  { path: "/guide", component: Home },
   { path: "/article", children: [
     { path: ":id", params: Params, component: Home }
   ] }
@@ -197,12 +198,23 @@ class AppRoutes {}
     public = app / "public"
 
     def conflict(file, route, location=table):
+        reports = []
         for args in (["check"], ["build", *(["--release"] if release else [])]):
             output = command(app, sdk, *args, error=f"public file {file} conflicts with route {route}")
-            assert str(location) in output, output
+            lines = output.splitlines()
+            assert str(location) in lines, output
+            i = lines.index(str(location))
+            row, col = map(int, lines[i + 1:i + 3])
+            assert row > 0 and col > 0, output
+            reports.append(lines[i:i + 4])
+        assert reports[0] == reports[1], reports
 
     conflict(public / "index.html", "/")
     (public / "index.html").unlink()
+    guide = public / "guide"
+    guide.write_text("fixed")
+    conflict(guide, "/guide")
+    guide.unlink()
     (public / "article").mkdir()
     numeric = public / "article/7"
     numeric.write_text("example")

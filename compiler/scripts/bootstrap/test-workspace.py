@@ -9,6 +9,46 @@ import sys
 from tempfile import TemporaryDirectory
 
 
+def legacy_inputs(binary, tmp):
+    alternate = Path(__file__).resolve().parents[2] / "contracts/inputs/alternate"
+    app = shutil.copytree(alternate, tmp / "alternate")
+    manifest = app / "naxus.toml"
+
+    def reject(*messages, removable=False):
+        before = {p: p.read_bytes() for p in app.rglob("*") if p.is_file()}
+        outputs = []
+        for cmd in ("check", "build"):
+            result = subprocess.run([binary, cmd], cwd=app, capture_output=True, text=True, timeout=30)
+            assert result.returncode == 1, result
+            output = result.stdout + result.stderr
+            for message in messages:
+                assert message in output, (message, result)
+            assert ("remove entry" in output) == removable, result
+            assert {p: p.read_bytes() for p in app.rglob("*") if p.is_file()} == before
+            outputs.append(output)
+        assert outputs[0] == outputs[1], outputs
+
+    reject("entry = other/main.nx", "found main.nx", "relative imports")
+    base = 'name="alternate"\nversion="1"\n'
+    for target, why in (("native", "remove target"), ("js", "@WebApplication")):
+        header = base + f'target="{target}"\ntype="application"\n'
+        messages = ("type = application", "unsupported application target " + target, why)
+        manifest.write_text(header + 'entry="other/main.nx"\n')
+        reject(*messages, "entry = other/main.nx", "found main.nx", "relative imports")
+        manifest.write_text(header + 'entry="main.nx"\n')
+        reject(*messages, "entry = main.nx", removable=True)
+    (app / "src").mkdir()
+    (app / "src/main.nx").write_text("class App { run() { return 1.0; } }")
+    reject("found main.nx", "found src/main.nx", "relative imports")
+
+    subprocess.run([binary, "new", "fresh"], cwd=tmp, check=True, capture_output=True, timeout=30)
+    fresh = tmp / "fresh"
+    config = (fresh / "naxus.toml").read_text()
+    assert all(key not in config for key in ("type", "target", "entry")), config
+    subprocess.run([binary, "check"], cwd=fresh, check=True, timeout=30)
+    print("legacy target, alternate entry, combined guidance and new project passed")
+
+
 def exercise(sdk, root):
     binary = sdk / "bin/naxus"
     app = root / "apps/shop"
@@ -237,6 +277,8 @@ class App {
 
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[3]
+    with TemporaryDirectory() as tmp:
+        legacy_inputs(Path(sys.argv[1]).resolve() / "bin/naxus", Path(tmp).resolve())
     child_process.boundaries(root)
     standard_operations.boundaries(root, Path(sys.argv[1]).resolve())
     child_process.check(Path(sys.argv[1]).resolve())

@@ -2,7 +2,10 @@
 // always starts with a Native build, even when it also registers screens.
 class ApplicationTarget {
   accept(data: string): boolean {
-    console.log("NX2601 unsupported application target " + data);
+    let message = "NX2601 unsupported application target " + data;
+    if (data == "native") { message = message + ": remove target from naxus.toml"; }
+    if (data == "js") { message = message + ": remove target from naxus.toml and register browser screens with @WebApplication"; }
+    console.log(message);
     return false;
   }
 }

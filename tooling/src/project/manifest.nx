@@ -173,7 +173,7 @@ class Manifest {
         if (data == "application") { valid = true; }
         if (data == "module") { valid = true; }
       }
-      if (key == "target") { valid = this.target.accept(data); }
+      if (key == "target") { if (data != "") { valid = true; } }
       if (key == "entry") {
         if (("/" + data).endsWith("/main.nx")) { valid = this.relative(data); }
       }
@@ -257,6 +257,37 @@ class Manifest {
     if (this.get(options, "table/packages", "") != "") { return false; } return true;
   }
 
+  // Diagnose a retired target after the scan, including legacy assignments
+  // that follow it. Never recommend switching to a different program.
+  application(root: string, options: List<string>, kind: string): boolean {
+    let target = this.get(options, "/target", "");
+    let entry = this.get(options, "/entry", "");
+    let valid = true;
+    if (target != "") { valid = this.target.accept(target); }
+    if (entry != "") {
+      if (entry != "main.nx") { if (entry != "src/main.nx") { valid = false; } }
+    }
+    if (valid) { return true; }
+    if (kind != "") { console.log("naxus.toml type = " + kind + ": determine the package kind from App or @Module in main.nx"); }
+    if (entry != "") {
+      let atRoot = this.info.pointsToFile(root + "/main.nx");
+      let inSrc = this.info.pointsToFile(root + "/src/main.nx");
+      let selected = "";
+      if (atRoot != inSrc) {
+        selected = "src/main.nx";
+        if (atRoot) { selected = "main.nx"; }
+      }
+      let message = "naxus.toml entry = " + entry;
+      if (entry == selected) { console.log(message + ": remove entry, the same file is the only standard entry"); }
+      else {
+        if (atRoot) { message = message + ", found main.nx"; }
+        if (inSrc) { message = message + ", found src/main.nx"; }
+        console.log(message + ": keep the intended program at exactly one of main.nx or src/main.nx and check relative imports");
+      }
+    }
+    return false;
+  }
+
   // Record the requested header or assignment during the same validated scan.
   parse(root: string, text: string, options: List<string>, locate: string, span: List<int>): boolean {
     let source = text + this.ending.lf();
@@ -304,6 +335,7 @@ class Manifest {
       }
     }
     let kind = this.get(options, "/type", "");
+    if (this.application(root, options, kind) == false) { return false; }
     if (kind == "module") {
       if (this.get(options, "/entry", "") != "") { return false; }
       if (this.get(options, "/target", "") != "") { return false; }

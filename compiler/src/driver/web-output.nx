@@ -1,3 +1,5 @@
+import { WebInventory } from './web-inventory.nx';
+import { WebAssembly } from './web-assembly.nx';
 import { Files } from '@naxus/io/files';
 import { FileInfo } from '@naxus/io/file-info';
 import { LineEnding } from '@naxus/io/line-ending';
@@ -9,7 +11,7 @@ import { BuildOutput } from '../project/build-output.nx';
 import { WebBundle } from './web-bundle.nx';
 
 class WebOutput {
-  constructor(private outputs: OutputFiles, private output: BuildOutput, private config: Manifest, private files: Files,
+  constructor(private inventory: WebInventory, private assembly: WebAssembly, private outputs: OutputFiles, private output: BuildOutput, private config: Manifest, private files: Files,
               private info: FileInfo, private sha: Sha256, private ending: LineEnding, private temporary: TemporaryDirectory) {}
 
   check(file: string): boolean {
@@ -18,15 +20,17 @@ class WebOutput {
     return false;
   }
 
-  // The private record is the commit point for the downstream assembler.
   // Check ownership before replacing even the Native executable.
-  prepare(root: string, dir: string, cache: string, mode: string, bundle: WebBundle): boolean {
+  prepare(root: string, dir: string, exe: string, cache: string, mode: string, bundle: WebBundle): boolean {
     let path = root + "/" + dir + "/main.mjs";
+    if (this.inventory.check(root + "/" + dir + "/.naxus-web", mode) == false) { return false; }
     if (bundle.js() == "") {
       // The cache can be removed independently of managed profile outputs.
       if (this.info.isMissing(path)) {
         if (this.info.isMissing(path + ".map")) {
-          if (this.info.isMissing(root + "/" + cache + "/web-" + mode)) { return true; }
+          if (this.info.isMissing(root + "/" + cache + "/web-" + mode)) {
+            if (this.info.isMissing(root + "/" + dir + "/.naxus-web")) { return true; }
+          }
         }
       }
       bundle.removePrevious();
@@ -35,6 +39,15 @@ class WebOutput {
     if (this.check(path) == false) { return false; }
     if (this.check(path + ".map") == false) { return false; }
     if (this.check(root + "/" + cache + "/web-" + mode) == false) { return false; }
+    let prior = root + "/" + dir + "/.naxus-web";
+    if (this.info.isDirectory(prior)) {
+      let stamp = root + "/" + cache + "/web-" + mode;
+      if (this.info.isMissing(stamp)) { stamp = ""; }
+      if (this.assembly.matches(root + "/" + dir, prior, exe, mode, stamp) == false) {
+        console.log("inconsistent Web generation", dir);
+        return false;
+      }
+    }
     if (bundle.js() == "") { return true; }
     if (mode == "release") { if (bundle.mapText() != "") { return false; } }
     return this.output.tree(root, cache, 1);
@@ -55,30 +68,35 @@ class WebOutput {
     if (this.outputs.publish(path, stage, name) == digest) { return true; } return false;
   }
 
-  publish(root: string, dir: string, exe: string, mode: string, options: List<string>, bundle: WebBundle): boolean {
+  candidate(root: string, dir: string, program: string, mode: string, options: List<string>, bundle: WebBundle): string {
+    let binary = this.sha.file(program);
+    if (binary == "") { return ""; }
+    let lf = this.ending.lf();
+    let mapHash = "-";
+    if (bundle.mapText() != "") { mapHash = this.sha.text(bundle.mapText()); }
+    let table = bundle.routes();
+    let record = "web-v1 " + mode + lf + "index.html " + bundle.html() + lf + "native " + binary + lf
+      + "main.mjs " + this.sha.text(bundle.js()) + lf + "map " + mapHash + lf + "routes " + this.sha.text(table) + lf + table;
+    return this.assembly.stage(root + "/" + dir, this.config.get(options, "/root", root), program, binary, mode, bundle, bundle.js(), record);
+  }
+
+  publish(root: string, dir: string, exe: string, mode: string, options: List<string>, bundle: WebBundle, stage: string): boolean {
     let cache = this.config.cache(options);
     let script = bundle.js();
     if (script == "") { if (bundle.removing() == false) { return true; } }
     let mapText = bundle.mapText();
-    let hash = "";
-    let mapHash = "-";
+    let hash = this.sha.text(script);
+    let mapHash = this.sha.text(mapText);
     let record = "";
-    if (script != "") {
-      let lf = this.ending.lf();
-      if (mapText != "") {
-        mapHash = this.sha.text(mapText);
-        script = script + "//# sourceMappingURL=main.mjs.map" + lf;
-      }
-      hash = this.sha.text(script);
-      let binary = this.sha.file(exe);
-      if (binary == "") { return false; }
-      let table = bundle.routes();
-      record = "web-v1 " + mode + lf + "index.html " + bundle.html() + lf + "native " + binary + lf + "main.mjs " + hash + lf
-        + "map " + mapHash + lf + "routes " + this.sha.text(table) + lf + table;
-    }
+    if (script != "") { record = this.files.readText(stage + "/web-v1"); }
     if (this.update(root, dir, "main.mjs.map", mapText, mapHash) == false) { return false; }
     if (this.update(root, dir, "main.mjs", script, hash) == false) { return false; }
     if (this.update(root, cache, "web-" + mode, record, this.sha.text(record)) == false) { return false; }
+    if (script == "") { return this.inventory.clean(root + "/" + dir + "/.naxus-web", mode); }
+    if (this.assembly.commit(root + "/" + dir, stage, exe, mode, root + "/" + cache + "/web-" + mode) == false) {
+      console.log("inconsistent Web generation", dir);
+      return false;
+    }
     if (script != "") {
       if (this.config.get(options, "/js-positions", "") != "") {
         console.log("artifact", root + "/" + dir + "/main.mjs", hash);

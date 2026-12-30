@@ -608,7 +608,11 @@ class Application {
         if (out[j].op == "invalid") {
           let f = out[j].left;
           let index = out[j].right;
-          return this.diagnostics.error(g, f, 0, "unsupported provider statement " + g.wordAt(f, index));
+          let message = "unsupported provider statement " + g.wordAt(f, index);
+          let site = g.nodeAt(f, index).token;
+          if (site < 0) { return this.diagnostics.error(g, f, 0, message); }
+          let token = g.tokenAt(f, site);
+          return this.diagnostics.range(g, f, token.start, token.end, message);
         }
       }
       return this.diagnostics.error(g, 0, 0, "unsupported provider configuration");

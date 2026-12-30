@@ -47,7 +47,7 @@ class EditorCli {
       definition: "", native: 0, paths: new List<string> {}, digests: new List<string> {}, exports: new List<string> {}
     };
     let values = new List<CheckedValue> {};
-    let bundle = new WebBundle { urls: new List<string> {}, files: new List<string> {}, script: "", mapping: "", table: "", index: "", previous: 0 };
+    let bundle = new WebBundle { urls: new List<string> {}, files: new List<string> {}, hashes: new List<string> {}, script: "", mapping: "", table: "", index: "", mount: 0, schemas: "", previous: 0 };
     let outcome = this.front.request(bundle, entry, sdk + "/packages", options, syntax, values, output, "editor", file, cursor, mode, queries);
     return outcome.status;
   }

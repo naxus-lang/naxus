@@ -1,3 +1,6 @@
+import { JsLive } from '../codegen/js/js-live.nx';
+import { JsKind } from '../codegen/js/js-kind.nx';
+import { CheckedValue } from '../ir/checked-value.nx';
 import { Sha256 } from '@naxus/io/sha256';
 import { WebBundle } from './web-bundle.nx';
 import { Diagnostic } from '../diagnostic/diagnostic.nx';
@@ -39,7 +42,13 @@ class WebScreens {
     let file = this.config.get(options, "buffer/" + page, page);
     if (this.info.pointsToFile(file)) {
       let html = this.files.readText(file);
-      if (this.contains(html, selector)) { bundle.host(this.sha.text(html)); return true; }
+      let position = this.mount(html, selector);
+      if (position >= 0) {
+        let digest = this.sha.text(html);
+        if (this.sha.file(file) != digest) { digest = this.sha.text("﻿" + html); }
+        bundle.host(digest, position);
+        return true;
+      }
     }
     return this.syntax.fail(g, root, g.declarationRoot(root), "missing <" + selector + "> in " + page);
   }
@@ -55,19 +64,19 @@ class WebScreens {
     return false;
   }
 
-  contains(html: string, selector: string): boolean {
+  mount(html: string, selector: string): int {
     let pos = 0;
     for (; pos < html.length();) {
       let start = html.substring(pos, html.length()).indexOf("<");
-      if (start < 0) { return false; }
+      if (start < 0) { return -1; }
       pos = pos + start + 1;
       let tag = html.substring(pos, html.length());
       if (tag.startsWith("!--")) {
         let end = tag.indexOf("-->");
-        if (end < 0) { return false; }
+        if (end < 0) { return -1; }
         pos = pos + end + 3;
       } else {
-        if (this.tag(tag, selector)) { return true; }
+        if (this.tag(tag, selector)) { return pos - 1; }
         let raw = "";
         if (this.tag(tag, "script")) { raw = "script"; }
         if (this.tag(tag, "style")) { raw = "style"; }
@@ -77,7 +86,7 @@ class WebScreens {
         let quote = 0;
         let scanning = true;
         for (; scanning;) {
-          if (pos >= html.length()) { return false; }
+          if (pos >= html.length()) { return -1; }
           let ch = html.codePointAt(pos);
           pos = pos + 1;
           if (quote == 0) {
@@ -88,12 +97,12 @@ class WebScreens {
         }
         if (raw != "") {
           let end = html.substring(pos, html.length()).indexOf("</" + raw + ">");
-          if (end < 0) { return false; }
+          if (end < 0) { return -1; }
           pos = pos + end + raw.length() + 3;
         }
       }
     }
-    return false;
+    return -1;
   }
 
   dependencies(g: SourceGraph, plan: ViewPlan): boolean {
@@ -140,6 +149,46 @@ class WebScreens {
     if (use.method >= 0) { name = name + "." + g.wordAt(g.declaration(use.receiver).file, use.method); }
     g.report(new Diagnostic { file: use.file, start: token.start, end: token.end, message: "@Available: unavailable dependency Web -> " + name });
     return false;
+  }
+
+  // Private type catalogue for the SDK. A reachable wire reader describes a
+  // shape, never permission to fetch, cache or disclose a response.
+  contracts(live: JsLive, values: List<CheckedValue>): string {
+    let text = "";
+    let seen = new List<string> {};
+    for (let i = 0; i < live.limit(); i = i + 1) {
+      if (live.has(i)) {
+        let kind = live.step(i).kind;
+        let shape = "";
+        if (kind == JsKind.Strict) {
+          let schema = values[values[i].right].op;
+          shape = schema.substring(12, schema.length());
+        }
+        if (kind == JsKind.Record) {
+          let fields = "";
+          for (let p = values[i].right; p >= 0; p = values[p].right) {
+            let field = values[p].op;
+            let initial = "";
+            if (values[p].left >= 0) {
+              let value = values[values[p].left].op;
+              initial = "," + value.substring(12, value.length());
+            }
+            if (fields != "") { fields = fields + ","; }
+            fields = fields + '["' + field.substring(11, field.length()) + '","List:string",null' + initial + "]";
+          }
+          shape = "[" + fields + "]";
+        }
+        if (shape != "") {
+          let row = values[i].typeName + " " + shape + this.ending.lf();
+          let known = false;
+          for (let j = 0; j < seen.length(); j = j + 1) {
+            if (seen[j] == row) { known = true; }
+          }
+          if (known == false) { text = text + row; seen.add(row); }
+        }
+      }
+    }
+    return text;
   }
 
   // Keep pattern type, table order and parent occurrence. No JavaScript

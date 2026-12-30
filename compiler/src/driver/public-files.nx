@@ -118,7 +118,11 @@ class PublicFiles {
     // extensions still participate in route checks, but are never bundled.
     let hash = this.verified.exact(path, 1);
     if (hash == "") { return true; }
-    bundle.reserve(url, path);
+    let asset = false; if (mime != "") { asset = true; }
+    if (url.endsWith(".png")) { asset = true; }
+    if (url == "/favicon.ico") { asset = true; }
+    if (asset) { bundle.reserve(url, path, hash); }
+    else { bundle.reserve(url, path, ""); }
     if (mime == "") { return true; }
     let text = this.files.readText(path);
     if (this.sha.text(text) != hash) {
@@ -146,6 +150,8 @@ class PublicFiles {
     for (let k = 0; k < bundle.count(); k = k + 1) {
       let url = bundle.url(k);
       let path = bundle.path(k);
+      if (url == "/main.mjs") { return this.routes.fail(g, 0, -1, "public file conflicts with generated module " + path); }
+      if (url == "/main.mjs.map") { return this.routes.fail(g, 0, -1, "public file conflicts with generated map " + path); }
       if (url == "/") {
         if (plan.pageCount() == 0) {
           return this.routes.fail(g, plan.routeSource(), plan.routes(), "public file " + path + " conflicts with route /");
@@ -157,6 +163,27 @@ class PublicFiles {
           let site = -1;
           if (route.page >= 0) { site = plan.page(route.page).site; }
           return this.routes.fail(g, route.file, site, "public file " + path + " conflicts with route " + route.path);
+        }
+      }
+    }
+    return true;
+  }
+
+  // Keep locale inputs private, distinct from public/ and route matching.
+  // No language selection, route rewriting or fallback policy here.
+  dictionaries(g: SourceGraph, bundle: WebBundle, options: List<string>): boolean {
+    let root = this.config.get(options, "/root", "") + "/i18n";
+    if (this.info.isMissing(root)) { return true; }
+    if (this.info.isDirectory(root) == false) { return this.routes.fail(g, 0, -1, "invalid dictionary directory " + root); }
+    let files = this.files.list(root);
+    for (let i = 0; i < files.length(); i = i + 1) {
+      let entry = files[i];
+      if (entry.name.endsWith(".json")) {
+        if (this.segment(entry.name)) {
+          let path = root + "/" + entry.name;
+          let hash = this.verified.exact(path, 1);
+          if (hash == "") { return this.routes.fail(g, 0, -1, "invalid dictionary " + path); }
+          bundle.reserve("i18n/" + entry.name, path, hash);
         }
       }
     }

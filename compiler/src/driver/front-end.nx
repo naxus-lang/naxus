@@ -443,6 +443,8 @@ class FrontEnd {
             data.finish(generated);
             mapText = this.maps.encode(data);
           }
+          if (this.publicFiles.dictionaries(graph, bundle, options) == false) { this.renderer.render(graph); return this.finished(1); }
+          bundle.contracts(this.screens.contracts(live, values));
           bundle.accept(generated, mapText, this.screens.routes(graph, views));
         }
       }

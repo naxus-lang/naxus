@@ -67,7 +67,11 @@ def verify(sdk, work):
         file.write_text(original.replace(before, after))
         run('compile', 'main.nx', '-o', 'bad.ll', error=message)
         assert not (src/'bad.ll').exists()
-        run('build', error=message)
+        rejected = run('build', error=message)
+        if after == 'unknown("hi")':
+            line = next(i for i, row in enumerate(original.splitlines(), 1) if before in row)
+            column = original.splitlines()[line - 1].index('size') + 1
+            assert f'api-controller.nx\n{line}\n{column}\n{message} size' in rejected.stdout, rejected
         assert binary.read_bytes() == good
         file.write_text(original)
     run('build')

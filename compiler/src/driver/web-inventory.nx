@@ -1,0 +1,85 @@
+import { Files } from '@naxus/io/files';
+import { FileInfo } from '@naxus/io/file-info';
+import { FileMetadata } from '@naxus/io/file-metadata';
+import { VerifiedFile } from '@naxus/io/verified-file';
+import { LineEnding } from '@naxus/io/line-ending';
+import { Sha256 } from '@naxus/io/sha256';
+
+// Never take a deletion path from a receipt. Enumerate the actual tree,
+// verify its complete contents and retain those exact hashes for retirement.
+class WebInventory {
+  constructor(private files: Files, private info: FileInfo, private metadata: FileMetadata,
+              private verified: VerifiedFile, private sha: Sha256, private ending: LineEnding) {}
+
+  scan(root: string, prefix: string, depth: int, items: List<string>): boolean {
+    if (depth > 66) { return false; }
+    let entries = this.files.list(root + prefix);
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let e = entries[i];
+      let name = prefix + "/" + e.name;
+      if (name != "/.version") {
+        if (e.isSymlink) { return false; }
+        if (e.name.contains(this.ending.lf())) { return false; }
+        let hash = "-";
+        if (e.isDirectory) {
+          if (this.scan(root, name, depth + 1, items) == false) { return false; }
+        } else {
+          if (e.isFile == false) { return false; }
+          let single = 1;
+          // Native is linked to the immutable, receipt-managed program.
+          if (name == "/native") { single = 0; }
+          hash = this.verified.exact(root + name, single);
+          if (hash == "") { return false; }
+        }
+        items.add(name);
+        items.add(hash);
+      }
+    }
+    return true;
+  }
+
+  version(mode: string, items: List<string>): string {
+    let text = "web-set-v1 " + mode + this.ending.lf();
+    for (let i = 0; i < items.length(); i = i + 2) {
+      text = text + items[i + 1] + " " + items[i] + this.ending.lf();
+    }
+    return text;
+  }
+
+  inspect(root: string, mode: string, items: List<string>): boolean {
+    if (this.info.isMissing(root)) { return true; }
+    if (this.info.isDirectory(root) == false) { return false; }
+    if (this.scan(root, "", 0, items) == false) { return false; }
+    let digest = this.sha.text(this.version(mode, items));
+    if (this.verified.exact(root + "/.version", 1) != digest) { return false; }
+    items.add("/.version");
+    items.add(digest);
+    return true;
+  }
+
+  check(root: string, mode: string): boolean {
+    let items = new List<string> {};
+    if (this.inspect(root, mode, items)) { return true; }
+    console.log("unmanaged output or inconsistent Web generation", root);
+    return false;
+  }
+
+  retire(root: string, items: List<string>): boolean {
+    for (let i = 0; i < items.length(); i = i + 2) {
+      let name = root + items[i];
+      if (items[i + 1] == "-") {
+        if (this.metadata.removeEmpty(name) != 0) { return false; }
+      } else {
+        if (this.metadata.removeMatching(name, items[i + 1]) != 0) { return false; }
+      }
+    }
+    return this.metadata.removeEmpty(root) == 0;
+  }
+
+  clean(root: string, mode: string): boolean {
+    let items = new List<string> {};
+    if (this.inspect(root, mode, items) == false) { return false; }
+    if (items.length() == 0) { return true; }
+    return this.retire(root, items);
+  }
+}

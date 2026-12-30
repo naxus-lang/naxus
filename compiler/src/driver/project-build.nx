@@ -1,3 +1,4 @@
+import { WebInventory } from './web-inventory.nx';
 import { WebBundle } from './web-bundle.nx';
 import { WebOutput } from './web-output.nx';
 import { OutputFiles } from '../driver/output-files.nx';
@@ -16,7 +17,7 @@ import { Emitter } from '../codegen/llvm/emitter.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 
 class ProjectBuild {
-  constructor(private web: WebOutput, private outputs: OutputFiles, private child: ChildProcess, private jobs: Jobs, private output: BuildOutput, private programs: NativeCache, private temporary: TemporaryDirectory, private manifest: Manifest, private cache: IrCache, private emitter: Emitter, private native: NativeBuild) {}
+  constructor(private inventory: WebInventory, private web: WebOutput, private outputs: OutputFiles, private child: ChildProcess, private jobs: Jobs, private output: BuildOutput, private programs: NativeCache, private temporary: TemporaryDirectory, private manifest: Manifest, private cache: IrCache, private emitter: Emitter, private native: NativeBuild) {}
 
   clean(root: string, options: List<string>): int {
     let targets = new List<string> {};
@@ -26,6 +27,7 @@ class ProjectBuild {
       if (i == 1) { mode = "release"; }
       let dir = this.output.profile(options, mode);
       if (this.output.tree(root, dir, 0) == false) { return 1; }
+      if (this.inventory.check(root + "/" + dir + "/.naxus-web", mode) == false) { return 1; }
       targets.add(root + "/" + dir + "/" + name);
       targets.add(root + "/" + dir + "/main.mjs");
       targets.add(root + "/" + dir + "/main.mjs.map");
@@ -42,6 +44,11 @@ class ProjectBuild {
     targets.add(root + "/" + this.manifest.coverage(options) + "/methods.txt");
     for (let j = 0; j < targets.length(); j = j + 1) {
       if (this.outputs.check(targets[j]) == false) { console.log("unmanaged output", targets[j]); return 1; }
+    }
+    for (let i = 0; i < 2; i = i + 1) {
+      let mode = "debug";
+      if (i == 1) { mode = "release"; }
+      if (this.inventory.clean(root + "/" + this.output.profile(options, mode) + "/.naxus-web", mode) == false) { return 1; }
     }
     for (let j = 0; j < targets.length(); j = j + 1) {
       if (this.outputs.clean(targets[j]) != 0) { return 1; }
@@ -107,7 +114,7 @@ class ProjectBuild {
     // An application owns both products. Single-backend compiler probes
     // have separate owners and must leave the other backend's result alone.
     if (this.manifest.get(options, "/target", "") == "") {
-      if (this.web.prepare(root, dir, this.manifest.cache(options), mode, bundle) == false) { return 1; }
+      if (this.web.prepare(root, dir, exe, this.manifest.cache(options), mode, bundle) == false) { return 1; }
     }
     let desktop = false; if (bindings != "") { desktop = true; }
     let ir = "";
@@ -123,16 +130,26 @@ class ProjectBuild {
     let id = this.programs.fingerprint(sdk, exe, key, ir, level, plan);
     let hit = this.programs.matches(record, exe, id);
     this.programs.report(hit, options);
+    let stage = "";
+    let linked = exe;
     if (hit == false) {
-      let stage = this.temporary.create(root + "/" + dir, ".naxus-stage-");
+      stage = this.temporary.create(root + "/" + dir, ".naxus-stage-");
       if (stage == "") { return 1; }
       let status = this.native.linked(sdk, stage, level, ir, plan);
       if (status != 0) { return status; }
       if (this.output.tree(root, dir, 0) == false) { return 1; }
       if (this.output.tree(root, this.manifest.cache(options), 0) == false) { return 1; }
+      linked = stage + "/naxus";
+    }
+    let candidate = "";
+    if (bundle.js() != "") {
+      candidate = this.web.candidate(root, dir, linked, mode, options, bundle);
+      if (candidate == "") { console.log("inconsistent Web inputs", dir); return 1; }
+    }
+    if (hit == false) {
       if (this.programs.publish(cacheDir, record, exe, stage, id) == false) { return 1; }
     }
-    if (this.web.publish(root, dir, exe, mode, options, bundle) == false) { return 1; }
+    if (this.web.publish(root, dir, exe, mode, options, bundle, candidate) == false) { return 1; }
     if (this.manifest.get(options, "/js-positions", "") != "") {
       if (bundle.js() == "") { console.log("native", exe); }
       return 0;

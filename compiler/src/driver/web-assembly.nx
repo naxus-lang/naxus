@@ -1,0 +1,123 @@
+import { Files } from '@naxus/io/files';
+import { FileInfo } from '@naxus/io/file-info';
+import { FileMetadata } from '@naxus/io/file-metadata';
+import { FileEntries } from '@naxus/io/file-entries';
+import { VerifiedFile } from '@naxus/io/verified-file';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
+import { Sha256 } from '@naxus/io/sha256';
+import { Path } from '@naxus/path/path';
+import { WebBundle } from './web-bundle.nx';
+import { WebInventory } from './web-inventory.nx';
+
+// Assemble only checked inputs. No script parsing, app-provided build
+// commands or directory-wide publication. Only public/ is a static root.
+class WebAssembly {
+  constructor(private files: Files, private info: FileInfo, private meta: FileMetadata,
+              private entries: FileEntries, private verified: VerifiedFile, private sha: Sha256,
+              private temporary: TemporaryDirectory, private paths: Path, private inventory: WebInventory) {}
+
+  copy(source: string, target: string, digest: string): boolean {
+    if (digest == "") { return false; }
+    if (this.verified.exact(source, 1) != digest) { return false; }
+    if (this.info.isMissing(target) == false) { return false; }
+    let reader = this.files.openRead(source);
+    let writer = this.files.openWrite(target);
+    let done = false;
+    for (; done == false;) {
+      match (reader.read()) {
+        .Data(chunk) => { writer.write(chunk.data.slice(0, chunk.size)); }
+        .Eof => { done = true; }
+      }
+    }
+    writer.close();
+    reader.close();
+    if (this.verified.exact(target, 1) == digest) { return true; }
+    return false;
+  }
+
+  write(path: string, text: string): boolean {
+    this.files.writeText(path, text);
+    return this.meta.compare(path, text) == 0;
+  }
+
+  host(packageRoot: string, stage: string, bundle: WebBundle): boolean {
+    let path = packageRoot + "/index.html";
+    if (this.verified.exact(path, 1) != bundle.html()) { return false; }
+    let html = this.files.readText(path);
+    // Use the first checked host. A comment or inline script may contain
+    // closing HTML tags. Module execution waits for document parsing.
+    let at = bundle.position();
+    if (this.sha.text(html) != bundle.html()) {
+      html = "﻿" + html;
+      if (this.sha.text(html) != bundle.html()) { return false; }
+      at = at + "﻿".length();
+    }
+    let tag = '<script type="module" src="/main.mjs"></script>';
+    return this.write(stage + "/index.html", html.substring(0, at) + tag + html.substring(at, html.length()));
+  }
+
+  assets(stage: string, bundle: WebBundle): boolean {
+    for (let i = 0; i < bundle.count(); i = i + 1) {
+      let hash = bundle.hash(i);
+      if (hash != "") {
+        let name = bundle.url(i);
+        if (name == "/") { name = "/index.html"; }
+        if (name.startsWith("/")) { name = "public" + name; }
+        if (this.entries.createTree(stage, this.paths.parent(name)) == false) { return false; }
+        if (this.copy(bundle.path(i), stage + "/" + name, hash) == false) { return false; }
+      }
+    }
+    return true;
+  }
+
+  // Build a complete candidate, anchored to this request's checked graph
+  // and the program from this link (or a validated Native cache hit).
+  stage(dir: string, packageRoot: string, program: string, binary: string, mode: string,
+        bundle: WebBundle, script: string, record: string): string {
+    let stage = this.temporary.create(dir, ".naxus-stage-");
+    if (stage == "") { return ""; }
+    if (this.entries.createTree(stage, "public") == false) { return ""; }
+    if (this.meta.link(program, stage + "/native") != 0) { return ""; }
+    if (this.meta.executable(stage + "/native") == 0) { return ""; }
+    if (this.verified.exact(stage + "/native", 0) != binary) { return ""; }
+    if (this.host(packageRoot, stage, bundle) == false) { return ""; }
+    if (this.write(stage + "/public/main.mjs", script) == false) { return ""; }
+    if (bundle.mapText() != "") {
+      if (this.write(stage + "/main.mjs.map", bundle.mapText()) == false) { return ""; }
+    }
+    if (this.write(stage + "/web-v1", record) == false) { return ""; }
+    if (this.write(stage + "/dto", bundle.dto()) == false) { return ""; }
+    if (this.assets(stage, bundle) == false) { return ""; }
+    let items = new List<string> {};
+    if (this.inventory.scan(stage, "", 0, items) == false) { return ""; }
+    if (this.write(stage + "/.version", this.inventory.version(mode, items)) == false) { return ""; }
+    return stage;
+  }
+
+  // A valid receipt proves ownership of one file, not that it belongs
+  // to this particular Web set. Compare the program and siblings as well.
+  matches(dir: string, stage: string, exe: string, mode: string, stamp: string): boolean {
+    if (stamp != "") {
+      if (this.verified.exact(stamp, 1) != this.sha.file(stage + "/web-v1")) { return false; }
+    }
+    if (this.verified.exact(exe, 0) != this.sha.file(stage + "/native")) { return false; }
+    if (this.verified.exact(dir + "/main.mjs", 1) != this.sha.file(stage + "/public/main.mjs")) { return false; }
+    if (mode == "debug") {
+      if (this.verified.exact(dir + "/main.mjs.map", 1) != this.sha.file(stage + "/main.mjs.map")) { return false; }
+    } else { if (this.info.isMissing(dir + "/main.mjs.map") == false) { return false; } }
+    return true;
+  }
+
+  commit(dir: string, stage: string, exe: string, mode: string, stamp: string): boolean {
+    let dest = dir + "/.naxus-web";
+    let old = new List<string> {};
+    if (this.inventory.inspect(dest, mode, old) == false) { return false; }
+    if (this.inventory.check(stage, mode) == false) { return false; }
+    if (this.matches(dir, stage, exe, mode, stamp) == false) { return false; }
+    if (old.length() == 0) { return this.entries.move(stage, dest) == 0; }
+    if (this.sha.file(dest + "/.version") == this.sha.file(stage + "/.version")) { return true; }
+    if (this.entries.exchange(stage, dest) != 0) { return false; }
+    if (this.inventory.retire(stage, old) == false) { console.log("retained modified files", stage); }
+    return true;
+  }
+}

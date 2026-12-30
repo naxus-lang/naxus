@@ -530,6 +530,9 @@ class JsEmitter {
     if (state != "") { code = state + code; }
     if (graph.mapping()) { data.prepend(code.length() - bodyLength); }
     if (positions) { console.log("prefix", code.length() - bodyLength); }
+    if (graph.screens()) {
+      if (graph.mapping()) { end = end + "//# sourceMappingURL=main.mjs.map" + lf; }
+    }
     return new JsOutput { module: code + end, unsupported: -1, missingRoute: -1 };
   }
 

@@ -3,22 +3,30 @@
 object WebBundle {
   private urls: List<string>;
   private files: List<string>;
+  private hashes: List<string>;
+  private schemas: string;
   private script: string;
   private mapping: string;
   private table: string;
   private index: string;
+  private mount: int;
   private previous: int;
 
   removePrevious(): void { this.previous = 1; }
   removing(): boolean { return this.previous == 1; }
 
-  host(digest: string): void { this.index = digest; }
+  host(digest: string, position: int): void { this.index = digest; this.mount = position; }
+  position(): int { return this.mount; }
   html(): string { return this.index; }
 
-  reserve(url: string, path: string): void { this.urls.add(url); this.files.add(path); }
+  reserve(url: string, path: string, digest: string): void { this.urls.add(url); this.files.add(path); this.hashes.add(digest); }
   count(): int { return this.urls.length(); }
   url(i: int): string { return this.urls[i]; }
   path(i: int): string { return this.files[i]; }
+  hash(i: int): string { return this.hashes[i]; }
+
+  contracts(text: string): void { this.schemas = text; }
+  dto(): string { return this.schemas; }
 
   accept(js: string, mapText: string, routes: string): void {
     this.script = js;

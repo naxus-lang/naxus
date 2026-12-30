@@ -13,7 +13,7 @@ class ValueLayoutTest {
     fields.add(new Member { owner: "Pair", name: "first", typeName: "Cell", position: 0 });
     fields.add(new Member { owner: "Pair", name: "second", typeName: "Cell", position: 1 });
     fields.add(new Member { owner: "Cell", name: "flag", typeName: "u8", position: 0 });
-    fields.add(new Member { owner: "Cell", name: "value", typeName: "int", position: 1 });
+    fields.add(new Member { owner: "Cell", name: "value", typeName: "i64", position: 1 });
     let wide = new LayoutTable { pointerBytes: 8, pointerAlign: 8, wideAlign: 8,
       entries: new List<TypeLayout> {}, offsets: new List<int> {}, failure: "" };
     let pair = this.layouts.resolve(fields, wide, "Pair", "Pair", "|");
@@ -40,6 +40,23 @@ class ValueLayoutTest {
     let array = this.layouts.resolve(fields, narrow, "Array:u32:3", "Array", "|");
     Expect.equal(narrow.entry(array).stride, 4);
     Expect.equal(narrow.entry(array).size, 12);
+  }
+
+  @Test("int and i32 occupy four bytes at either pointer width")
+  standardWidth() {
+    let fields = new List<Member> {};
+    fields.add(new Member { owner: "Cell", name: "flag", typeName: "u8", position: 0 });
+    fields.add(new Member { owner: "Cell", name: "value", typeName: "int", position: 1 });
+    fields.add(new Member { owner: "Cell", name: "alias", typeName: "i32", position: 2 });
+    for (let bytes = 4; bytes <= 8; bytes = bytes + 4) {
+      let table = new LayoutTable { pointerBytes: bytes, pointerAlign: bytes, wideAlign: bytes,
+        entries: new List<TypeLayout> {}, offsets: new List<int> {}, failure: "" };
+      let cell = this.layouts.resolve(fields, table, "Cell", "Cell", "|");
+      Expect.equal(table.entry(cell).size, 12);
+      Expect.equal(table.entry(cell).alignment, 4);
+      Expect.equal(table.offset(1), 4);
+      Expect.equal(table.offset(2), 8);
+    }
   }
 
   @Test("a failed field never publishes a partial parent")

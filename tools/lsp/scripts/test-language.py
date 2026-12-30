@@ -141,7 +141,7 @@ def diagnostics(sdk, root, gaps):
 def expected(name, text, reports, app):
     """Preserve language expectations independently of whatever check currently emits."""
     errors = [(Path(unquote(urlsplit(path).path)).name, issue) for path, items in reports.items() for issue in items]
-    if name in ("handle-ok", "ffi", "ffi-min", "ffi-max"):
+    if name in ("handle-ok", "ffi", "ffi-min", "ffi-max", "width-alias", "width-wide"):
         return not errors
     if len(errors) != 1:
         return False
@@ -167,10 +167,13 @@ def expected(name, text, reports, app):
     point = issue["range"]["start"]
     if name == "ffi-type":
         return (point == position(text.split("probe(")[0])
-                and message == "C argument type mismatch u32 expected i32")
+                and message == "C argument type mismatch u32 expected int")
     if name in ("ffi-underflow", "ffi-overflow"):
         return (point == position(text[:text.index("probe(") + len("probe(")])
-                and message == "integer literal out of range for i32")
+                and message == "integer literal out of range for int")
+    if name in ("width-overflow", "width-underflow"):
+        return (point == position(text[:text.index("let n=") + len("let n=")])
+                and message == "integer literal out of range for int")
     if name.startswith("string-"):
         if point != position(text.split(name[7:])[0]):
             return False

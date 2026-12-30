@@ -115,11 +115,9 @@ object IntegerConstraints {
           }
         } else {
           // A later use may narrow the left operand of a checked shift.
-          if (kind != "int") {
-            if (this.shiftError(out[item.slot].right, this.numbers.bits(kind), out) != "") {
-              this.failure = -2 - item.site;
-              return false;
-            }
+          if (this.shiftError(out[item.slot].right, this.numbers.bits(kind), out) != "") {
+            this.failure = -2 - item.site;
+            return false;
           }
         }
       }
@@ -146,7 +144,7 @@ object IntegerConstraints {
     let group = this.pending(slot);
     if (group < 0) { return true; }
     if (this.numbers.bits(kind) == 0) { return true; }
-    return this.settle(group, kind, out);
+    return this.settle(group, this.numbers.canonical(kind), out);
   }
 
   unify(a: int, b: int, out: List<CheckedValue>): boolean {

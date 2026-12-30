@@ -5,11 +5,11 @@ import { NativeResource } from '@naxus/io/native-resource';
 @NativeResource("nx_web_release")
 extern type RequestPermit;
 
-extern "C" function nx_web_now(): int;
+extern "C" function nx_web_now(): i64;
 extern "C" function nx_web_peer_closed(): CInt;
 extern "C" function nx_web_cancelled(): CInt;
-extern "C" function nx_web_wait_io(fd: CInt, direction: CInt, until: int): CInt;
-extern "C" function nx_web_wait_cleanup(fd: CInt, direction: CInt, until: int): CInt;
-extern "C" function nx_web_acquire(slot: int, limit: int, pending: int, until: int): NativeHandle<RequestPermit>?;
+extern "C" function nx_web_wait_io(fd: CInt, direction: CInt, until: i64): CInt;
+extern "C" function nx_web_wait_cleanup(fd: CInt, direction: CInt, until: i64): CInt;
+extern "C" function nx_web_acquire(slot: i64, limit: i64, pending: i64, until: i64): NativeHandle<RequestPermit>?;
 extern "C" function nx_web_release(p: NativeHandle<RequestPermit>): void;
-extern "C" function nx_web_waiting(slot: int): CInt;
+extern "C" function nx_web_waiting(slot: i64): CInt;

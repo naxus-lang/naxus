@@ -65,7 +65,7 @@ object ArrayBounds {
     if (value.binary == BinaryOp.Subtract) { constants.add(a - b); return true; }
     if (value.binary == BinaryOp.Multiply) { constants.add(a * b); return true; }
     if (b == 0) { return false; }
-    if (b == -1) { if (a == -9223372036854775807 - 1) { return false; } }
+    if (b == -1) { if (a == -2147483648) { return false; } }
     if (value.binary == BinaryOp.Divide) { constants.add(a / b); }
     else { constants.add(a % b); }
     return true;

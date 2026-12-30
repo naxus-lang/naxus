@@ -29,7 +29,7 @@ class RequestStore {
     if (int(PQresultStatus(row)) != 2) { return "insert failed"; }
     // A failed checked conversion must unwind the row, transaction and
     // connection before returning HTTP 500. The following request must work.
-    if (value == "fail") { let invalid = CInt(2147483648); }
+    if (value == "fail") { let invalid = CInt(i64(2147483648)); }
     if (value == "guard") { let invalid = this.divide(0); }
     let length = PQgetlength(row, CInt(0), CInt(0));
     let data = PQgetvalue(row, CInt(0), CInt(0));

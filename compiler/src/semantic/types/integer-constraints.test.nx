@@ -23,9 +23,10 @@ class IntegerConstraintsTest {
       Expect.equal(values[j].op, "18446744073709551615");
       Expect.equal(values[j].left, -3);
     }
+    for (let i = 3; i < 6; i = i + 1) { Expect.equal(types.constrain(i, "i64", values), true); }
     Expect.equal(types.finish(values), true);
     for (let k = 3; k < 6; k = k + 1) {
-      Expect.equal(values[k].typeName, "int");
+      Expect.equal(values[k].typeName, "i64");
       Expect.equal(values[k].op, "-9223372036854775808");
       Expect.equal(values[k].left, -3);
     }
@@ -37,18 +38,21 @@ class IntegerConstraintsTest {
     let types = new IntegerConstraints { numbers: numbers, uses: new List<IntegerUse> {}, used: 0, failure: -1 };
     let values = new List<CheckedValue> {};
     let a = types.literal("0x80000000", true, 35, values);
-    let b = types.literal("2147483648", false, 36, values);
+    let b = types.literal("2147483647", false, 36, values);
     values.add(new CheckedValue { typeName: "int", op: "local", binary: BinaryOp.None, left: a, right: -1 });
     types.follow(2, a);
-    Expect.equal(types.constrain(2, "i32", values), true);
+    Expect.equal(types.constrain(2, "i64", values), true);
     Expect.equal(types.finish(values), true);
-    Expect.equal(values[a].typeName, "i32");
+    Expect.equal(values[a].typeName, "i64");
     Expect.equal(values[a].op, "-2147483648");
-    Expect.equal(values[2].typeName, "i32");
+    Expect.equal(values[2].typeName, "i64");
     Expect.equal(values[b].typeName, "int");
     Expect.equal(types.pending(2), -1);
+    types.literal("1", false, 36, values);
+    Expect.equal(types.constrain(3, "i32", values), true);
+    Expect.equal(values[3].typeName, "int");
     types.literal("0x80000000", false, 37, values);
-    Expect.equal(types.constrain(3, "i32", values), false);
+    Expect.equal(types.constrain(4, "i32", values), false);
     Expect.equal(types.location(), 37);
   }
 }

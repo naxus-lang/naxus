@@ -128,8 +128,8 @@ class App {
     row, = (line for line in saved.splitlines() if line.endswith(b" gateway.nxi.inputs"))
     key = row.split()[0].decode()
     record = server.data["/v1/gateway/blobs/" + key]
-    previous = record.replace(b"interface-v2", b"interface-v1").replace(b"native-v3", b"native-v2")
-    previous = previous.replace(b"nxi-2", b"nxi-1")
+    previous = record.replace(b"interface-v3", b"interface-v1").replace(b"native-v4", b"native-v2")
+    previous = previous.replace(b"nxi-3", b"nxi-1")
     assert previous != record
     digest = sha256(previous).hexdigest()
     server.data["/v1/gateway/blobs/" + digest] = previous

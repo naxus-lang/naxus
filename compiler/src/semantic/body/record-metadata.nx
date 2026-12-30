@@ -1,6 +1,7 @@
 import { SourceGraph } from '../../source/source-graph.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { IntegerLiteral } from '../types/integer-literal.nx';
 import { Member } from './member.nx';
 
 // A wire or ordinary layout may omit fields. Metadata always follows the
@@ -86,7 +87,7 @@ class RecordMetadata {
   }
 
   scalar(ty: string): boolean {
-    return "|string|int|double|decimal|boolean|".contains("|" + ty + "|");
+    return "|string|int|i64|double|decimal|boolean|".contains("|" + ty + "|");
   }
 
   record(g: SourceGraph, f: int, root: int, name: string, map: boolean, members: List<Member>): boolean {
@@ -108,7 +109,8 @@ class RecordMetadata {
           }
         }
         let ty = g.wordAt(f, entry.left);
-        if (ty == "i64") { ty = "int"; }
+        let numbers = new IntegerLiteral { text: "" };
+        ty = numbers.canonical(ty);
         if (this.scalar(ty) == false) { scalar = false; }
         members.add(new Member { owner: owner, name: key, typeName: ty, position: position });
         if (entry.kind == NodeKind.Optional) {

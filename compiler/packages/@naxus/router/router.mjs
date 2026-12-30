@@ -27,10 +27,15 @@ function nxMatch(path, candidates) {
         if (key !== value) continue next;
       } else {
         let decoded;
-        if (key[1] === "i") {
+        if (key[1] === "i" || key[1] === "l") {
           if (!/^-?[0-9]{1,19}$/.test(value)) continue next;
-          decoded = BigInt(value);
-          if (BigInt.asIntN(64, decoded) !== decoded) continue next;
+          if (key[1] === "i") {
+            decoded = Number(value);
+            if ((decoded | 0) !== decoded) continue next;
+          } else {
+            decoded = BigInt(value);
+            if (BigInt.asIntN(64, decoded) !== decoded) continue next;
+          }
         } else {
           try { decoded = decodeURIComponent(value); } catch { continue next; }
           if (!nxSegment(decoded)) continue next;

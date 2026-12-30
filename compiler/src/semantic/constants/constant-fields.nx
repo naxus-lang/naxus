@@ -44,7 +44,8 @@ class ConstantFields {
       if (g.nodeAt(f, found).kind != NodeKind.Atom) { return false; }
       let actual = this.syntax.literal(g, f, found);
       let value = g.wordAt(f, found);
-      if (ty == "i64") { ty = "int"; }
+      let numbers = new IntegerLiteral { text: "" };
+      ty = numbers.canonical(ty);
       if (actual == "int") {
         let literal = new IntegerLiteral { text: value };
         value = literal.checked(ty, negative);
@@ -84,11 +85,12 @@ class ConstantFields {
     if (expr < 0) { return ""; }
     let ty = this.syntax.single(g, f, g.nodeAt(f, signature.right).left);
     let kind = g.wordAt(f, ty);
-    if ("|string|int|double|decimal|boolean|".contains("|" + kind + "|") == false) { return ""; }
+    if ("|string|int|i32|i64|double|decimal|boolean|".contains("|" + kind + "|") == false) { return ""; }
     if (this.syntax.typeFile(g, f, signature.right, "", kind) != wrapper) { return ""; }
     if (this.syntax.typeFile(g, f, g.nodeAt(f, expr).left, "", kind) != wrapper) { return ""; }
     let ignored = new List<Member> {};
     if (this.check(g, f, expr, wrapper, kind, "", "", "", "", 0, ignored) == false) { return ""; }
-    return kind;
+    let numbers = new IntegerLiteral { text: "" };
+    return numbers.canonical(kind);
   }
 }

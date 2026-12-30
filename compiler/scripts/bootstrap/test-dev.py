@@ -387,7 +387,7 @@ fi
         response = c.getresponse()
         assert response.getheader('SourceMap') == '/__naxus/2/main.mjs.map'
         js = response.read()
-        assert b" + 27n" in js and b" + 23n" not in js
+        assert b" + 27)" in js and b" + 23)" not in js
         c.close()
         time.sleep(.4)
         assert 'Reload 3' not in log.read_text()

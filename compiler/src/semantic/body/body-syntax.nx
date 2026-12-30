@@ -67,23 +67,28 @@ object BodySyntax {
 
   sliceType(kind: string): boolean {
     if (kind == "SliceInt") { return true; }
+    if (kind == "SliceI64") { return true; }
     if (kind == "SliceU8") { return true; }
     return false;
   }
 
   // A single non-owning value in the scoped worker ABI.
   workerScalar(kind: string): boolean {
-    return "|int|i32|u32|u64|u8|double|f32|boolean|".contains("|" + kind + "|");
+    return "|int|i64|u32|u64|u8|double|f32|boolean|".contains("|" + kind + "|");
+  }
+
+  canonical(name: string): string {
+    let numbers = new IntegerLiteral { text: "" };
+    return numbers.canonical(name);
   }
 
   typeName(nodes: List<Node>, index: int): string {
     let name = this.word(nodes, index);
     let args = nodes[index].left;
-    if (name == "i64") { return "int"; }
-    if (name == "CInt") { return "i32"; }
+    if (name == "CInt") { return "int"; }
     if (name == "CUInt") { return "u32"; }
     if (name == "CSize") { return "u64"; }
-    if (args < 0) { return name; }
+    if (args < 0) { return this.canonical(name); }
     let last = nodes[args].right;
     let prior = nodes[args].left;
     if (name == "Map") {
@@ -91,18 +96,18 @@ object BodySyntax {
       if (nodes[prior].left >= 0) { return ""; }
       if (this.word(nodes, nodes[prior].right) != "string") { return ""; }
       if (nodes[last].left >= 0) { return ""; }
-      return "Map:" + this.word(nodes, last);
+      return "Map:" + this.canonical(this.word(nodes, last));
     }
     if (name == "List") {
       if (prior >= 0) { return ""; }
       if (nodes[last].left >= 0) { return ""; }
-      return "List:" + this.word(nodes, last);
+      return "List:" + this.canonical(this.word(nodes, last));
     }
     if (name == "Array") {
       if (prior < 0) { return ""; }
-      let element = this.word(nodes, nodes[prior].right);
+      let element = this.canonical(this.word(nodes, nodes[prior].right));
       if (element != "int") {
-        if (element != "u8") { return ""; }
+        if (element != "u8") { if (element != "i64") { return ""; } }
       }
       if (nodes[nodes[prior].right].left >= 0) { return ""; }
       let length = this.arrayLength(nodes, last);
@@ -111,10 +116,10 @@ object BodySyntax {
     }
     if (prior < 0) {
       if (nodes[last].left < 0) {
-        let arg = this.word(nodes, last);
-        if (arg == "i64") { arg = "int"; }
+        let arg = this.canonical(this.word(nodes, last));
         if (name == "Slice") {
           if (arg == "int") { return "SliceInt"; }
+          if (arg == "i64") { return "SliceI64"; }
           if (arg == "u8") { return "SliceU8"; }
         }
         if (name == "Ptr") { return "Pointer:" + arg; }

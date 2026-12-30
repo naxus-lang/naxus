@@ -231,7 +231,7 @@ object PgData {
   append(col: int, missing: boolean, value: string): string {
     let field = this.columns[col];
     let start = this.elements.length();
-    let integer = 0;
+    let integer: i64 = 0;
     let number = 0.0;
     let flag = false;
     if (missing) {
@@ -244,7 +244,7 @@ object PgData {
       if (oid == 21) { integral = true; }
       if (oid == 23) { integral = true; }
       if (integral) {
-        if (int(naxus_parse_int(value, value.length(), &mut integer)) == 0) { return "integer"; }
+        if (int(naxus_parse_int(value, i64(value.length()), &mut integer)) == 0) { return "integer"; }
       }
       let floating = false;
       if (oid == 700) { floating = true; }

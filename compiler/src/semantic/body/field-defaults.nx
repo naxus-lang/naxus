@@ -107,6 +107,10 @@ class FieldDefaults {
     if (tag == TokenKind.StringLiteral) { expected = "string"; }
     if (tag == TokenKind.Number) { expected = "double"; }
     if (tag == TokenKind.Decimal) { expected = "decimal"; }
+    if (tag == TokenKind.Integer) {
+      if (ty == "i64") { return true; }
+      if (ty == "i32") { return true; }
+    }
     if (ty == expected) { return true; }
     return false;
   }

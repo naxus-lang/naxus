@@ -95,7 +95,10 @@ object ReceiverPlan {
     let node = nodes[index];
     this.view = "SliceU8";
     if (kind.startsWith("Array:int:")) { this.view = "SliceInt"; }
-    else { if (kind.startsWith("Array:u8:") == false) { return this.reject(nodes, syntax, "expected array"); } }
+    else {
+      if (kind.startsWith("Array:i64:")) { this.view = "SliceI64"; }
+      else { if (kind.startsWith("Array:u8:") == false) { return this.reject(nodes, syntax, "expected array"); } }
+    }
     let last = node.right;
     if (last < 0) { return this.reject(nodes, syntax, "expected slice bounds"); }
     let first = nodes[last].left;

@@ -29,7 +29,7 @@ class NumericEmitter {
     return op + " " + fromType + " " + value + " to " + dest + " ";
   }
 
-  // Atomic booleans use canonical 0/1 in an aligned machine word.
+  // Atomic booleans use canonical 0/1 in an aligned 32-bit word.
   atomic(values: List<CheckedValue>, v: CheckedValue, operands: List<string>, name: string, id: string): string {
     let separator = v.op.indexOf(" ");
     let op = v.op.substring(7, separator);
@@ -40,47 +40,47 @@ class NumericEmitter {
     let finish = "";
     if (flag) {
       dest = "%old" + id;
-      finish = name + " = trunc i64 " + dest + " to i1 ";
+      finish = name + " = trunc i32 " + dest + " to i1 ";
     }
     let isolated = values[v.left].right == -2;
-    let read = dest + " = load i64, " + address + ", align 8 ";
+    let read = dest + " = load i32, " + address + ", align 8 ";
     if (isolated) { if (op == "load") { return read + finish; } }
-    if (op == "load") { return dest + " = load atomic i64, " + address + order + finish; }
+    if (op == "load") { return dest + " = load atomic i32, " + address + order + finish; }
     let arg = values[v.right];
     let value = operands[arg.left];
     let setup = "";
     if (flag) {
-      setup = "%arg" + id + " = zext i1 " + value + " to i64 ";
+      setup = "%arg" + id + " = zext i1 " + value + " to i32 ";
       value = "%arg" + id;
     }
     if (isolated) {
       let write = ", " + address + ", align 8 ";
-      if (op == "store") { return setup + "store i64 " + value + write; }
+      if (op == "store") { return setup + "store i32 " + value + write; }
       let next = "%new" + id;
-      let update = next + " = " + op + " i64 " + dest + ", " + value + " ";
+      let update = next + " = " + op + " i32 " + dest + ", " + value + " ";
       if (op == "xchg") { update = ""; next = value; }
       if (op == "cmpxchg") {
         let expected = operands[values[arg.right].left];
         if (flag) {
-          setup = setup + "%expected" + id + " = zext i1 " + expected + " to i64 ";
+          setup = setup + "%expected" + id + " = zext i1 " + expected + " to i32 ";
           expected = "%expected" + id;
         }
-        update = "%match" + id + " = icmp eq i64 " + dest + ", " + expected + " ";
-        update = update + next + " = select i1 %match" + id + ", i64 " + value + ", i64 " + dest + " ";
+        update = "%match" + id + " = icmp eq i32 " + dest + ", " + expected + " ";
+        update = update + next + " = select i1 %match" + id + ", i32 " + value + ", i32 " + dest + " ";
       }
-      return setup + read + update + "store i64 " + next + write + finish;
+      return setup + read + update + "store i32 " + next + write + finish;
     }
-    if (op == "store") { return setup + "store atomic i64 " + value + ", " + address + order; }
+    if (op == "store") { return setup + "store atomic i32 " + value + ", " + address + order; }
     if (op == "cmpxchg") {
       let expected = operands[values[arg.right].left];
       if (flag) {
-        setup = setup + "%expected" + id + " = zext i1 " + expected + " to i64 ";
+        setup = setup + "%expected" + id + " = zext i1 " + expected + " to i32 ";
         expected = "%expected" + id;
       }
-      let swap = "%swap" + id + " = cmpxchg " + address + ", i64 " + expected + ", i64 " + value + order;
-      return setup + swap + dest + " = extractvalue { i64, i1 } %swap" + id + ", 0 " + finish;
+      let swap = "%swap" + id + " = cmpxchg " + address + ", i32 " + expected + ", i32 " + value + order;
+      return setup + swap + dest + " = extractvalue { i32, i1 } %swap" + id + ", 0 " + finish;
     }
-    return setup + dest + " = atomicrmw " + op + " " + address + ", i64 " + value + order + finish;
+    return setup + dest + " = atomicrmw " + op + " " + address + ", i32 " + value + order + finish;
   }
 
   // Only trap guards and floating-point comparisons use extra SSA names.

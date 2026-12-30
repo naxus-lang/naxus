@@ -51,14 +51,17 @@ class PublicFiles {
         let stop = (url.substring(pos, url.length()) + "/").indexOf("/") + pos;
         if (stop <= pos) { return false; }
         let value = url.substring(pos, stop);
-        if (part.startsWith(":i")) {
+        let kind = "";
+        if (part.startsWith(":i")) { kind = "int"; }
+        if (part.startsWith(":l")) { kind = "i64"; }
+        if (kind != "") {
           let negative = value.startsWith("-");
           if (negative) { value = value.substring(1, value.length()); }
           if (value.length() > 19) { return false; }
           if (value.startsWith("0x")) { return false; }
           if (value.startsWith("0b")) { return false; }
           let literal = new IntegerLiteral { text: value };
-          if (literal.checked("int", negative) == "") { return false; }
+          if (literal.checked(kind, negative) == "") { return false; }
         } else {
           if (part.startsWith(":s") == false) { if (part != value) { return false; } }
         }

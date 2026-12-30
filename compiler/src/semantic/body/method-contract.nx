@@ -58,6 +58,7 @@ object MethodContract {
       return 0;
     }
     if (result == "void") { return 0; }
+    if (result == "Map:i64") { return 0; }
     if (result == "Map:int") { return 0; }
     if (result == "Map:string") { return 0; }
     if (result.startsWith("List:")) {
@@ -102,6 +103,7 @@ object MethodContract {
       } else {
         let supported = param.typeName.startsWith("Object:");
         if (param.typeName == "Map:string") { supported = true; }
+        if (param.typeName == "Map:i64") { supported = true; }
         if (param.typeName == "Map:int") { supported = true; }
         if (param.typeName.startsWith("Array:")) { supported = true; }
         if (supported == false) {

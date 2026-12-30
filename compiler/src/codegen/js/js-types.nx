@@ -2,14 +2,14 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 
 class JsTypes {
   wide(kind: string): boolean {
-    if (kind == "int") { return true; }
+    if (kind == "i64") { return true; }
     if (kind == "u64") { return true; }
     return false;
   }
 
   integer(kind: string): boolean {
     if (this.wide(kind)) { return true; }
-    if (kind == "i32") { return true; }
+    if (kind == "int") { return true; }
     if (kind == "u32") { return true; }
     if (kind == "u8") { return true; }
     return false;

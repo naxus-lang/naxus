@@ -47,7 +47,7 @@ def library(folder, name, dep="", extra="", version="1.0.0", value=40):
         run(folder, "install", "--registry", registry)
     run(folder, "build")
     inputs = (folder / f"out/debug/{name}.nxi.inputs").read_text()
-    assert str(root) not in inputs and "naxus-native-v3 " in inputs, inputs
+    assert str(root) not in inputs and "naxus-native-v4 " in inputs, inputs
     return inputs
 
 
@@ -163,7 +163,7 @@ with TemporaryDirectory() as tmp:
     original = receipt.read_text()
     for key, error in (("arm64-apple-macos", "incompatible native target"),
                        ("darwin-macos11", "incompatible native target"),
-                       ("nxi-2", "incompatible native target"), ("naxus-abi-1", "incompatible native target"),
+                       ("nxi-3", "incompatible native target"), ("naxus-abi-2", "incompatible native target"),
                        ("runtime core-1", "unsupported runtime features"),
                        ("build release O2", "incompatible build settings"),
                        ("dependency link", "native object or receipt changed")):
@@ -177,7 +177,7 @@ with TemporaryDirectory() as tmp:
     shutil.copytree(SDK, isolated)
     abi = isolated / "runtime/naxus_native_abi.txt"
     supported = abi.read_text()
-    for missing in ("map-1", "naxus-abi-1"):
+    for missing in ("map-1", "naxus-abi-2"):
         abi.write_text(supported.replace(missing + "\n", ""))
         message = "unsupported SDK requirement " + missing
         run(app, "check", sdk=isolated, error=message)

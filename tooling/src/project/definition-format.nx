@@ -1,10 +1,10 @@
 // Shared wire format. Only the compiler can infer or approve a guarantee.
 // A missing row is invalid even for an unrestricted export.
 class DefinitionFormat {
-  version(): string { return "nxi-2"; }
+  version(): string { return "nxi-3"; }
   header(): string { return "// Naxus public definitions " + this.version(); }
   noExports(): string { return "// exports none"; }
-  receipt(): string { return "naxus-source-interface-v2 "; }
+  receipt(): string { return "naxus-source-interface-v3 "; }
 
   names(mask: int): string {
     let names = "";

@@ -22,8 +22,9 @@ BRIDGE = """define i64 @naxus_string_starts_with(ptr %text, ptr %key) {
 absent:
   ret i64 0
 compare:
-  %r = call i64 @StringPrefix.matches$.string.string(ptr null, ptr %text, ptr %key, ptr null)
-  ret i64 %r
+  %r = call i32 @StringPrefix.matches$.string.string(ptr null, ptr %text, ptr %key, ptr null)
+  %wide = sext i32 %r to i64
+  ret i64 %wide
 }
 """
 
@@ -34,7 +35,7 @@ def candidate(compiler, work, packages):
     probe = work / "verified.ll"
     subprocess.run([compiler, "compile", main, packages, probe], cwd=work, check=True)
     ir = probe.read_text()
-    header = "define internal i64 @" + IMPL + "("
+    header = "define internal i32 @" + IMPL + "("
     assert ir.count(header) == 1
     assert "@naxus_string_starts_with" not in ir
     body = ir.split(header)[1].split("define ")[0]

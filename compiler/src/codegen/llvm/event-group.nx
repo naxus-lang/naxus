@@ -78,7 +78,7 @@ class EventGroup {
           let label = id + ".run" + lane;
           let target = this.format.symbol("event." + item.op.substring(10, item.op.length()));
           let arg = "";
-          if (item.right >= 0) { arg = ", i64 " + operands[item.right]; }
+          if (item.right >= 0) { arg = ", i32 " + operands[item.right]; }
           setup = setup + "store i64 0, ptr " + frame + " store i64 0, ptr " + frame + ".error ";
           setup = setup + frame + ".slot = getelementptr i32, ptr " + p + ".q, i64 " + lane + " store i32 " + lane + ", ptr " + frame + ".slot ";
           cases = cases + "i32 " + lane + ", label %" + label + " ";
@@ -115,7 +115,7 @@ class EventGroup {
     if (v.op == "event:sleep") { return this.events.pause(values, operands, index, false); }
     if (v.op == "event:result") {
       let child = "%child" + this.format.id(v.right);
-      return this.events.checked(name + ".status", "load i64, ptr " + child + ".error ") + name + " = load i64, ptr " + child + ".value ";
+      return this.events.checked(name + ".status", "load i64, ptr " + child + ".error ") + this.format.narrow(name, "load i64, ptr " + child + ".value ");
     }
     if (v.op == "event:settled") {
       let child = "%child" + this.format.id(v.right);

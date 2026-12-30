@@ -1,6 +1,12 @@
 object IntegerLiteral {
   private text: string;
 
+  // Use one spelling in checked values, generic arguments and method keys.
+  canonical(name: string): string {
+    if (name == "i32") { return "int"; }
+    return name;
+  }
+
   // Keep the sign outside the magnitude until the target type is known.
   // Decimal tokens already have validated digits. Avoid rebuilding their text.
   read(text: string, negative: boolean): string {
@@ -63,11 +69,11 @@ object IntegerLiteral {
     let start = 0;
     if (negative) { start = 1; }
     let limit = "";
-    if (kind == "int") {
+    if (kind == "i64") {
       limit = "9223372036854775807";
       if (negative) { limit = "9223372036854775808"; }
     }
-    if (kind == "i32") {
+    if (this.canonical(kind) == "int") {
       limit = "2147483647";
       if (negative) { limit = "2147483648"; }
     }
@@ -94,7 +100,8 @@ object IntegerLiteral {
   }
 
   bits(kind: string): int {
-    if (kind == "int") { return 64; }
+    if (kind == "int") { return 32; }
+    if (kind == "i64") { return 64; }
     if (kind == "u64") { return 64; }
     if (kind == "i32") { return 32; }
     if (kind == "u32") { return 32; }

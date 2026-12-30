@@ -94,7 +94,7 @@ class StreamQueue {
   queue(v: CheckedValue, id: string, name: string, a: string, operands: List<string>, dynamic: boolean): string {
     if (v.op == "rx:view") { return name + " = getelementptr i8, ptr " + a + ", i64 0 "; }
     if (v.op == "rx:pending") { return name + " = call i1 @rx.pending(ptr " + a + ") "; }
-    if (v.op == "rx:shift") { return name + " = call i64 @rx.shift(ptr " + a + ") "; }
+    if (v.op == "rx:shift") { return this.fmt.narrow(name, "call i64 @rx.shift(ptr " + a + ") "); }
     let cap = operands[v.right];
     let init = "store [4 x i64] [i64 " + cap + ", i64 0, i64 0, i64 0], ptr " + name + " ";
     if (dynamic == false) { return init; }
@@ -110,7 +110,7 @@ class StreamQueue {
     let same = "%same" + id + " = icmp eq ptr " + source + ", " + operands[v.left] + " ";
     let open = "%state" + id + " = load ptr, ptr " + source + " %open" + id + " = icmp eq ptr %state" + id + ", null ";
     let send = "%send" + id + " = and i1 %same" + id + ", %open" + id + " br i1 %send" + id + ", label %push" + id + ", label %after" + id + " push" + id + ": ";
-    let push = "%ok" + id + " = call i1 @rx.offer." + v.op.substring(10, v.op.length()) + "(ptr " + name + ", i64 " + operands[event.right] + ") ";
+    let push = this.fmt.widen("%item." + id, operands[event.right]) + "%ok" + id + " = call i1 @rx.offer." + v.op.substring(10, v.op.length()) + "(ptr " + name + ", i64 %item." + id + ") ";
     let reject = "%propagate ";
     if (v.op == "rx:buffer:fail") { reject = "%raise" + id + " raise" + id + ": " + this.failure() + "br label %propagate "; }
     return same + open + send + push + "br i1 %ok" + id + ", label %after" + id + ", label " + reject + "after" + id + ": ";

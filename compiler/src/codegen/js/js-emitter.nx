@@ -183,7 +183,7 @@ class JsEmitter {
           }
           .Static => {
             let zero = "0";
-            if (v.typeName == "int") { zero = "0n"; }
+            if (this.scalar.wide(v.typeName)) { zero = "0n"; }
             if (v.typeName == "string") { zero = '""'; }
             if (v.typeName == "boolean") { zero = "false"; }
             if (v.typeName.startsWith("List:")) { zero = "[]"; }
@@ -317,7 +317,7 @@ class JsEmitter {
             if (copy) { b = "nxValueCopy(" + b + ")"; collections = true; }
             line = a + ".push(" + b + ");";
           }
-          .Length => { expr = "BigInt(" + a + ".length)"; }
+          .Length => { expr = a + ".length"; }
           .Address => {
             if (op == "object address") { name = a + "[" + ids.decimal(v.right) + "]"; }
             else {

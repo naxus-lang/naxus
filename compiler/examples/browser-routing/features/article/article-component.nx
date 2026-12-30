@@ -6,7 +6,7 @@ import { HomeRoute } from '../home/home-route.nx';
 
 @Component({ selector: "app-article", templateUrl: "./article.html" })
 class ArticleComponent {
-  id: int = 0;
+  id: i64 = 0;
   source: string = "";
 
   constructor(private route: ActivatedRoute<ArticleRoute>, private router: Router) {}

@@ -8,6 +8,13 @@ typedef enum {
     NX_EXACT, NX_INVALID, NX_FRACTION, NX_NEG_FRACTION, NX_HIGH, NX_LOW, NX_HUGE, NX_SUBUNIT
 } NxIntegerStatus;
 
+// Language int has a narrower domain than the LP64 transport slot.
+static inline NxIntegerStatus nx_int32_status(int64_t value) {
+    if (value < INT32_MIN) return NX_LOW;
+    if (value > INT32_MAX) return NX_HIGH;
+    return NX_EXACT;
+}
+
 static inline int nx_digit(char c) { return c >= '0' && c <= '9'; }
 
 static inline NxIntegerStatus nx_decimal(const char *s, size_t n, int64_t *out) {

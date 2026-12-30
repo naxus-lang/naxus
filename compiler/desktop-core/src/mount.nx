@@ -4,7 +4,7 @@
 struct Mount {
   parent: int;
   rootOwner: int;
-  generation: int;
+  generation: i64;
   kind: int;
   previous: int;
 }

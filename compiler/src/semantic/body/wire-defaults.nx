@@ -34,7 +34,7 @@ class WireDefaults {
       if (n.kind == NodeKind.Unary) { return "=-" + g.wordAt(file, n.left); }
       return "=" + g.wordAt(file, index);
     }
-    if (ty == "int") {
+    if ("|int|i64|".contains("|" + ty + "|")) {
       let encoded = this.encode(g, file, index, ty);
       if (encoded != "") { return "=" + encoded; }
     }
@@ -51,7 +51,7 @@ class WireDefaults {
       if (g.nodeAt(target, g.declarationRoot(target)).kind != NodeKind.Namespace) { return ""; }
       return this.encode(g, target, atom, ty);
     }
-    if (ty == "int") {
+    if ("|int|i64|".contains("|" + ty + "|")) {
       let negative = n.kind == NodeKind.Unary;
       let value = index;
       if (negative) {
@@ -62,7 +62,7 @@ class WireDefaults {
       if (number.kind != NodeKind.Atom) { return ""; }
       if (g.tokenAt(file, number.token).kind != TokenKind.Integer) { return ""; }
       let literal = new IntegerLiteral { text: g.wordAt(file, value) };
-      return literal.checked("int", negative);
+      return literal.checked(ty, negative);
     }
     if (n.kind == NodeKind.Atom) {
       let tag = g.tokenAt(file, n.token).kind;
@@ -118,7 +118,7 @@ class WireDefaults {
           remaining = remaining - 1;
           let kind = this.bindings.typeName(g.source(target), g.tokens(target), g.nodes(target), field.left);
           if (field.kind == NodeKind.Optional) { kind = "Json:Text"; }
-          if ("|int|string|boolean|List:string|Json:Text|".contains("|" + kind + "|") == false) {
+          if ("|int|i64|string|boolean|List:string|Json:Text|".contains("|" + kind + "|") == false) {
             if (kind.startsWith("List:")) { kind = "List:Wire:" + kind.substring(5, kind.length()); }
             else { kind = "Wire:" + kind; }
           }

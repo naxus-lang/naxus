@@ -267,7 +267,7 @@ struct Pool {
   void **contexts;
   Worker workers[];
 };
-enum { EACH, SUM, COUNT, MAP, FILTER, INVOKE };
+enum { EACH, SUM, COUNT, MAP, FILTER, INVOKE, FILTER_I32 };
 static void range(Worker *w, int count) {
   Pool *p = w->pool;
   int64_t chunk = p->n / count, rem = p->n % count;
@@ -354,7 +354,11 @@ void naxus_threads_pool_free(Pool *p) {
 int64_t naxus_threads_batch(Pool *p, int mode, int64_t n, Callback *functions,
                             void **contexts, State *s, Discard discard,
                             void *list, int (*push)(void *, long long),
-                            int64_t *input) {
+                            const void *input) {
+  // A bootstrap compiler still emits FILTER for its 64-bit input.
+  int narrow = mode == FILTER_I32;
+  if (narrow)
+    mode = FILTER;
   if (n <= 0)
     return 0;
   int serial = p->count == 1 || n < (mode == INVOKE ? 2 : 64);
@@ -399,7 +403,10 @@ int64_t naxus_threads_batch(Pool *p, int mode, int64_t n, Callback *functions,
     for (int64_t i = 0; i < n; i++) {
       if (mode == FILTER && !p->output[i])
         continue;
-      if (!push(list, mode == FILTER ? input[i] : p->output[i])) {
+      int64_t value = p->output[i];
+      if (mode == FILTER)
+        value = narrow ? ((const int32_t *)input)[i] : ((const int64_t *)input)[i];
+      if (!push(list, value)) {
         s->error = 5;
         break;
       }

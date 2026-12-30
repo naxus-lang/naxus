@@ -24,9 +24,10 @@ class PgRows {
     if (int(PQgetisnull(r, CInt(row), CInt(col))) != 0) { throw new PgError { operation: "NULL" }; }
     let n = PQgetlength(r, CInt(row), CInt(col));
     let data = PQgetvalue(r, CInt(row), CInt(col));
-    let result = 0;
-    if (int(naxus_parse_int(data, int(n), &mut result)) == 0) { throw new PgError { operation: "integer" }; }
-    return result;
+    let result: i64 = 0;
+    if (int(naxus_parse_int(data, i64(n), &mut result)) == 0) { throw new PgError { operation: "integer" }; }
+    if (i64(int(result)) != result) { throw new PgError { operation: "integer" }; }
+    return int(result);
   }
 
   number(text: string): double {

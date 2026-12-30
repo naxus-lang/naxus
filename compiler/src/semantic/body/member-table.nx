@@ -226,9 +226,9 @@ object MemberTable {
 
   cType(members: List<Member>, ty: string): string {
     if (ty == "void") { return "void"; }
-    if (ty == "i32") { return "i32"; }
+    if (ty == "int") { return "i32"; }
     if (ty == "u64") { return "i64"; }
-    if (ty == "int") { return "i64"; }
+    if (ty == "i64") { return "i64"; }
     if (ty == "u32") { return "i32"; }
     if (ty.startsWith("Pointer:")) { return "ptr"; }
     if (ty.startsWith("C:")) { return "ptr"; }
@@ -238,7 +238,7 @@ object MemberTable {
     if (this.member(members, "layout:align", ty) >= 0) { return ""; }
     if (this.width(members, ty) != 2) { return ""; }
     for (let j = 0; j < members.length(); j = j + 1) {
-      if (members[j].owner == ty) { if (members[j].typeName != "i32") { return ""; } }
+      if (members[j].owner == ty) { if (members[j].typeName != "int") { return ""; } }
     }
     return "i64";
   }

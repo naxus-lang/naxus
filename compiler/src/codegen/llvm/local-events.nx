@@ -115,7 +115,8 @@ class LocalEvents {
       for (let j = event.left; values[j].op.startsWith("rx:pipe:"); j = values[j].left) {
         if (values[j].op == "rx:pipe:take") { take = operands[values[values[j].right].left]; }
       }
-      let ticket = operands[index] + " = alloca i64 store i64 " + take + ", ptr " + operands[index] + " ";
+      let count = "%take." + this.format.id(index);
+      let ticket = this.format.widen(count, take) + operands[index] + " = alloca i64 store i64 " + count + ", ptr " + operands[index] + " ";
       return ticket + this.ends.attach(values, event, this.format.id(index), operands[index], false);
     }
     if (event.op != "rx:next") { return ""; }
@@ -134,7 +135,7 @@ class LocalEvents {
         }
         let id = this.format.id(index) + "." + this.format.id(k);
         let args = "ptr " + operands[event.left] + ", ptr " + operands[source] + ", ptr " + operands[k] + ", ptr " + mapper;
-        ir = ir + "%ok" + id + " = call i1 @deliver(" + args + ", ptr " + this.ends.next(values, values[k]) + ", i64 " + operands[event.right] + ", ptr %failed)" + this.cleanup.guard(id, "propagate");
+        ir = ir + this.format.widen("%event." + id, operands[event.right]) + "%ok" + id + " = call i1 @deliver(" + args + ", ptr " + this.ends.next(values, values[k]) + ", i64 %event." + id + ", ptr %failed)" + this.cleanup.guard(id, "propagate");
       }
     }
     return ir;

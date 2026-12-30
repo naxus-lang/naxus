@@ -30,6 +30,9 @@ class DesktopTest {
     this.subscriptions.remove(entries, 2);
     this.subscriptions.remove(entries, 1);
     Expect.equal(this.subscriptions.next(entries, 0, 4), -1);
+    this.subscriptions.add(entries, 1, 4294967297);
+    Expect.equal(this.subscriptions.next(entries, 1, 4294967296), -1);
+    Expect.equal(this.subscriptions.next(entries, 1, 4294967297), 0);
   }
 
   @Test("selector propagation uses changed slots in dependency order")
@@ -69,6 +72,7 @@ class DesktopTest {
     Expect.equal(this.elements.retire(live, 1, 1), 0);
     Expect.equal(this.elements.retire(live, 1, 0), -1);
     Expect.equal(this.elements.live(2, 1, true), false);
+    Expect.equal(this.elements.live(4294967297, 1, true), false);
     Expect.equal(this.elements.live(0, 1, true), false);
     Expect.equal(this.elements.notify(true, false, true, true), true);
     Expect.equal(this.elements.notify(false, false, true, true), false);

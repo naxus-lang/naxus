@@ -69,13 +69,14 @@ class PgShape {
   }
 
   native(c: SchemaColumn): string {
-    if (c.sql == "bigint") { return "int"; }
+    if (c.sql == "bigint") { return "i64"; }
     if (c.sql == "boolean") { return "boolean"; }
     return this.rows.nativeType(c);
   }
 
   bind(c: SchemaColumn, value: string, missing: string): string {
     let expr = value;
+    if (this.native(c) == "i64") { expr = "sql.wideInteger(" + value + ")"; }
     if (this.native(c) == "int") { expr = "sql.integer(" + value + ")"; }
     if (c.sql == "text[]") { expr = "sql.array(" + value + ")"; }
     return "sql.bind(" + this.literal(c.sql) + ", " + expr + ", " + missing + ")";
@@ -111,7 +112,8 @@ class PgShape {
       let cell = "d.cell(index, " + col + ")";
       let expr = cell + ".text";
       if (c.sql == "boolean") { expr = cell + ".flag"; }
-      if (this.native(c) == "int") { expr = cell + ".integer"; }
+      if (this.native(c) == "int") { expr = "int(" + cell + ".integer)"; }
+      if (this.native(c) == "i64") { expr = cell + ".integer"; }
       if (c.sql == "text[]") {
         expr = "d.strings(index, " + col + ")";
         expect = expect + "    d.expectStrings(" + name + ", " + nullable + ");|";

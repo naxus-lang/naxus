@@ -176,7 +176,7 @@ class SlotEmitter {
   }
 
   atomic(slotParts: List<string>, methodStart: int, name: string, frame: FramePlan): void {
-    let storage = name + " = alloca i64, align 8 ";
+    let storage = name + " = alloca i32, align 8 ";
     frame.reserve(slotParts, methodStart, storage);
   }
 

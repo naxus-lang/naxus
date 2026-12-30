@@ -17,6 +17,6 @@ class QueryBatch {
       total = total + ids.length();
       total = total + ids[ids.length() - 1];
     }
-    console.log(total + 9007199254740993);
+    console.log(i64(total) + 9007199254740993);
   }
 }

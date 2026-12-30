@@ -170,7 +170,7 @@ class ObjectFields {
           }
           if (kind != "Observable:int") {
             if (kind != "int") {
-              if (kind != "double") { this.reject(graph, id, tokens[item.token].start, "unsupported service field"); return ""; }
+              if (kind != "i64") { if (kind != "double") { this.reject(graph, id, tokens[item.token].start, "unsupported service field"); return ""; } }
             }
           }
         }
@@ -199,7 +199,13 @@ class ObjectFields {
               let integers = new IntegerConstraints { numbers: numbers, uses: new List<IntegerUse> {}, used: 0, failure: -1 };
               let ops = new BodyOperators { integers: integers, reason: "", jobLimit: 0 };
               let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
-              initial = ops.atom(tokens[init.token].kind, this.bindings.word(source, tokens, init), owner, scope, values);
+              let text = this.bindings.word(source, tokens, init);
+              if (tokens[init.token].kind == TokenKind.Integer) {
+                let literal = new IntegerLiteral { text: text };
+                let value = literal.checked(kind, false);
+                if (value == "") { this.reject(graph, id, tokens[init.token].start, "integer literal out of range for " + kind); return ""; }
+                initial = ops.emit(values, kind, value, -3, -1);
+              } else { initial = ops.atom(tokens[init.token].kind, text, owner, scope, values); }
               if (initial < 0) { this.reject(graph, id, tokens[init.token].start, ops.message()); return ""; }
             }
           }
@@ -233,6 +239,7 @@ class ObjectFields {
     let supported = false;
     if (kind == "Observable:int") { supported = true; }
     if (kind == "int") { supported = true; }
+    if (kind == "i64") { supported = true; }
     if (kind == "double") { supported = true; }
     if (this.layouts.plainRow(fields, kind)) { supported = true; }
     if (supported == false) {
@@ -274,6 +281,7 @@ class ObjectFields {
     }
     if (kind == "List:string") { supported = true; }
     if (kind == "List:int") { supported = true; }
+    if (kind == "List:i64") { supported = true; }
     if (kind.startsWith("List:")) {
       let element = kind.substring(5, kind.length());
       for (let k = 0; k < fields.length(); k = k + 1) {

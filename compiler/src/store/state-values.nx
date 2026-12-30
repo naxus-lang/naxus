@@ -11,7 +11,7 @@ class StateValues {
   constructor(private types: NativeBindings, private defaults: WireDefaults) {}
 
   data(g: SourceGraph, file: int, ty: string): boolean {
-    if ("|string|int|boolean|double|".contains("|" + ty + "|")) { return true; }
+    if ("|string|int|i64|boolean|double|".contains("|" + ty + "|")) { return true; }
     if (ty.startsWith("List:")) { return this.data(g, file, ty.substring(5, ty.length())); }
     let f = g.importedFile(file, ty);
     if (f < 0) { return false; }
@@ -21,7 +21,8 @@ class StateValues {
   literal(g: SourceGraph, file: int, index: int, ty: string, depth: int): string {
     if (index < 0) { return ""; }
     if (depth > g.size() + g.size()) { return ""; }
-    if (ty == "int") {
+    if (ty == "int") { return this.defaults.encode(g, file, index, ty); }
+    if (ty == "i64") {
       let value = this.defaults.encode(g, file, index, ty);
       if (value == "") { return ""; }
       return value + "n";

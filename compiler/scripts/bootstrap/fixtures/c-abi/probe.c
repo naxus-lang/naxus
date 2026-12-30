@@ -27,6 +27,10 @@ size_t probe_len(const char *s) { return strlen(s); }
 unsigned probe_data(const unsigned char *s, int64_t n) {
     return n == 3 && !memcmp(s, "A\0B", 3) ? UINT32_MAX : 0;
 }
+int64_t probe_wide(int64_t n, uint64_t high, int sentinel) {
+    if (high != UINT64_MAX || sentinel != INT32_MIN) abort();
+    return n;
+}
 int probe_ptr(const int64_t *p, void *v) { return !v && (!p || *p == 42); }
 int probe_null(const char *s, const unsigned char *b) { return !s && !b; }
 int probe_send(const char *const *args, unsigned n, int flags) {

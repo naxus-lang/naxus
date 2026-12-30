@@ -306,7 +306,7 @@ class BodyEmitter {
             let binding = originalBinding;
             entry = i + 1;
             if (values[i].right >= 0) {
-              binding = "%constant = freeze i64 " + values[values[i].right].op + " ";
+              binding = "%constant = freeze i32 " + values[values[i].right].op + " ";
               entry = entry + 1;
             }
             this.writer.writeMethod(methods, parts, split, coverage, i, op, sharedType, parameters, sharedSlots + binding, sharedBody);
@@ -334,6 +334,7 @@ class BodyEmitter {
         // needs the shared failure flag and propagation path.
         if (op.startsWith("invoke:")) {
           if (values[i].typeName == "int") { general = false; }
+          if (values[i].typeName == "i64") { general = false; }
           if (values[i].typeName == "double") { general = false; }
           if (values[i].typeName == "boolean") { general = false; }
           if (values[i].typeName == "void") { general = false; }
@@ -417,17 +418,18 @@ class BodyEmitter {
           let piece = "";
           if (eventChild) {
             if (methodCleanup != "") { return ""; }
-            if (ty != "i64") { return ""; }
+            if (ty != "i32") { return ""; }
             let stepArgs = ", ptr %ev.scope, i64 %ev.lane, i64 %ev.limit" + parameters;
             let stepName = "method:event." + symbol.substring(7, symbol.length());
             piece = this.step.generate(values, methodStart, i, operands, rows, dropFields);
             if (piece == "") { return ""; }
             // A method also passed to race/all retains its task callback ABI.
             if (stackChild) {
-              this.writer.writeMethod(methods, parts, split, coverage, methodStart, stepName, ty, stepArgs, "", piece);
+              this.writer.writeMethod(methods, parts, split, coverage, methodStart, stepName, "i64", stepArgs, "", piece);
               piece = "";
               stackChild = false;
             } else {
+              ty = "i64";
               parameters = stepArgs;
               symbol = stepName;
               methodSlots = "";
@@ -441,7 +443,7 @@ class BodyEmitter {
           originalBinding = "";
           let slotsForBody = methodSlots;
           if (boundLiteral >= 0) {
-            originalBinding = "%constant = freeze i64 " + values[boundLiteral].op + " ";
+            originalBinding = "%constant = freeze i32 " + values[boundLiteral].op + " ";
             slotsForBody = methodSlots + originalBinding;
             boundLiteral = -1;
           }
@@ -548,20 +550,23 @@ class BodyEmitter {
         }
         if (op == "rx:callback") {
           let ty = this.format.typeName(value.typeName, rows);
-          let callback = "define internal " + ty + " @observer" + id + "(ptr %self, i64 %event, ptr %failed) { entry: ";
+          let result = ty;
+          if (ty == "i32") { result = "i64"; }
+          let callback = "define internal " + result + " @observer" + id + "(ptr %self, i64 %incoming, ptr %failed) { entry: %event = trunc i64 %incoming to i32 ";
           if (values[value.left].typeName == "ReactiveError") {
-            callback = callback + "%reason = insertvalue " + this.format.typeName("ReactiveError", rows) + " zeroinitializer, i64 %event, 0 ";
+            callback = callback + "%reason = insertvalue " + this.format.typeName("ReactiveError", rows) + " zeroinitializer, i32 %event, 0 ";
           }
           for (let n = value.left + 1; n < i; n = n + 1) {
             callback = callback + this.instructions.instruction(values, n, operands, rows, dropFields);
           }
           if (ty == "void") { callback = callback + "ret void propagate: ret void "; }
-          else { callback = callback + "ret i64 " + operands[value.right] + " propagate: ret i64 0 "; }
+          else { callback = callback + this.format.widen("%outgoing", operands[value.right]) + "ret i64 %outgoing propagate: ret i64 0 "; }
           definitions = definitions + callback + "trap: store i1 true, ptr %failed br label %propagate } ";
         }
         if (op.startsWith("static:")) {
           name = "@state" + id;
-          if (value.typeName == "int") { initialState = initialState + "store i64 0, ptr " + name + " "; }
+          if (value.typeName == "i64") { initialState = initialState + "store i64 0, ptr " + name + " "; }
+          if (value.typeName == "int") { initialState = initialState + "store i32 0, ptr " + name + " "; }
           if (value.typeName == "double") { initialState = initialState + "store double 0.0, ptr " + name + " "; }
           if (value.typeName == "Observable:int") { frame.entryRelease("call void @nx_rx_close(ptr " + name + ") "); }
           header = header + name + " = internal global " + this.format.typeName(value.typeName, rows) + " zeroinitializer ";
@@ -591,7 +596,7 @@ class BodyEmitter {
           }
           let logged = values[value.left].typeName;
           if (logged == "int") { logsInt = true; }
-          if (logged == "i32") { logsInt = true; }
+          if (logged == "i64") { logsInt = true; }
           if (logged == "u32") { logsInt = true; }
           if (logged == "u8") { logsInt = true; }
           if (values[value.left].typeName == "string") { console = true; }
@@ -659,10 +664,10 @@ class BodyEmitter {
         }
         if (op.startsWith("task:")) { if (eventChild == false) { tasks = true; fallible = true; } }
         if (op.startsWith("task:add:")) {
-          if (value.right < 0) {
-            let target = this.format.symbol(op.substring(9, op.length()));
-            definitions = definitions + "define internal i64 @adapter" + id + "(ptr %self, i64 %unused, ptr %failed) { %v = call i64 @" + target + "(ptr %self, ptr %failed) ret i64 %v } ";
-          }
+          let target = this.format.symbol(op.substring(9, op.length()));
+          let arg = "";
+          if (value.right >= 0) { arg = ", i32 %input"; }
+          definitions = definitions + "define internal i64 @adapter" + id + "(ptr %self, i64 %wide, ptr %failed) { %input = trunc i64 %wide to i32 %v = call i32 @" + target + "(ptr %self" + arg + ", ptr %failed) %ret = sext i32 %v to i64 ret i64 %ret } ";
         }
         if (op == "task:new") {
           this.storage.task(slotParts, methodStart, id, frame);

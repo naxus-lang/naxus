@@ -4,7 +4,7 @@ class SessionStorage {
   read(key: string): string {}
 
   @JsRuntime(nxSessionWrite)
-  write(key: string, value: string, lifetimeMs: int): boolean {}
+  write(key: string, value: string, lifetimeMs: i64): boolean {}
 
   @JsRuntime(nxSessionRemove)
   remove(key: string): void {}

@@ -92,7 +92,7 @@ def check(exe, root):
         call("compile", "src/main.nx", "--emit-units", "2", "--partition", "calls", "-o", directory)
         ir = " ".join(path.read_text() for path in directory.glob("*.ll"))
         for name in ("Left", "Right"):
-            assert ir.count(f"define i64 @{name}.calc") == 1
+            assert ir.count(f"define i32 @{name}.calc") == 1
         print("identical service bodies retained independent coverage and split symbols")
 
 

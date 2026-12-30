@@ -32,6 +32,15 @@ object NativeArguments {
   }
 
   accept(value: int, args: ArgumentCursor, child: Operand, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (operators.pending(value)) {
+      let start = this.actual.length();
+      if (start > 0) { start = start + 1; }
+      if (start < this.expected.length()) {
+        let tail = this.expected.substring(start, this.expected.length());
+        let end = (tail + "/").indexOf("/");
+        if (operators.requireType(value, tail.substring(0, end), nodes, syntax, out) == false) { return -1; }
+      }
+    }
     let kind = out[value].typeName;
     if (this.actual != "") { this.actual = this.actual + "/"; }
     this.actual = this.actual + kind;

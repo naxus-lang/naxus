@@ -46,9 +46,9 @@ object StorageAddress {
     let index = this.index;
     if (ref < 0) { return -1; }
     let ty = out[ref].typeName;
-    if (ty == "Pointer:int") {
+    if ("|Pointer:int|Pointer:i64|".contains("|" + ty + "|")) {
       if (unsafeDepth == 0) { return syntax.fail(nodes, index, "unsafe pointer"); }
-      return ops.emit(out, "int", "pointer", ref, -1);
+      return ops.emit(out, ty.substring(8, ty.length()), "pointer", ref, -1);
     }
     if (write) {
       if (ty.startsWith("MutRef:") == false) { return syntax.fail(nodes, index, "expected mutable reference"); }

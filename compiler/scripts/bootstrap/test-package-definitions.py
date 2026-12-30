@@ -149,9 +149,9 @@ def exercise(server, root, workspace=False, queries=None):
         assert cli(root, "run") == "33\n22"
         receipt = root / ".naxus/packages/@team-a/storage/1.2.4/storage.nxi.inputs"
         original = receipt.read_text()
-        assert "naxus-abi-1" in original
+        assert "naxus-abi-2" in original
         receipt.chmod(0o644)
-        receipt.write_text(original.replace("naxus-abi-1", "naxus-abi-2"))
+        receipt.write_text(original.replace("naxus-abi-2", "naxus-abi-1"))
         cli(root, "check", error="incompatible native target or ABI")
         diagnostics.clear()
         send("workspace/didChangeWatchedFiles",

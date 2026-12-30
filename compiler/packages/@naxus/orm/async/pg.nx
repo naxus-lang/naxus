@@ -10,8 +10,8 @@ class Pg {
   constructor(private settings: PgPoolSettings, private codec: PgRows) {}
 
   open(): double {
-    return nxpq_open(this.settings.conninfo(), this.settings.limit(),
-      this.settings.pending(), this.settings.timeout());
+    return nxpq_open(this.settings.conninfo(), i64(this.settings.limit()),
+      i64(this.settings.pending()), i64(this.settings.timeout()));
   }
 
   close(): double { return nxpq_close(); }
@@ -38,7 +38,7 @@ class Pg {
   }
 
   runCommand(sql: string, param: string, bind: int): void {
-    let r = nxpq_run(sql, param, bind);
+    let r = nxpq_run(sql, param, i64(bind));
     if (r == null) { throw new PgError { operation: "execute" }; }
   }
 
@@ -51,7 +51,7 @@ class Pg {
   }
 
   read<T>(sql: string, param: string, bind: int): List<T> {
-    let r = nxpq_run(sql, param, bind);
+    let r = nxpq_run(sql, param, i64(bind));
     if (r == null) { throw new PgError { operation: "read" }; }
     return this.codec.read<T>(r);
   }

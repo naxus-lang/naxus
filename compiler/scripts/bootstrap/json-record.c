@@ -28,7 +28,7 @@ Word nx_application_body(Context *c) {
     static const Text entries = TEXT("entries"), detail = TEXT("detail"), name = TEXT("name");
     static const WireField details[] = {{&name, NX_NULLABLE_TEXT, 0, NULL}};
     static const WireField item[] = {{&first, NX_STRINGS, 0, NULL}, {&detail, NX_RECORD, 1, details}};
-    static const WireField page[] = {{&entries, NX_ROWS, 2, item}, {&second, NX_INT, 0, NULL}};
+    static const WireField page[] = {{&entries, NX_ROWS, 2, item}, {&second, NX_I64, 0, NULL}};
     Word child[] = {0}, original[] = {nx_app_rows(c), (Word)child};
     Word data[] = {nx_app_rows(c), INT64_C(9007199254740993)};
     nx_app_push_record(c, data[0], (Word)original, (Word)item, 2);
@@ -43,7 +43,7 @@ Word nx_application_body(Context *c) {
     const char *wanted = "{\"entries\":[{\"first\":[\"repeat\"],\"detail\":{\"name\":\"\"}},"
                          "{\"first\":[],\"detail\":{\"name\":null}}],\"second\":9007199254740993}";
     assert(encoded->len == strlen(wanted) && !memcmp(encoded->data, wanted, encoded->len));
-    static const Text raw = TEXT("a=x+y&%61=x%2By&empty=&count=100e-2"), a = TEXT("a"), count = TEXT("count");
+    static const Text raw = TEXT("a=x+y&%61=x%2By&empty=&count=100e-2&lo=-2147483648&hi=0x7fffffff&under=-2147483649&over=0x80000000&exp=2147483648e0"), a = TEXT("a"), count = TEXT("count");
     nx_app_pairs_begin(c, (Word)&raw, 1, '&');
     for (size_t i = 0; i < raw.len; ) {
         size_t end = nx_app_find(c, (Word)&raw, i, raw.len, '&');
@@ -56,7 +56,14 @@ Word nx_application_body(Context *c) {
     assert(!strcmp(bytes(nx_app_query_at(c, query, (Word)&a, 0)), "x y"));
     assert(!strcmp(bytes(nx_app_query_at(c, query, (Word)&a, 1)), "x+y"));
     assert(nx_app_query_int(c, query, (Word)&count) == 1);
-    static const Field one[] = {{&first, 0, NX_INT}};
+    static const Text lo = TEXT("lo"), hi = TEXT("hi"), under = TEXT("under"), over = TEXT("over"), exp = TEXT("exp");
+    assert((int64_t)nx_app_query_int(c, query, (Word)&lo) == INT32_MIN);
+    assert(nx_app_query_int(c, query, (Word)&hi) == INT32_MAX);
+    assert(!strcmp(bytes(nx_app_query_status(c, query, (Word)&lo)), "integer"));
+    assert(!strcmp(bytes(nx_app_query_status(c, query, (Word)&under)), "underflow"));
+    assert(!strcmp(bytes(nx_app_query_status(c, query, (Word)&over)), "overflow"));
+    assert(!strcmp(bytes(nx_app_query_status(c, query, (Word)&exp)), "overflow"));
+    static const Field one[] = {{&first, 0, NX_I64}};
     static const Text exact = TEXT("{\"first\":9223372036854775807.0}");
     Word *decoded = (Word *)nx_app_decode(c, (Word)&exact, (Word)one, 1);
     if (!c->valid) nx_app_abort(c);

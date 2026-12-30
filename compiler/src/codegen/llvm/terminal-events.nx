@@ -93,7 +93,7 @@ class TerminalEvents {
     let kind = "1";
     if (value.op == "rx:error") {
       kind = "2";
-      code = code + "%code" + id + " = getelementptr i64, ptr " + slot + ", i64 2 store i64 " + operands[value.right] + ", ptr %code" + id + " ";
+      code = code + this.format.widen("%error.code." + id, operands[value.right]) + "%code" + id + " = getelementptr i64, ptr " + slot + ", i64 2 store i64 %error.code." + id + ", ptr %code" + id + " ";
     }
     code = code + "store i64 " + kind + ", ptr %kind" + id + " ";
     if (limit < 0) {
@@ -116,7 +116,7 @@ class TerminalEvents {
     let error = false; if (value.op == "rx:error") { error = true; }
     if (policy.propagate(error, false)) {
       code = code + "%caught" + id + " = getelementptr i64, ptr " + slot + ", i64 3 %handled" + id + " = load i64, ptr %caught" + id + " %unhandled" + id + " = icmp eq i64 %handled" + id + ", 0 br i1 %unhandled" + id + ", label %throw" + id + ", label %checkEnd" + id + " throw" + id + ": ";
-      code = code + "call void @rx.raise(ptr %failed, i64 " + operands[value.right] + ") br label %propagate checkEnd" + id + ": ";
+      code = code + "call void @rx.raise(ptr %failed, i64 %error.code." + id + ") br label %propagate checkEnd" + id + ": ";
     }
     return code + "br i1 " + bad + ", label %propagate, label " + done + " ended" + id + ": ";
   }

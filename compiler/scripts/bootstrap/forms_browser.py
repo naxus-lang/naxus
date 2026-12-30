@@ -298,7 +298,7 @@ def ime(sdk, chrome, work):
     script = """
     const root = nxRoots.get("search");
     const field = Object.keys(root).find(k=>Array.isArray(root[k]) && /^v/.test(k));
-    const count = Object.keys(root).find(k=>root[k]===3n);
+    const count = Object.keys(root).find(k=>root[k]===3);
     const [a,b,c] = root[field];
     const fields = () => [...document.querySelectorAll("textarea")];
     const box = fields()[2];
@@ -314,7 +314,7 @@ def ime(sdk, chrome, work):
     window.state = () => [box===document.activeElement, box.value, calls, fields().indexOf(box)];
     window.removeRow = () => {root[field]=[a,b];nxInvalidate(root)};
     window.recreate = () => {edit(box,"stale"); root[field]=[c,a,b];nxInvalidate(root)};
-    window.branch = n => {root[count]=BigInt(n);nxInvalidate(root)};
+    window.branch = n => {root[count]=Number(n);nxInvalidate(root)};
     window.check = () => [calls,fields().length,fields()[0]?.value??"",box.isConnected];
     box.focus();
     """

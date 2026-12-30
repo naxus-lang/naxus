@@ -97,7 +97,7 @@ def bindings(sdk, work):
     build()
     assert snapshot() == good
     entry.write_text(source.split('  render()')[0] +
-                     '  run(){this.browser.setInt("total",9007199254740993);return 0.0;} }')
+                     '  run(){this.browser.setI64("total",i64(9007199254740993));return 0.0;} }')
     cli(sdk, work, 'build')
     text = (work / 'out/debug/main.mjs').read_text()
     assert 'function nxSetText(' in text and 'nxInputValue' not in text and 'addEventListener' not in text

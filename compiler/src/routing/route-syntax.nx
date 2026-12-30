@@ -94,6 +94,8 @@ class RouteSyntax {
               if (g.nodeAt(model, field.left).left >= 0) { return ""; }
               let ty = g.wordAt(model, field.left);
               if (ty == "int") { slot = ":i"; }
+              if (ty == "i32") { slot = ":i"; }
+              if (ty == "i64") { slot = ":l"; }
               if (ty == "string") { slot = ":s"; }
               if (slot == "") { return ""; }
               slot = slot + ids.decimal(fields.length() - j - 1);

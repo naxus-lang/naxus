@@ -29,7 +29,7 @@ typedef struct {
 
 typedef struct {
   NaxusString *name;
-  int64_t value;
+  int32_t value;
 } NXDeclarationRow;
 static void nxReleaseDeclaration(void *value) {
   naxus_string_free(((NXDeclarationRow *)value)->name);

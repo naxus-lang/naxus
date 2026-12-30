@@ -668,7 +668,8 @@ static int write_record(JsonWriter *w, const char *row, const JsonField *flat,
         int kind = tree ? (int)tree[i].kind : flat[i].kind;
         char number[64];
         switch (kind) {
-        case NX_INT: {
+        case NX_INT:
+        case NX_I64: {
             int64_t v;
             memcpy(&v, slot, sizeof v);
             snprintf(number, sizeof number, "%lld", (long long)v);

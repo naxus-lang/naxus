@@ -133,7 +133,7 @@ class DesktopChecks {
     let first = p.use(n.first);
     let last = p.use(n.first + 2);
     if (first.kind != "field") { return ""; }
-    if (first.typeName != "int") { return ""; }
+    if (first.typeName != "int") { if (first.typeName != "i64") { return ""; } }
     if (p.use(n.first + 1).token != ">") { return ""; }
     if (last.kind != "literal") { return ""; }
     if (last.token != "0") { return ""; }
@@ -244,6 +244,7 @@ class DesktopChecks {
           if (x.left >= 0) {
             if (x.typeName == "string") { valid = v[x.left].op.startsWith("literal:"); }
             if (x.typeName == "int") { valid = v[x.left].left == -3; }
+            if (x.typeName == "i64") { valid = v[x.left].left == -3; }
           }
           else {
             if (x.typeName.startsWith("List:")) { valid = true; }

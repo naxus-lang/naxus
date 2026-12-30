@@ -19,13 +19,15 @@ class ServerRenderer {
     return text + value.substring(start, value.length());
   }
 
-  // Negate only the remainder so INT_MIN also has a decimal representation.
-  decimal(value: int): string {
+  decimal(value: int): string { return this.wideDecimal(i64(value)); }
+
+  // Negate only the remainder so INT64_MIN also has a decimal representation.
+  wideDecimal(value: i64): string {
     let digits = "0123456789";
     let n = value;
     let result = "";
     for (let more = true; more; ) {
-      let digit = n % 10;
+      let digit = int(n % 10);
       if (digit < 0) { digit = 0 - digit; }
       result = digits.substring(digit, digit + 1) + result;
       n = n / 10;

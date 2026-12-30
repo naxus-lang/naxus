@@ -74,7 +74,7 @@ def verify(sdk, work, editor=True):
     # A second state receives the same action type. No selector is needed
     # at this call site, and a bare import must not register an instance.
     extra = folder / 'history.nx'
-    (folder / 'history-model.nx').write_text('struct HistoryModel { last: string = ""; }\n')
+    (folder / 'history-model.nx').write_text('struct HistoryModel { last: string = ""; id: i64 = 9007199254740993; seq: i32 = 2147483647; }\n')
     history = """import { State } from '@naxus/store/state';
 import { Action } from '@naxus/store/action';
 import { SetQuery } from './set-query.nx';
@@ -96,6 +96,7 @@ class History {
     cli(sdk, work, 'build')
     saved = js.read_bytes()
     assert saved.count(b'= nxStore(') == 2 and entry.read_bytes() == app
+    assert b'9007199254740993n' in saved and b'2147483647' in saved and b'2147483647n' not in saved
     extra.write_text("import { Store } from '@naxus/store/store';\nimport { SearchState } from './search-state.nx';\n"
                      + history.replace('class History {', 'class History { constructor(private short: Store<SearchState>) {}'))
     reject('missing DI scope')

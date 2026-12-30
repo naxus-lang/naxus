@@ -9,10 +9,10 @@
     const text = value => JSON.stringify(value, (_, v) => typeof v === "bigint" ? String(v) : v);
     if (text(actual) !== text(expected)) throw Error(text([actual,expected]));
   };
-  const a = [7n,"first",["initial"]], b = [7n,"B",["initial"]], c = [8n,"C",["initial"]];
+  const a = [7,"first",["initial"]], b = [7,"B",["initial"]], c = [8,"C",["initial"]];
   expect(seen[0], [a,c,b]);
   expect(store.snapshot(tags), ["updated","first"]);
-  expect(store.snapshot(current), [0n,"first",["initial"]]);
+  expect(store.snapshot(current), [0,"first",["initial"]]);
   const local = store.snapshot(rows);
   local[0][2].push("detached");
   send("none");
@@ -26,13 +26,13 @@
     if (!rejected) throw Error("expected failure during " + stage);
     failProjection(false);
     expect(store.snapshot(rows), [a,c,b]);
-    expect(store.snapshot(current), [0n,"first",["initial"]]);
+    expect(store.snapshot(current), [0,"first",["initial"]]);
     expect(seen.length, 1);
   }
   send("second");
   expect(seen.length, 2);
   expect(seen[1], [c,b]);
-  expect(store.snapshot(current), [0n,"second",["initial"]]);
+  expect(store.snapshot(current), [0,"second",["initial"]]);
   expect(store.snapshot(keys[0]), "second");
   for (const off of owner.off) off();
   window.finished = true;

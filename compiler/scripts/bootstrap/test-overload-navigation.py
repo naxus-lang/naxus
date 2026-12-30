@@ -180,10 +180,33 @@ class App {
             assert hover["contents"] == [dict(language="naxus", value=detail)], hover
 
 
+WIDTHS = ("class Reader { read(value: int): int { return 32; } "
+          "read(value: i64): int { if (value == 9007199254740993) { return 64; } return 0; } }\n")
+
+
+def widths(sdk, server, app, mode, target, path):
+    main = app / "src/main.nx"
+    text = (f"import {{ Reader }} from '{path}';\n"
+            "class App { constructor(private r: Reader) {}\n"
+            "  run() { let a: i32 = 42; let b: i64 = 9007199254740993; "
+            "console.log(this.r.read(a)); console.log(this.r.read(b)); return 0.0; } }\n")
+    write(main, text)
+    with session(server, app, env=dict(os.environ, NAXUS_DAEMON=mode)) as wire:
+        assert not wire.update(main, opening=True), wire.notifications
+        expect(sdk, wire, main, text, target, "r", "a", [INT])
+        expect(sdk, wire, main, text, target, "r", "b", ["value: i64"])
+        assert wire.update(main, 2, text.replace("42", "2147483648"))
+        assert not wire.update(main, 3, text)
+        expect(sdk, wire, main, text, target, "r", "b", ["value: i64"])
+    assert run(sdk, app, "run").splitlines() == ["32", "64"]
+
+
 def matrix(sdk, server, root, mode):
     lib, app, api = nav["support"]["routes"](root / "ws", False)
     local = root / "local"
     write(local / "naxus.toml", 'name="local"\nversion="1"\n')
+    write(local / "src/reader.nx", WIDTHS)
+    widths(sdk, server, local, mode, local / "src/reader.nx", "./reader.nx")
     for i, order in enumerate(((INT, STRING), (STRING, INT))):
         source = lib / "src/reader.nx"
         write(source, reader(order))
@@ -198,6 +221,11 @@ def matrix(sdk, server, root, mode):
             restored(sdk, app, lib, api, order)
         consumer, target = native(sdk, root / str(i), lib, api)
         exercise(sdk, server, mode, consumer, ["tickets", "facade"], order, target)
+
+    write(lib / "src/reader.nx", WIDTHS)
+    run(sdk, lib, "build")
+    consumer, target = native(sdk, root / "widths", lib, api)
+    widths(sdk, server, consumer, mode, target, "tickets")
 
 
 if __name__ == "__main__":

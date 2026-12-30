@@ -20,11 +20,8 @@ class HttpFields {
   resolve(ticket: int, row: int, key: string): void {
     let token = this.token(ticket, row, key);
     if (token != "") {
-      let result = this.numbers.readI64(token, 0, token.length());
-      let accepted = result.ok;
-      if (result.value < -9007199254740991) { accepted = false; }
-      if (result.value > 9007199254740991) { accepted = false; }
-      this.remember(ticket, row, key, accepted, result.value);
+      let result = this.numbers.readSigned(token, 0, token.length(), false);
+      this.remember(ticket, row, key, result.ok, int(result.value));
     }
   }
 }

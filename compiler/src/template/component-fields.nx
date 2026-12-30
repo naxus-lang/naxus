@@ -13,6 +13,7 @@ class ComponentFields {
   scalar(ty: string): boolean {
     if (ty == "string") { return true; }
     if (ty == "int") { return true; }
+    if (ty == "i64") { return true; }
     if (ty == "boolean") { return true; }
     if (ty == "double") { return true; }
     return false;
@@ -173,7 +174,7 @@ class ComponentFields {
               let actual = "";
               if (init.kind == NodeKind.Atom) {
                 let tag = tokens[init.token].kind;
-                if (tag == TokenKind.Integer) { actual = "int"; }
+                if (tag == TokenKind.Integer) { actual = "int"; if (ty == "i64") { actual = "i64"; } }
                 if (tag == TokenKind.Number) { actual = "double"; }
                 if (tag == TokenKind.True) { actual = "boolean"; }
                 if (tag == TokenKind.False) { actual = "boolean"; }

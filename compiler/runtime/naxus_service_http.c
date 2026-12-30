@@ -1,5 +1,6 @@
 #include "naxus_application.h"
 #include "naxus_http_fields.h"
+#include "naxus_integer.h"
 #include <strings.h>
 #ifdef NX_WEB
 #include "naxus_web.h"
@@ -26,6 +27,11 @@ const Response *nx_app_dispatch(void *unused, Response *out, const Request *req)
 Word nx_app_segment_int(Context *c, Word path, Word actual) {
     (void)c;
     return real(naxus_http_route_param_match_int(text(path), text(actual)));
+}
+Word nx_app_segment_i32(Context *c, Word path, Word actual) {
+    (void)c;
+    int64_t value = naxus_http_route_param_int(text(path), text(actual));
+    return real(value >= 0 && nx_int32_status(value) == NX_EXACT);
 }
 Word nx_app_segment_text(Context *c, Word path, Word actual) {
     (void)c;
@@ -98,7 +104,6 @@ Word nx_app_reply(Context *c, Word wire) {
 }
 
 // Keep order and duplicates. Decode only after splitting the raw query.
-#include "naxus_integer.h"
 typedef struct { Text key, value; } QueryPair;
 typedef struct { size_t count, capacity; char *cursor, *limit; int valid; QueryPair pairs[]; } Query;
 
@@ -303,7 +308,7 @@ static size_t query_space(const unsigned char *s, size_t n) {
     return 0;
 }
 
-static NxIntegerStatus query_integer(const Text *t, int64_t *out) {
+static NxIntegerStatus query_number(const Text *t, int64_t *out) {
     size_t begin = t->len, end = 0;
     for (size_t i = 0; i < t->len;) {
         size_t size = query_space((const unsigned char *)t->data + i, t->len - i);
@@ -336,6 +341,14 @@ static NxIntegerStatus query_integer(const Text *t, int64_t *out) {
     if (high) return NX_HIGH;
     *out = value;
     return NX_EXACT;
+}
+static NxIntegerStatus query_integer(const Text *t, int64_t *out) {
+    int64_t value;
+    NxIntegerStatus status = query_number(t, &value);
+    if (status != NX_EXACT) return status;
+    status = nx_int32_status(value);
+    if (status == NX_EXACT) *out = value;
+    return status;
 }
 Word nx_app_query_int(Context *c, Word query, Word key) {
     int64_t value = 0;

@@ -51,7 +51,7 @@ class DesktopBindings {
     if (io) { code = code + this.header.disposeError(); }
     code = code + "call void @ui_cancel(ptr %c) ret ptr null ok: ";
     if (result == "void") { return code + "ret ptr null } "; }
-    code = code + "%answer = " + this.values.box(result, "%result");
+    code = code + this.values.box("%answer", result, "%result");
     return code + drop + this.values.release(v, result, "%result") + "ret ptr %answer } ";
   }
 
@@ -92,7 +92,7 @@ class DesktopBindings {
     let body = "";
     if (kind != "void") {
       param = ", " + this.values.type(kind) + " %input";
-      body = "%value = " + this.values.box(kind, "%input");
+      body = this.values.box("%value", kind, "%input");
       args = args + ", ptr %value";
     }
     let code = "define internal void @" + name + "(ptr %c" + param + ", ptr %failed) { " + body;

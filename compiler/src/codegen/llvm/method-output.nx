@@ -41,9 +41,9 @@ object MethodOutput {
     let value = values[index];
     if (values[value.left].typeName != "int") { return false; }
     let op = "";
-    if (value.binary == BinaryOp.Add) { op = " = add i64 "; }
-    if (value.binary == BinaryOp.Subtract) { op = " = sub i64 "; }
-    if (value.binary == BinaryOp.Multiply) { op = " = mul i64 "; }
+    if (value.binary == BinaryOp.Add) { op = " = add i32 "; }
+    if (value.binary == BinaryOp.Subtract) { op = " = sub i32 "; }
+    if (value.binary == BinaryOp.Multiply) { op = " = mul i32 "; }
     if (op == "") { return false; }
     this.put(operands[index], op, 0);
     this.put(operands[value.left], operands[value.right], 1);

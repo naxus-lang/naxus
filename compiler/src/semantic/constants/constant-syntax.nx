@@ -1,5 +1,6 @@
 import { SourceGraph } from '../../source/source-graph.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { IntegerLiteral } from '../types/integer-literal.nx';
 import { TokenKind } from '../../syntax/lexer/token-kind.nx';
 
 // Read a declaration in its defining file. An absent child is never a
@@ -21,7 +22,8 @@ class ConstantSyntax {
     let item = g.nodeAt(f, ty);
     if (item.kind != NodeKind.Type) { return false; }
     if (item.left >= 0) { return false; }
-    if (g.wordAt(f, ty) == name) { return true; }
+    let numbers = new IntegerLiteral { text: "" };
+    if (numbers.canonical(g.wordAt(f, ty)) == numbers.canonical(name)) { return true; }
     return false;
   }
 

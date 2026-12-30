@@ -5,7 +5,8 @@
   const field = Object.keys(root).find(k => /^v\d+$/.test(k) && Array.isArray(root[k]));
   const buttons = () => [...host.querySelectorAll(":scope > button")];
   const children = () => [...host.querySelectorAll("app-search-input")];
-  const initial = root[field], [a,b,c] = initial, d = [4n,"神戸"];
+  const initial = root[field], [a,b,c] = initial, d = [4,"神戸"];
+  check(c[0] === 3, "int tracking key must be a Number");
   const fixed = [...host.querySelectorAll("h1")];
   const update = async rows => {
     root[field] = rows;
@@ -43,7 +44,7 @@
     old[0].click();
     slots[0].click();
     check(!window.trace.length, "stale listener");
-    const changed = [3n,"大阪市"];
+    const changed = [3,"大阪市"];
     const text = old[2].firstChild;
     calls.delete(text);
     await update([changed,d,b]);

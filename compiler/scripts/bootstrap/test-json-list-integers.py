@@ -42,7 +42,9 @@ def build(work, sdk, profile, name):
     return out / "naxus", (out / "main.ll").read_text()
 
 
-def check_numbers(work, sdk, kind, column, method):
+def check_numbers(work, sdk, kind, column):
+    method = "readSigned"
+    flag = "true" if kind == "i64" else "false"
     (work / "item.nx").write_text("struct Item { name: string; n: " + kind + "; }")
     direct = []
     expected = []
@@ -71,6 +73,8 @@ def check_numbers(work, sdk, kind, column, method):
             assert ("call ptr @naxus_json_parse_value" in body) == dynamic, (profile, kind, i)
             assert ("call ptr @naxus_json_number_token" in body) == dynamic
             assert ("call %row.JsonIntegerResult @JsonInteger." + method + "$" in body) == dynamic
+            if dynamic:
+                assert f", i1 {flag}, ptr %result, ptr %failed)" in body
             assert "fptosi" not in body and "as_number" not in body
         print(profile, kind, len(CASES), "literal + argv OK,", len(CASES) - expected.count("invalid"), "folded")
 
@@ -123,7 +127,7 @@ def check_rows(work, sdk):
 
 def check_allocations(work, sdk):
     # Subtract startup, argv and printing using two otherwise identical runs.
-    # These upper bounds come from the pre-exact Native decoder on arm64.
+    # Preserve the exact decoder’s pre-migration cost on arm64 (#153).
     (work / "item.nx").write_text("struct Item { name: string; n: int; }")
     totals = {1: [], 3: []}
     for count in (1, 101):
@@ -149,7 +153,7 @@ def check_allocations(work, sdk):
             match = re.fullmatch(r"allocations=(\d+) bytes=(\d+) peak=\d+ remaining=0 live=0\n", result.stderr)
             assert match, result
             samples.append(tuple(map(int, match.groups())))
-    for size, calls, amount in ((1, 17, 438), (3, 45, 1034)):
+    for size, calls, amount in ((1, 10, 343), (3, 24, 837)):
         once, repeated = totals[size]
         delta = [b - a for a, b in zip(once, repeated)]
         assert 0 < delta[0] <= calls * 100 and 0 < delta[1] <= amount * 100, (size, delta)
@@ -158,12 +162,12 @@ def check_allocations(work, sdk):
 
 def check_defaults(work, sdk):
     (work / "item.nx").write_text(
-        'struct Item { name: string = "初=期"; n: int = -9007199254740993; weight: double = 2.5; }')
+        'struct Item { name: string = "初=期"; n: i64 = -9007199254740993; weight: double = 2.5; small: i32 = -2147483648; }')
     (work / "main.nx").write_text(PROCESS + """
     let args = this.process.args();
     let rows = Json.decode<List<Item>>(args[0]);
     if (Json.peekDecodeOk() == false) { console.log("invalid"); return 0.0; }
-    console.log(rows[0].name, rows[0].n, rows[0].weight);
+    console.log(rows[0].name, rows[0].n, rows[0].weight, rows[0].small);
     return 0.0;
   }
 }
@@ -171,8 +175,10 @@ def check_defaults(work, sdk):
     for profile, _ in PROFILES:
         exe, _ = build(work, sdk, profile, "defaults")
         for row, output in (
-                ('{}', ['初=期', '-9007199254740993', '2.5']),
-                ('{"weight":0,"n":0,"name":""}', ['', '0', '0']),
+                ('{}', ['初=期', '-9007199254740993', '2.5', '-2147483648']),
+                ('{"weight":0,"n":0,"name":""}', ['', '0', '0', '-2147483648']),
+                ('{"small":2147483647}', ['初=期', '-9007199254740993', '2.5', '2147483647']),
+                ('{"small":2147483648}', ['invalid']),
                 ('{"name":null}', ['invalid']), ('{"n":null}', ['invalid']),
                 ('{"n":"1"}', ['invalid']), ('{"weight":null}', ['invalid']),
                 ('{"n":9223372036854775808}', ['invalid']), ('{"unknown":0}', ['invalid'])):
@@ -213,7 +219,11 @@ class App {
         for profile, _ in PROFILES:
             exe, ir = build(work, sdk, profile, name)
             assert ir.count("call ptr @naxus_json_number_token") == 2
+            assert len(re.findall(r"define internal %row\.\w+ @\w+\.readSigned\$", ir)) == 1
+            # The SDK receiver includes the public wrapper in both builds.
+            # Only the explicit SDK call may use it, never the local namesake.
             assert len(re.findall(r"define internal %row\.\w+ @\w+\.readI64\$", ir)) == 1
+            assert len(re.findall(r"call %row\.\w+ @\w+\.readI64\$", ir)) == int(name == "shared")
             assert run(work, exe).stdout.splitlines() == [first, "9007199254740993", "-9223372036854775808"]
     print("fallback, shared SDK method and same-named local declarations OK")
 
@@ -225,9 +235,8 @@ if __name__ == "__main__":
         sdk = Path(sys.argv[1]).resolve()
         work = Path(tmp).resolve()
         BASE["project"](work, "native")
-        for kind, column, reader in (("int", "int_now", "readI64"), ("i64", "i64", "readI64"),
-                                     ("i32", "int_after_i32", "readI32")):
-            check_numbers(work, sdk, kind, column, reader)
+        for kind, column in (("int", "int_after_i32"), ("i64", "i64"), ("i32", "int_after_i32")):
+            check_numbers(work, sdk, kind, column)
         check_rows(work, sdk)
         check_allocations(work, sdk)
         check_defaults(work, sdk)

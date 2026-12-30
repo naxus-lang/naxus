@@ -1,5 +1,5 @@
 """Regression tests for the installed layout command, including exit status."""
-from ctypes import alignment, c_int64, c_void_p, sizeof
+from ctypes import alignment, c_int32, c_int64, c_void_p, sizeof
 from pathlib import Path
 import os
 import runpy
@@ -30,7 +30,9 @@ def minimal(root):
     # Keep the app's source unchanged between check, build and layout.
     for name, kind, value, storage in [
         ('list', 'List<string>', 'new List<string> {}', c_void_p),
-        ('int', 'int', '1', c_int64),
+        ('int', 'int', '1', c_int32),
+        ('i32', 'i32', '1', c_int32),
+        ('i64', 'i64', '4294967296', c_int64),
         ('string', 'string', '"sample"', c_void_p),
     ]:
         work = root / name

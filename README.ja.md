@@ -655,7 +655,7 @@ extern "C" function demo_move(p: MutRef<Pair>): void;
 extern "C" function demo_sum(p: Ref<Pair>): CInt;
 ```
 
-`@Repr("C")` の struct は値、`&p` は読み取り、`&mut p` は更新用です。値渡しは macOS arm64 で実行検証済みです。Linux x86_64 System V は分類テストまでです。通常の `extern function` は従来のランタイム用で、暗黙の struct 引数・返却は拒否します。Naxus の int は 64 ビットです。CInt・CUInt・CSize への変換は範囲を検査します。
+`@Repr("C")` の struct は値、`&p` は読み取り、`&mut p` は更新用です。値渡しは macOS arm64 で実行検証済みです。Linux x86_64 System V は分類テストまでです。通常の `extern function` は従来のランタイム用で、暗黙の struct 引数・返却は拒否します。Naxus の `int` は `i32` と同じ符号付き 32 ビットです。符号付き 64 ビットの引数と戻り値には `i64` を使います。CInt・CUInt・CSize への変換は範囲を検査します。
 
 ```nx
 let h = demo_new("hello");
@@ -1009,7 +1009,7 @@ class App {
 - **`object`** — `new Counter { count: 0.0, label: "a" }` でヒープに確保し、所有者は一つです（移動・自動解放は下の規則に従う）。フィールドは private で、メソッド内の `this.f` だけで扱います。数値・真偽値・`string` のフィールドは更新でき、`struct` / `List` / `Map` / `object` のフィールドは `new` 後に置き換えられません。`return this;` のチェーン結果は受け手の借用です。`object` をコンストラクターに注入することはできません。例では `class Scorer` が `object Tally` を引数に受け取ります。ジェネリック `object` は実行時の値にはせず、ファクトリの戻りを同じ式で読めます（[`examples/generic-factory/`](compiler/examples/generic-factory)）。`struct` に `object` を置くことは未対応です。[`examples/object/`](compiler/examples/object) と `mise run aot-object`。ADR 0033 / 0035
 - **所有権と自動解放** — 所有する `struct` / `List` / `Map` / `object` の `let b = a;` はムーブで、以後の `a` の参照はコンパイルエラーです。所有する一時値は式の終了時、ローカルはスコープ終了時（早期 `return`・ループの各反復を含む）に解放します。非コピー型のフィールドを借りるローカルがある間は所有元を移動できません。`List` と `Map` の添字はコピーなので、取り出しても元を移動できます。ADR 0032 / 0034
 - 文・式: `let` / `return` / `if` / C 風 `for`、`//` コメント
-- 整数は `u8`、`i32`、`u32`、`i64`（`int`）、`u64`、浮動小数点数は `f32` と `double` です。型の変換は `u8(word >> 40)` のように明示します。[ビット演算の例](compiler/examples/numeric/main.nx) は `mise run aot-numeric` で実行できます。リテラル **`"..."`** と **`string`** 戻り値・ローカル（MVP）あり。コンストラクタの型名は **クラス型のみ**（DI 用）。**`struct`** は **`new Point { … }`** / **`p.field`**。**ジェネリック struct**（`struct Box<T> { … }`、`new Box<Point> { … }` → 単態化 `Box_Point`）では初期値から型引数を推論できます。[`examples/generics/`](compiler/examples/generics) と `mise run aot-generics`。メソッド仮引数は **`p: Point`**（参照渡し）または **`a`**（暗黙 `double`）。
+- 整数は `u8`、`i32`（`int`）、`u32`、`i64`、`u64`、浮動小数点数は `f32` と `double` です。型の変換は `u8(word >> 40)` のように明示します。[ビット演算の例](compiler/examples/numeric/main.nx) は `mise run aot-numeric` で実行できます。リテラル **`"..."`** と **`string`** 戻り値・ローカル（MVP）あり。コンストラクタの型名は **クラス型のみ**（DI 用）。**`struct`** は **`new Point { … }`** / **`p.field`**。**ジェネリック struct**（`struct Box<T> { … }`、`new Box<Point> { … }` → 単態化 `Box_Point`）では初期値から型引数を推論できます。[`examples/generics/`](compiler/examples/generics) と `mise run aot-generics`。メソッド仮引数は **`p: Point`**（参照渡し）または **`a`**（暗黙 `double`）。
 - **フィールド展開** — `struct Wrapped<Row> { ...Row: Box<_>; }` は `Row` の各フィールド名と順序を保ち、`_` を元の型で置換します。`...Row;` は型もそのまま展開します。重複した名前や展開元が struct でない場合はコンパイルエラーになります。
 - **`App.run()`** の戻りは `double` または `string`。`string` のとき AOT 実行は stdout に出力し **exit 0**。
 

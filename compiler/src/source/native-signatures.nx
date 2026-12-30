@@ -4,7 +4,7 @@ import { NodeKind } from '../syntax/ast/node-kind.nx';
 class NativeSignatures {
   scalar(name: string): boolean {
     if (name == "string") { return true; }
-    if (name == "int") { return true; }
+    if ("|int|i32|i64|".contains("|" + name + "|")) { return true; }
     if (name == "double") { return true; }
     if (name == "boolean") { return true; }
     return false;
@@ -27,7 +27,7 @@ class NativeSignatures {
         if (g.nodeAt(file, pair.right).left >= 0) { return false; }
         let value = g.wordAt(file, pair.right);
         if (value == "string") { return true; }
-        if (value == "int") { return true; }
+        if ("|int|i32|i64|".contains("|" + value + "|")) { return true; }
         return false;
       }
       if (name != "List") { return false; }

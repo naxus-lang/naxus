@@ -56,7 +56,7 @@ class TimerEvents {
         }
       }
     }
-    code = code + this.checked(timer, this.command("1", duration, limit, signal, "null"));
+    code = code + this.format.widen("%delay." + id, duration) + this.checked(timer, this.command("1", "%delay." + id, limit, signal, "null"));
     code = code + this.checked("%wait." + id, this.command("11", timer, lane, "0", queue));
     if (child) {
       code = code + "store i64 " + timer + ", ptr %ev.ticket %park." + id + " = icmp ne i64 %wait." + id + ", 0 ";

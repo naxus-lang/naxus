@@ -41,6 +41,10 @@ class App { run() {
                         ("ffi-underflow", "-2147483649"), ("ffi-overflow", "2147483648"),
                         ("ffi-type", "u32(1)")):
         yield name, "import { probe } from './probe-ffi.nx'; class App { run(){probe(" + value + ");return 0.0;} }"
+    yield "width-alias", "class App {run(){let a:i32=2147483647;let b:int=a;let c:i32=b;return double(c);}}"
+    yield "width-wide", "class App {run(){let a:i64=9007199254740993;console.log(a);return 0.0;}}"
+    for name, value in (("width-overflow", "2147483648"), ("width-underflow", "-2147483649")):
+        yield name, 'class App {run(){let s="𐐀";let n=' + value + ';return 0.0;}}'
     yield "observable", "class App {run(){let s=new Subject<int>();let o:Observable<int> = s;o.next(1);return 0.0;}}"
     yield "parse", "class App { run() { return +; } }\n"
     (root/"worker.nx").write_text("class Worker { work(){ let values = new List<int> {}; return 1.0; } }")

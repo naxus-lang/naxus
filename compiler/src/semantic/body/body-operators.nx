@@ -114,6 +114,8 @@ object BodyOperators {
       let width = table.bits(kind);
       if (width == 0) { return this.reject("expected integer"); }
       if (table.bits(out[b].typeName) == 0) { return this.reject("expected integer shift count"); }
+      // Defer the final width check when a later use may still select i64.
+      if (this.pending(a)) { width = 64; }
       let error = this.integers.shiftError(b, width, out);
       if (error != "") { return this.reject(error); }
       if (tag == TokenKind.Lt) { return this.binary(out, kind, BinaryOp.ShiftLeft, a, b); }
@@ -168,7 +170,7 @@ object BodyOperators {
       return this.emit(out, "decimal", "dec:45", origin, operand);
     }
     let kind = out[operand].typeName;
-    if ("|int|i32|u32|u64|u8|".contains("|" + kind + "|") == false) { return this.reject("expected int"); }
+    if ("|int|i64|u32|u64|u8|".contains("|" + kind + "|") == false) { return this.reject("expected int"); }
     let zero = this.emit(out, kind, "0", -3, -1);
     this.follow(zero, operand);
     return this.follow(this.binary(out, kind, BinaryOp.Subtract, zero, operand), operand);
@@ -276,6 +278,7 @@ object BodyOperators {
   // List construction uses element slots. A layout query validates the
   // same element type, then asks for the ABI of the list reference itself.
   listWidth(table: MemberTable, members: List<Member>, element: string): int {
+    if (element == "i64") { return 1; }
     if (element == "string") { return 1; }
     if (element == "double") { return 1; }
     if (element == "boolean") { return 1; }
@@ -284,6 +287,7 @@ object BodyOperators {
 
   mapError(table: MemberTable, members: List<Member>, kind: string): string {
     let element = kind.substring(4, kind.length());
+    if (element == "i64") { return ""; }
     if (element != "string") {
       if (element != "int") {
         if (table.width(members, element) != 2) { return "unsupported map value"; }
@@ -326,8 +330,8 @@ object BodyOperators {
           let error = this.mapError(table, members, kind);
           if (error != "") { return this.reject(error); }
         } else {
-          if (kind != "SliceInt") {
-            if (table.simple(members, kind) == false) { return this.reject("unknown layout"); }
+          if (kind != "SliceInt") { if (kind != "SliceI64") {
+            if (table.simple(members, kind) == false) { return this.reject("unknown layout"); } }
           }
         }
       }

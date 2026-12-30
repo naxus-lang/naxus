@@ -58,7 +58,8 @@ class ServiceIr {
   }
 
   typeOf(g: SourceGraph, f: int, node: int): string {
-    let name = g.wordAt(f, node);
+    let numbers = new IntegerLiteral { text: "" };
+    let name = numbers.canonical(g.wordAt(f, node));
     if (node < 0) { return ""; }
     let args = g.nodeAt(f, node).left;
     if (args < 0) {
@@ -71,7 +72,7 @@ class ServiceIr {
       let item = g.nodeAt(f, args).right;
       if (item < 0) { return ""; }
       if (g.nodeAt(f, item).left >= 0) { return ""; }
-      return "List:" + g.wordAt(f, item);
+      return "List:" + numbers.canonical(g.wordAt(f, item));
     }
     return "";
   }
@@ -100,6 +101,7 @@ class ServiceIr {
       let code = -1;
       if (ty == "string") { code = 0; }
       if (ty == "int") { code = 1; }
+      if (ty == "i64") { code = 17; }
       if (ty == "double") { code = 2; }
       if (ty == "boolean") { code = 3; }
       if (ty == "List:string") { code = 4; }
@@ -133,6 +135,7 @@ class ServiceIr {
       let child = -1;
       if (ty == "string") { code = 0; }
       if (ty == "int") { code = 1; }
+      if (ty == "i64") { code = 17; }
       if (ty == "double") { code = 2; }
       if (ty == "boolean") { code = 3; }
       if (ty == "List:string") { code = 4; }

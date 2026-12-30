@@ -3,15 +3,16 @@ import { JsonIntegerResult } from './json-integer-result.nx';
 // Read one complete JSON number in the Unicode scalar range [start, end).
 class JsonInteger {
   readI32(text: string, start: int, end: int): JsonIntegerResult {
-    let result = this.readI64(text, start, end);
-    if (result.ok == false) { return result; }
-    if (result.value >= -2147483648) {
-      if (result.value <= 2147483647) { return result; }
-    }
-    return new JsonIntegerResult { ok: false, value: 0, error: "range" };
+    return this.readSigned(text, start, end, false);
   }
 
   readI64(text: string, start: int, end: int): JsonIntegerResult {
+    return this.readSigned(text, start, end, true);
+  }
+
+  // Build the result only after checking the requested width. A second
+  // result would copy the owned error string on every successful row.
+  readSigned(text: string, start: int, end: int, wide: boolean): JsonIntegerResult {
     if (start < 0) { return new JsonIntegerResult { ok: false, value: 0, error: "syntax" }; }
     if (start >= end) { return new JsonIntegerResult { ok: false, value: 0, error: "syntax" }; }
     let c = text.codePointAt(start);
@@ -65,6 +66,10 @@ class JsonInteger {
       if (whole == digits) {
         if (digits <= 18) {
           if (negative) { unscaled = 0 - unscaled; }
+          if (wide == false) {
+            if (unscaled < -2147483648) { return new JsonIntegerResult { ok: false, value: 0, error: "range" }; }
+            if (unscaled > 2147483647) { return new JsonIntegerResult { ok: false, value: 0, error: "range" }; }
+          }
           return new JsonIntegerResult { ok: true, value: unscaled, error: "" };
         }
       }
@@ -106,6 +111,7 @@ class JsonInteger {
     // Accumulate negatively so the magnitude of INT64_MIN is never needed.
     // Division truncates toward zero. Check before multiplying or subtracting.
     let limit: i64 = -9223372036854775807;
+    if (wide == false) { limit = -2147483647; }
     if (negative) { limit = limit - 1; }
     let value: i64 = 0;
     for (let n = 0; i64(n) < width; n = n + 1) {

@@ -47,7 +47,21 @@ class Variables {
     let value = this.json.field(remote, "value");
     let special = this.json.field(remote, "unserializableValue");
     let ok = ',"available":true,"value":';
-    if (ty == '"int"') {
+    let word = false;
+    if (ty == '"int"') { word = true; }
+    if (ty == '"i32"') { word = true; }
+    if (ty == '"u32"') { word = true; }
+    if (ty == '"u8"') { word = true; }
+    if (word) {
+      if (kind == '"number"') {
+        if (value != "") { return ok + '"' + value + '"'; }
+        if (special == '"-0"') { return ok + '"0"'; }
+      }
+    }
+    let wide = false;
+    if (ty == '"i64"') { wide = true; }
+    if (ty == '"u64"') { wide = true; }
+    if (wide) {
       if (kind == '"bigint"') {
         let exact = this.json.text(special);
         if (exact.endsWith("n")) { return ok + '"' + exact.substring(0, exact.length() - 1) + '"'; }

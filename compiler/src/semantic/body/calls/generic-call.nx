@@ -67,8 +67,11 @@ object GenericCall {
       required = syntax.typeName(nodes, types.right);
       if (kind == "SliceInt") { actual = "int"; }
       else {
-        if (kind != "SliceU8") { return syntax.fail(nodes, index, "expected slice argument"); }
-        actual = "u8";
+        if (kind == "SliceI64") { actual = "i64"; }
+        else {
+          if (kind != "SliceU8") { return syntax.fail(nodes, index, "expected slice argument"); }
+          actual = "u8";
+        }
       }
     }
     if (table.scalarField(members, actual) == false) {

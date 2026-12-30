@@ -24,7 +24,7 @@ object ArrayLiteral {
   store(j: int, value: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
     if (j == 0) {
       let kind = out[value].typeName;
-      if (kind != "u8") { if (kind != "int") { return syntax.fail(nodes, this.sequence, "unsupported array element"); } }
+      if ("|u8|int|i64|".contains("|" + kind + "|") == false) { return syntax.fail(nodes, this.sequence, "unsupported array element"); }
       this.kind = kind;
       let count = this.items.length();
       this.array = operators.emit(out, "Array:" + kind + ":" + this.literal.decimal(count), "array", count, -1);

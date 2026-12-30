@@ -184,7 +184,7 @@ def exercise(root, profile, flags):
             assert product.read_bytes() == prior
             main.write_text(common)
         run(app, "build", *flags, sdk=isolated, error=error)
-        for key, reason in (("naxus-abi-1", "incompatible native target"),
+        for key, reason in (("naxus-abi-2", "incompatible native target"),
                             ("runtime core-1", "unsupported runtime features"),
                             ("object ", "native object or receipt changed")):
             receipt.write_text(valid.replace(key, key + "9"))

@@ -17,6 +17,7 @@ class HtmlChecks {
     if (u.source != n.file) { return ""; }
     if (u.kind != "field") { return ""; }
     if (u.typeName == "int") { return kind; }
+    if (u.typeName == "i64") { return kind; }
     if (u.typeName == "string") { return kind; }
     return "";
   }

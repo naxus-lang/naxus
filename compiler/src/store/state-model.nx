@@ -232,7 +232,7 @@ class StateModel {
     if (g.nodeAt(model, slot).kind == NodeKind.Optional) {
       return presence.read(g, s, receiver + 1, field);
     }
-    if ("|int|double|string|boolean|".contains("|" + ty + "|") == false) {
+    if ("|int|i32|i64|double|string|boolean|".contains("|" + ty + "|") == false) {
       let member = s.node(receiver + 1);
       let read = s.add(NodeKind.Field, member.token, receiver, -1);
       s.replace(receiver + 1, NodeKind.StateSnapshot, member.token, read, -1);

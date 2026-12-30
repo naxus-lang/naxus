@@ -103,7 +103,7 @@ class DemoController {
 def check(work, sdk):
     cli = sdk / "bin/naxus"
     entry = work / "main.nx"
-    (work / "catalog.nx").write_text('import { Entry } from "./entry.nx";\nstruct Catalog { items: List<Entry>; total: int; }')
+    (work / "catalog.nx").write_text('import { Entry } from "./entry.nx";\nstruct Catalog { items: List<Entry>; total: i64; }')
     (work / "entry.nx").write_text('import { Details } from "./details.nx";\nstruct Entry { tags: List<string>; child: Details; }')
     details = work / "details.nx"
     details.write_text("struct Details { name?: string; }")
@@ -121,7 +121,7 @@ def check(work, sdk):
 struct Preferences {
   required: string;
   visible: boolean = true;
-  total: int = 9007199254740993;
+  total: i64 = 9007199254740993;
   label: string = "京都";
   tags: List<string> = new List<string> { "青" };
   child: Details = new Details {};
@@ -179,7 +179,7 @@ class App {
   }
 }
 ''')
-    columns = ("int_now", "int_after_i32", "i64")
+    columns = ("int_after_i32", "int_after_i32", "i64")
     for target in ("native", "js"):
         BASE["project"](work, target)
         run(work, sdk / "bin/naxus", "check")
@@ -200,14 +200,14 @@ class App {
             print(target, profile, len(INTEGERS), "JSON numbers, spans, target ranges and reuse OK")
 
 
-def integers(work, sdk):
+def integers(work, sdk, kind, column, field):
     runtime = sdk / "runtime"
     decoder = work / "integers.c"
     decoder.write_text(r'''#include "naxus_application.h"
 #include <stdio.h>
 Word nx_application_body(Context *c) {
     static const Text name = {"number", 6};
-    static const Field schema[] = {{&name, 0, 1}};
+    static const Field schema[] = {{&name, 0, FIELD_KIND}};
     Word *row = (Word *)nx_app_decode(c, (Word)c->request->body, (Word)schema, 1);
     if (c->valid) printf("%lld\n", (long long)row[0]);
     else puts("invalid");
@@ -223,7 +223,7 @@ int main(int argc, char **argv) {
 }
 ''')
     BASE["project"](work, "js")
-    (work / "amount.nx").write_text("struct Amount { number: int; }")
+    (work / "amount.nx").write_text(f"struct Amount {{ number: {kind}; }}")
     calls = []
     inputs = ['{"number":' + row["token"] + '}' for row in INTEGERS]
     for i, raw in enumerate(inputs):
@@ -231,12 +231,12 @@ int main(int argc, char **argv) {
     if (Json.peekDecodeOk()) {{ console.log(value{i}.number); }} else {{ console.log("invalid"); }}""")
     (work / "main.nx").write_text('import { Amount } from "./amount.nx";\nclass App { run() {\n    ' +
                                  "\n    ".join(calls) + "\n    return 0.0;\n  }\n}\n")
-    expected = ["invalid" if row["int_now"] in ("syntax", "fraction", "range") else row["int_now"]
+    expected = ["invalid" if row[column] in ("syntax", "fraction", "range") else row[column]
                 for row in INTEGERS]
     for profile, opt in (("debug", "-O0"), ("release", "-O2")):
         run(work, sdk / "bin/naxus", "build", *(["--release"] if profile == "release" else []))
         module = work / "out" / profile / "main.mjs"
-        run(work, *BASE["CLANG"], opt, "-I", runtime, decoder,
+        run(work, *BASE["CLANG"], opt, f"-DFIELD_KIND={field}", "-I", runtime, decoder,
             *(runtime / f"naxus_{name}.c" for name in ("application", "json", "rt", "list", "map")),
             "-lm", "-o", work / "integers")
         for result in (run(work, "node", module), run(work, work / "integers", *inputs)):
@@ -251,4 +251,7 @@ if __name__ == "__main__":
         sdk = Path(sys.argv[1]).resolve()
         integer_module(Path(tmp).resolve(), sdk)
         check(Path(tmp).resolve(), sdk)
-        integers(Path(tmp).resolve(), sdk)
+        for kind, column, field in (("int", "int_after_i32", 1), ("i32", "int_after_i32", 1), ("i64", "i64", 17)):
+            case = Path(tmp).resolve() / kind
+            case.mkdir()
+            integers(case, sdk, kind, column, field)

@@ -14,9 +14,9 @@ class ModuleHeader {
     let args = "";
     for (let k = call.left; k >= 0; k = values[k].right) {
       if (args != "") { args = ", " + args; }
-      args = this.format.typeName(values[k].typeName, rows) + args;
+      args = this.format.nativeType(values[k].typeName, rows) + args;
     }
-    return "declare " + this.format.typeName(call.typeName, rows) + " @" + call.op.substring(7, call.op.length()) + "(" + args + ") ";
+    return "declare " + this.format.nativeType(call.typeName, rows) + " @" + call.op.substring(7, call.op.length()) + "(" + args + ") ";
   }
 
   errorPhase(values: List<CheckedValue>, value: CheckedValue, i: int, id: string, op: string): string {
@@ -132,7 +132,7 @@ class ModuleHeader {
       header = header + "declare void @naxus_report_type_error() ";
       if (strings == false) { header = header + "declare i64 @strlen(ptr) "; }
     }
-    if (floatInt) { header = header + "declare i64 @llvm.fptosi.sat.i64.f32(float) "; }
+    if (floatInt) { header = header + "declare i32 @llvm.fptosi.sat.i32.f32(float) "; }
     if (maps) {
       header = header + "declare ptr @naxus_map_new() declare void @naxus_map_free(ptr) declare double @naxus_map_set_int(ptr, ptr, i64) declare double @naxus_map_set_string(ptr, ptr, ptr) declare double @naxus_map_set_point(ptr, ptr, ptr) declare ptr @naxus_map_get_string(ptr, ptr) declare i64 @naxus_map_get_int(ptr, ptr) nounwind willreturn memory(read) declare double @naxus_map_get_point_into(ptr, ptr, ptr) ";
     }

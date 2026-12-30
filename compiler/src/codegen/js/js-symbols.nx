@@ -8,12 +8,15 @@ class JsSymbols {
 
   // Only a typed integer slot needs the SDK reader. Names and raw
   // JsonParams numbers do not create a dependency on integer conversion.
-  integerSlot(schema: string): boolean { return schema.contains(',"int",'); }
+  integerSlot(schema: string): boolean {
+    if (schema.contains(',"int",')) { return true; }
+    return schema.contains(',"i64",');
+  }
 
   integerReader(g: SourceGraph): string {
     let file = g.completedInput("@naxus/json/JsonInteger");
     if (file < 0) { return ""; }
-    return "method:" + g.symbol(file, "JsonInteger") + ".readI64$.string.int.int";
+    return "method:" + g.symbol(file, "JsonInteger") + ".readSigned$.string.int.int.boolean";
   }
 
   owner(plan: ViewPlan, op: string): int {

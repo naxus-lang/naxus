@@ -111,7 +111,13 @@ class ConstantLoops {
     if (result < 0) { return false; }
     let suffix = "";
     if (kind == "double") { suffix = ".0"; }
-    v[target - 1] = new CheckedValue { binary: BinaryOp.None, op: this.numbers.wideDecimal(result) + suffix, typeName: kind, left: -1, right: -1 };
+    let text = this.numbers.wideDecimal(result);
+    if (kind == "int") {
+      let low = int(i32(result));
+      if (low < 0) { text = "-" + this.numbers.wideDecimal(0 - i64(low)); }
+      else { text = this.numbers.decimal(low); }
+    }
+    v[target - 1] = new CheckedValue { binary: BinaryOp.None, op: text + suffix, typeName: kind, left: -1, right: -1 };
     v[counter - 1] = v[start + 2];
     for (let j = start; j <= end; j = j + 1) {
       v[j] = new CheckedValue { binary: BinaryOp.None, op: "0", typeName: "int", left: -1, right: -1 };

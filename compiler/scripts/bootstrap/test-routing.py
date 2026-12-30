@@ -215,6 +215,7 @@ nxCreate = slot => {
 """
 
 AFTER = """
+window.cityParams = id => nxMatch("/cities/osaka/" + id).params;
 window.probe = () => [countListeners,subscribed,nxPending.size,nxOutlets.size,made,lost,saves];
 window.stopRouter = () => {nxUnmount("app");nxUnmount("other")};
 window.edit = (node,value) => {node.value=value;node.dispatchEvent(new Event("input"))};
@@ -260,6 +261,7 @@ class ArticleRoute {}
     article = app / 'features/article/article-component.nx'
     article.write_text(article.read_text().replace("import { ArticleParams } from './article-params.nx';",
                                                   "import { City } from '../search/city.nx';")
+                       .replace('id: i64 = 0;', 'id: int = 0;')  # City.id is int.
                        .replace('this.route.query("from")', 'this.route.params.name'))
     table = app / 'app/app-routes.nx'
     table.write_text(table.read_text().replace('HomeComponent', 'SearchComponent')
@@ -278,12 +280,16 @@ def lifecycle(sdk, chrome, app, linked):
     cli(sdk, app, 'build', '--release')
     if linked:
         with serve(sdk, app) as base:
-            for name, status in [('%E5%A4%A7%E9%98%AA', 200), ('a%2Eb', 200), ('%2F', 404),
-                                 ('%00', 404), ('%ED%A0%80', 404), ('%F0%90', 404), ('%zz', 404)]:
+            cases = [('%E5%A4%A7%E9%98%AA', 200), ('a%2Eb', 200), ('%2F', 404),
+                     ('%00', 404), ('%ED%A0%80', 404), ('%F0%90', 404), ('%zz', 404)]
+            routes = [(f'/cities/{name}/3', status) for name, status in cases]
+            routes.extend((f'/cities/osaka/{value}', status) for value, status in
+                          [(-2147483648, 200), (2147483647, 200), (-2147483649, 404), (2147483648, 404)])
+            for path, status in routes:
                 c = HTTPConnection('127.0.0.1', urlsplit(base).port, timeout=4)
-                c.request('GET', f'/cities/{name}/3', headers={'Accept': 'text/html'})
+                c.request('GET', path, headers={'Accept': 'text/html'})
                 response = c.getresponse()
-                assert response.status == status and b'/out/debug/main.mjs' in response.read(), name
+                assert response.status == status and b'/out/debug/main.mjs' in response.read(), path
                 c.close()
     js = (app / 'out/release/main.mjs').read_text()
     page = (app / 'index.html').read_text().replace('<script', '<div id="other"></div><script')
@@ -296,6 +302,10 @@ def lifecycle(sdk, chrome, app, linked):
             url = f'http://127.0.0.1:{server.server_port}/'
             with tab(chrome, app.parent / 'lifetime', url, commands=True) as (ev, send):
                 until(lambda: ev('!!window.probe'))
+                for value in (-2147483648, 2147483647):
+                    assert ev(f'cityParams("{value}")') == [value, 'osaka']
+                for value in (-2147483649, 2147483648):
+                    assert ev(f'cityParams("{value}")') == []
                 initial = ev('probe()')
                 assert initial[1:6] == [8, 0, 2, 2, 0], initial
                 ev('edit(document.querySelector("input"),"東京")')

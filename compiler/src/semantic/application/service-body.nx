@@ -134,9 +134,9 @@ class ServiceBody {
       }
       let field = this.decl.find(g, file, fields, name);
       if (field < 0) { return -1; }
-      let value = this.expr(g, f, g.nodeAt(f, init).left, frame, out);
-      if (value < 0) { return -1; }
       let expected = this.ir.typeOf(g, file, g.nodeAt(file, field).left);
+      let value = this.typed(g, f, g.nodeAt(f, init).left, frame, out, expected);
+      if (value < 0) { return -1; }
       if (expected != out[value].typeName) {
         if (out[value].typeName != "null") { return -1; }
         if (expected != "string") { return -1; }
@@ -205,6 +205,12 @@ class ServiceBody {
   }
 
   expr(g: SourceGraph, f: int, index: int, frame: int, out: List<CheckedValue>): int {
+    return this.typed(g, f, index, frame, out, "int");
+  }
+
+  typed(g: SourceGraph, f: int, index: int, frame: int, out: List<CheckedValue>, expected: string): int {
+    let width = "int";
+    if (expected == "i64") { width = "i64"; }
     if (index < 0) { return -1; }
     let item = g.nodeAt(f, index);
     let text = g.wordAt(f, index);
@@ -214,9 +220,9 @@ class ServiceBody {
         if (child.kind == NodeKind.Atom) {
           if (g.tokenAt(f, child.token).kind == TokenKind.Integer) {
             let number = new IntegerLiteral { text: g.wordAt(f, item.left) };
-            let value = number.checked("int", true);
+            let value = number.checked(width, true);
             if (value == "") { return -1; }
-            return this.ir.emit(out, "int", "num:" + value, -1, -1);
+            return this.ir.emit(out, width, "num:" + value, -1, -1);
           }
         }
       }
@@ -240,9 +246,9 @@ class ServiceBody {
       if (cp > 57) { return -1; }
       if (text.contains(".")) { return this.ir.emit(out, "double", "float:" + text, -1, -1); }
       let literal = new IntegerLiteral { text: text };
-      let checked = literal.normalize();
+      let checked = literal.checked(width, false);
       if (checked == "") { return -1; }
-      return this.ir.emit(out, "int", "num:" + checked, -1, -1);
+      return this.ir.emit(out, width, "num:" + checked, -1, -1);
     }
     if (item.kind == NodeKind.Await) { return this.expr(g, f, item.left, frame, out); }
     if (item.kind == NodeKind.New) { return this.create(g, f, index, frame, out); }
@@ -283,14 +289,15 @@ class ServiceBody {
       return this.expr(g, f, item.left, frame, out);
     }
     if (item.kind == NodeKind.Binary) {
-      let left = this.expr(g, f, item.left, frame, out);
+      let left = this.typed(g, f, item.left, frame, out, width);
       if (left < 0) { return -1; }
-      let right = this.expr(g, f, item.right, frame, out);
+      let right = this.typed(g, f, item.right, frame, out, out[left].typeName);
       if (right < 0) { return -1; }
       let kind = out[left].typeName;
       if (out[right].typeName != kind) { if (out[right].typeName != "null") { return -1; } }
       if (text == "+") {
         if (kind == "int") { return this.ir.emit(out, "int", "add", left, right); }
+        if (kind == "i64") { return this.ir.emit(out, "i64", "add", left, right); }
         if (kind == "string") {
           if (out[right].typeName != "string") { return -1; }
           return this.ir.two(out, "string", "text_concat", left, right);
@@ -340,13 +347,22 @@ class ServiceBody {
       if (key != "naxus_string_eq") {
         if (out[0].op == "command") { return -1; }
         let inputs = new List<int> {};
-        if (this.bindArgs(g, f, node.left, frame, out, inputs) < 0) { return -1; }
+        if (key == "i64") {
+          let single = this.decl.single(g, f, node.left);
+          if (single < 0) { return -1; }
+          let cast = this.typed(g, f, single, frame, out, "i64");
+          if (cast < 0) { return -1; }
+          if (out[cast].typeName == "i64") { return cast; }
+          inputs.add(cast);
+        } else {
+          if (this.bindArgs(g, f, node.left, frame, out, inputs) < 0) { return -1; }
+        }
         if (this.decl.transport(g, f, key)) { return this.calls.transport(g, f, key, inputs, out); }
         if (f == g.named("HttpRouter")) {
           if (inputs.length() == 2) {
             if (out[inputs[0]].typeName != "string") { return -1; }
             if (out[inputs[1]].typeName != "string") { return -1; }
-            if (key == "naxus_http_route_param_match_int") { return this.ir.two(out, "double", "segment_int", inputs[1], inputs[0]); }
+            if (key == "naxus_http_route_param_match_int") { return this.ir.two(out, "double", "segment_i32", inputs[1], inputs[0]); }
             if (key == "naxus_http_route_param_match") { return this.ir.two(out, "double", "segment_text", inputs[1], inputs[0]); }
           }
         }
@@ -706,7 +722,8 @@ class ServiceBody {
       return this.streamRule(g, out, true, "emit", args);
     }
     if (item.kind == NodeKind.Return) {
-      let result = this.expr(g, f, item.left, frame, out);
+      let sig = g.nodeAt(f, g.nodeAt(f, out[frame].right).left);
+      let result = this.typed(g, f, item.left, frame, out, this.ir.typeOf(g, f, sig.right));
       if (result < 0) { return -1; }
       return this.ir.emit(out, "void", "exit", result, frame);
     }
@@ -714,7 +731,11 @@ class ServiceBody {
       let value = -1;
       if (g.nodeAt(f, item.right).kind == NodeKind.NewCall) {
         if (g.wordAt(f, item.right) == "Subject") { value = this.ir.emit(out, "Subject", "num:0", -1, -1); }
-      } else { value = this.expr(g, f, item.right, frame, out); }
+      } else {
+        let expected = "int";
+        if (item.left >= 0) { expected = this.ir.typeOf(g, f, item.left); }
+        value = this.typed(g, f, item.right, frame, out, expected);
+      }
       if (value < 0) { return -1; }
       if (item.left >= 0) {
         if (this.ir.typeOf(g, f, item.left) != out[value].typeName) { return -1; }

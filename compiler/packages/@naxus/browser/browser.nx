@@ -12,6 +12,9 @@ class Browser {
   @JsRuntime(nxSetText)
   setInt(id: string, value: int): void {}
 
+  @JsRuntime(nxSetText)
+  setI64(id: string, value: i64): void {}
+
   @JsRuntime(nxOnInput)
   onInput(id: string, handler: JsHandler): void {}
 

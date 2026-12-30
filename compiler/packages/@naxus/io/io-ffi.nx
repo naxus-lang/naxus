@@ -35,8 +35,8 @@ extern function nx_sys_entries_move(source: string, dest: string, swap: int): in
 extern function nx_sys_lines_lf(): string;
 extern function nx_sys_lines_crlf(): string;
 extern function nx_sys_temporary_directory(parent: string, prefix: string): string;
-extern function nx_sys_transfer_get(url: string, file: string, maximum: int): int;
-extern function nx_sys_transfer_put(url: string, file: string, maximum: int, origin: string, token: string, exclusive: int): int;
+extern function nx_sys_transfer_get(url: string, file: string, maximum: i64): int;
+extern function nx_sys_transfer_put(url: string, file: string, maximum: i64, origin: string, token: string, exclusive: int): int;
 extern function nx_sys_words_write(value: i64, first: int): int;
 extern function nx_sys_words_read(text: string, offset: int, first: int): i64;
 extern function nx_sys_words_append(text: string): int;

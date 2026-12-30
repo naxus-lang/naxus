@@ -24,16 +24,21 @@ class DesktopValues {
     return this.format.typeName(kind, rows);
   }
 
-  box(kind: string, value: string): string {
-    if (kind == "int") { return "call ptr @ui_int(i64 " + value + ") "; }
-    if (kind == "string") { return "call ptr @ui_text(ptr " + value + ") "; }
-    return "call ptr @.box." + this.format.symbol(kind) + "(" + this.type(kind) + " " + value + ") ";
+  box(name: string, kind: string, value: string): string {
+    let dest = name + " = call ptr @";
+    if (kind == "int") {
+      return this.format.widen(name + ".wide", value) + dest + "ui_int(i64 " + name + ".wide) ";
+    }
+    if (kind == "i64") { return dest + "ui_int(i64 " + value + ") "; }
+    if (kind == "string") { return dest + "ui_text(ptr " + value + ") "; }
+    return dest + ".box." + this.format.symbol(kind) + "(" + this.type(kind) + " " + value + ") ";
   }
 
   // The views point into the immutable snapshot and live only for the
   // synchronous call. An escaping string or row is copied by Native.
   read(v: List<CheckedValue>, kind: string): string {
-    if (kind == "int") { return "%input = call i64 @ui_number(ptr %arg) "; }
+    if (kind == "int") { return this.format.narrow("%input", "call i64 @ui_number(ptr %arg) "); }
+    if (kind == "i64") { return "%input = call i64 @ui_number(ptr %arg) "; }
     if (kind == "string") { return "%input = alloca { ptr, i64 } call void @ui_view(ptr %arg, ptr %input) "; }
     if (kind.startsWith("List:")) { return "%input = call ptr @.read." + this.format.symbol(kind) + "(ptr %arg, ptr %failed) "; }
     let size = this.format.id(this.layout(v, kind).length());
@@ -45,6 +50,7 @@ class DesktopValues {
     if (kind == "void") { return false; }
     if (kind == "string") { return false; }
     if (kind == "int") { return false; }
+    if (kind == "i64") { return false; }
     if (kind.startsWith("List:")) { return false; }
     return this.layout(v, kind).contains("s");
   }
@@ -76,12 +82,17 @@ class DesktopValues {
         kind = "string";
         read = read + field + " = getelementptr { ptr, i64 }, ptr %views, i64 " + id + " call void @ui_view(ptr " + raw + ", ptr " + field + ") ";
       } else {
-        if (code != "i") { return ""; }
-        read = read + field + " = call i64 @ui_number(ptr " + raw + ") ";
+        let number = "call i64 @ui_number(ptr " + raw + ") ";
+        if (code == "w") { read = read + this.format.narrow(field, number); }
+        else {
+          if (code != "i") { return ""; }
+          kind = "i64";
+          read = read + field + " = " + number;
+        }
       }
       read = read + "%r" + id + " = insertvalue " + ty + " " + previous + ", " + this.format.storageType(code) + " " + field + ", " + id + " ";
       previous = "%r" + id;
-      box = box + field + " = extractvalue " + ty + " %row, " + id + " " + raw + " = " + this.box(kind, field);
+      box = box + field + " = extractvalue " + ty + " %row, " + id + " " + this.box(raw, kind, field);
       box = box + "call ptr @ui_insert(ptr %list, i32 " + id + ", ptr " + raw + ") ";
     }
     return box + "ret ptr %list } " + read + "ret " + ty + " " + previous + " } ";
@@ -93,7 +104,7 @@ class DesktopValues {
     let loop = "br label %test test: %i = phi i64 [ 0, %begin ], [ %next, %step ] %end = icmp eq i64 %i, %n br i1 %end, label %done, label %copy copy: ";
     let step = "step: %next = add i64 %i, 1 br label %test done: ";
     let box = "define internal ptr @.box." + symbol + "(ptr %source) { begin: %dest = call ptr @ui_list() %n = call i64 @naxus_list_ptr_len(ptr %source) ";
-    box = box + loop + "%p = call ptr @naxus_list_ptr_get(ptr %source, i64 %i) %row = load " + ty + ", ptr %p %value = " + this.box(item, "%row");
+    box = box + loop + "%p = call ptr @naxus_list_ptr_get(ptr %source, i64 %i) %row = load " + ty + ", ptr %p " + this.box("%value", item, "%row");
     box = box + "call void @ui_push(ptr %dest, ptr %value) br label %step " + step + "ret ptr %dest } ";
     let read = "define internal ptr @.read." + symbol + "(ptr %source, ptr %failed) { %views = alloca [" + this.format.id(fields.length()) + " x { ptr, i64 }] ";
     if (fields.contains("s") == false) { read = read + "%tmp = alloca " + ty + " "; }
@@ -113,6 +124,7 @@ class DesktopValues {
     if (kind == "void") { return true; }
     if (kind == "string") { return true; }
     if (kind == "int") { return true; }
+    if (kind == "i64") { return true; }
     for (let i = 0; i < names.length(); i = i + 1) { if (names[i] == kind) { return true; } }
     names.add(kind);
     if (kind.startsWith("List:")) {

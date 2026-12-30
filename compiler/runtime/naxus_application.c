@@ -127,6 +127,7 @@ Word nx_app_lookup(Context *c, Word map, Word key) {
 }
 
 #include "naxus_wire.h"
+#include "naxus_integer.h"
 typedef struct NaxusJsonValue Json;
 extern int naxus_json_exact_int(const Json *, int64_t *);
 extern Text *naxus_json_encode_tree(void *, const WireField *, size_t);
@@ -164,7 +165,7 @@ Word nx_app_decode(Context *c, Word input, Word schema, Word count) {
     for (size_t i = 0; i < count; i++) {
         const Json *field = naxus_json_object_field(doc, keys[i]);
         int kind = naxus_json_value_kind(field);
-        if (fields[i].kind >= 8 && !kind) continue;
+        if ((fields[i].kind & 8) && !kind) continue;
         switch (fields[i].kind & 7) {
             case 0:
                 if (kind != 1) return (Word)row;
@@ -173,6 +174,9 @@ Word nx_app_decode(Context *c, Word input, Word schema, Word count) {
             case 1: {
                 int64_t integer;
                 if (!naxus_json_exact_int(field, &integer)) return (Word)row;
+                // Bit 4 selects the explicit i64 field. Bit 3 remains optionality.
+                if (!(fields[i].kind & NX_WIDE) && nx_int32_status(integer) != NX_EXACT)
+                    return (Word)row;
                 row[i] = (Word)integer;
                 break;
             }

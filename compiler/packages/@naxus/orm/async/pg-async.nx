@@ -7,7 +7,7 @@ import { nx_web_acquire, nx_web_now, nx_web_peer_closed, nx_web_cancelled, nx_we
 object PgAsync {
   private info: string;
 
-  expired(until: int): boolean {
+  expired(until: i64): boolean {
     if (nx_web_now() >= until) { return true; }
     if (int(nx_web_cancelled()) != 0) { return true; }
     return false;
@@ -33,8 +33,8 @@ object PgAsync {
     if (acquireMs > 600000) { return "invalid"; }
     if (timeoutMs < 1) { return "invalid"; }
     if (timeoutMs > 600000) { return "invalid"; }
-    let acquireBy = nx_web_now() + acquireMs;
-    let permit = nx_web_acquire(slot, limit, pending, acquireBy);
+    let acquireBy = nx_web_now() + i64(acquireMs);
+    let permit = nx_web_acquire(i64(slot), i64(limit), i64(pending), acquireBy);
     if (permit == null) { return "busy"; }
     let db = nx_web_take(permit, this.info);
     if (db == null) { return "connect"; }
@@ -50,7 +50,7 @@ object PgAsync {
     if (this.expired(acquireBy)) { return "connect"; }
     if (int(PQsetnonblocking(db, CInt(1))) != 0) { return "connect"; }
 
-    let until = nx_web_now() + timeoutMs;
+    let until = nx_web_now() + i64(timeoutMs);
     // Limit borrowed parameter strings to this block before polling again.
     if (int(PQstatus(db)) != 0) { return "connect"; }
     else {

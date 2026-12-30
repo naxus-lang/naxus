@@ -25,6 +25,10 @@ function nxSeed(host, key, fallback) {
   if (raw == null) return fallback;
   if (typeof fallback === "string") return raw;
   if (!/^-?(0|[1-9][0-9]{0,18})$/.test(raw)) return fallback;
+  if (typeof fallback === "number") {
+    const n = Number(raw);
+    return n === (n | 0) ? n : fallback;
+  }
   const n = BigInt(raw);
   return BigInt.asIntN(64, n) === n ? n : fallback;
 }

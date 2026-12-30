@@ -41,6 +41,7 @@ class DesktopEmitter {
           let value = v[x.left].op;
           if (x.typeName == "string") { init = this.text(value.substring(8, value.length()), id, data); }
           if (x.typeName == "int") { init = "call ptr @ui_int(i64 " + value + ") "; }
+          if (x.typeName == "i64") { init = "call ptr @ui_int(i64 " + value + ") "; }
         }
         else {
           if (x.typeName.startsWith("List:")) { init = "call ptr @ui_list() "; }

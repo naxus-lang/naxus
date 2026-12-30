@@ -9,12 +9,14 @@ object PgSql {
     d.prepared(query, this.args);
   }
 
-  integer(value: int): string {
+  integer(value: int): string { return this.wideInteger(i64(value)); }
+
+  wideInteger(value: i64): string {
     let digits = "0123456789";
     let n = value;
     let result = "";
     for (let more = true; more; ) {
-      let digit = n % 10;
+      let digit = int(n % 10);
       if (digit < 0) { digit = 0 - digit; }
       result = digits.substring(digit, digit + 1) + result;
       n = n / 10;

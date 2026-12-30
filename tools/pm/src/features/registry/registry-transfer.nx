@@ -14,7 +14,7 @@ class RegistryTransfer {
     return rest.substring(slash, rest.length()).startsWith("/v1/");
   }
 
-  limit(metadata: int): int {
+  limit(metadata: int): i64 {
     if (metadata == 1) { return 262144; }
     return 16777216;
   }

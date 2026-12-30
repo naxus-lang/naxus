@@ -11,7 +11,7 @@ class Elements {
     return true;
   }
 
-  live(current: int, generation: int, connected: boolean): boolean {
+  live(current: i64, generation: i64, connected: boolean): boolean {
     if (current == 0) { return false; }
     if (current != generation) { return false; }
     return connected;
@@ -30,7 +30,7 @@ class Elements {
   // missing parents before touching the committed table. A child can only
   // survive if its new parent denotes the same live mount as before.
   stage(live: List<Mount>, draft: List<Mount>, duplicate: boolean, parent: int,
-        old: int, owner: int, generation: int, kind: int): int {
+        old: int, owner: int, generation: i64, kind: int): int {
     if (duplicate) { return -1; }
     if (parent < -1) { return -2; }
     if (parent >= draft.length()) { return -2; }

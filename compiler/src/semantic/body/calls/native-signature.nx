@@ -32,7 +32,7 @@ object NativeSignature {
     if (name == "nx_test_hits") { return this.define("int", "int"); }
     if (name == "nx_test_status") { return this.define("", "double"); }
     if (name == "nx_bootstrap_info") { return this.define("string/string/string", "string"); }
-    if (name == "nx_bootstrap_fs") { return this.define("string/string/string/int", "int"); }
+    if (name == "nx_bootstrap_fs") { return this.define("string/string/string/i64", "i64"); }
     if (name == "nx_bootstrap_link") { return this.define("string/string/int/string", "int"); }
     if (name == "nx_path_kind") { return this.define("string", "int"); }
     if (name == "nx_sys_child_run") { return this.define("string/string/int", "int"); }
@@ -49,10 +49,10 @@ object NativeSignature {
     if (name == "nx_sys_lines_lf") { return this.define("", "string"); }
     if (name == "nx_sys_lines_crlf") { return this.define("", "string"); }
     if (name == "nx_sys_temporary_directory") { return this.define("string/string", "string"); }
-    if (name == "nx_sys_transfer_get") { return this.define("string/string/int", "int"); }
-    if (name == "nx_sys_transfer_put") { return this.define("string/string/int/string/string/int", "int"); }
-    if (name == "nx_sys_words_write") { return this.define("int/int", "int"); }
-    if (name == "nx_sys_words_read") { return this.define("string/int/int", "int"); }
+    if (name == "nx_sys_transfer_get") { return this.define("string/string/i64", "int"); }
+    if (name == "nx_sys_transfer_put") { return this.define("string/string/i64/string/string/int", "int"); }
+    if (name == "nx_sys_words_write") { return this.define("i64/int", "int"); }
+    if (name == "nx_sys_words_read") { return this.define("string/int/int", "i64"); }
     if (name == "nx_sys_words_append") { return this.define("string", "int"); }
     if (name == "nx_sys_words_take") { return this.define("", "string"); }
     if (name == "nx_sys_words_clear") { return this.define("", "int"); }
@@ -72,7 +72,7 @@ object NativeSignature {
     if (name == "nx_sys_jobs_stop") { return this.define("int", "int"); }
     if (name == "nx_sys_jobs_wait") { return this.define("int/int", "int"); }
     if (name == "nx_sys_jobs_output") { return this.define("string", "string"); }
-    if (name == "nx_sys_clock_now") { return this.define("", "int"); }
+    if (name == "nx_sys_clock_now") { return this.define("", "i64"); }
     if (name == "nx_sys_clock_sleep") { return this.define("int", "int"); }
     if (name == "nx_sys_metadata_identity") { return this.define("string/int", "string"); }
     if (name == "nx_sys_metadata_executable") { return this.define("string", "int"); }

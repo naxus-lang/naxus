@@ -22,7 +22,7 @@ function nxJsonStrict(source, schema, readInteger) {
     if (/[\ud800-\udfff]/u.test(value)) fail(path);
     return value;
   }
-  function number(path, raw) {
+  function number(path, raw, wide) {
     space();
     numeric.lastIndex = pos;
     const match = numeric.exec(source);
@@ -32,9 +32,9 @@ function nxJsonStrict(source, schema, readInteger) {
     // A JSON number contains only ASCII, so these are scalar offsets
     // within the token, independent of the UTF-16 position in the document.
     const token = match[0];
-    const [ok, value] = readInteger(token, 0n, BigInt(token.length));
+    const [ok, value] = readInteger(token, 0, token.length, wide);
     if (!ok) fail(path);
-    return value;
+    return wide ? value : Number(value);
   }
   function object(path, fields) {
     if (!take("{")) fail(path);
@@ -86,7 +86,7 @@ function nxJsonStrict(source, schema, readInteger) {
     if (child || type === "Json:Params") return object(path, child);
     if (type === "Json:Text" && take("null")) return null;
     if (type === "string" || type === "Json:Text") return string(path);
-    if (type === "int") return number(path, false);
+    if (type === "int" || type === "i64") return number(path, false, type === "i64");
     if (type === "boolean") {
       if (take("true")) return true;
       if (take("false")) return false;

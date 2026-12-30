@@ -43,7 +43,7 @@ class RequestEmitter {
     }
     let cast = "zext";
     if (result == "double") { cast = "bitcast"; }
-    if (call.typeName == "i32") { cast = "sext"; }
+    if (call.typeName == "int") { cast = "sext"; }
     return code + dest + cast + " " + result + " " + raw + " to i64 ";
   }
 

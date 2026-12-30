@@ -29,8 +29,8 @@ RUNTIME = """class App {
     for (let i = -1; i <= s.length() + 1; i = i + 1) {
       console.log(this.at(s, i));
     }
-    console.log(s.charAt(9223372036854775807));
-    console.log(s.charAt(-9223372036854775808));
+    console.log(s.charAt(2147483647));
+    console.log(s.charAt(-2147483648));
     console.log(s.charAt(0));
   }
   run() {
@@ -106,7 +106,7 @@ def verify(cli, work, target):
     for text, size, scalars in CASES:
         calls += f'this.read("{text}");\n'
         literals += f'console.log("{text}".length()); console.log("{text}".byteLength());\n'
-        for i in (*range(-1, len(scalars) + 2), 9223372036854775807, -9223372036854775808, 0):
+        for i in (*range(-1, len(scalars) + 2), 2147483647, -2147483648, 0):
             literals += f'console.log("{text}".charAt({i}));\n'
         lines.extend([str(len(scalars)), str(size), "", *scalars, "", "", "", "",
                       scalars[0] if scalars else ""])

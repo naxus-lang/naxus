@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
-KINDS = {"i32": (-2**31, 2**31-1), "int": (-2**63, 2**63-1),
+KINDS = {"i32": (-2**31, 2**31-1), "int": (-2**31, 2**31-1),
          "i64": (-2**63, 2**63-1), "u64": (0, 2**64-1),
          "u32": (0, 2**32-1), "u8": (0, 255)}
 POINTS = sorted({0, -1, 255, 256, *(sign * (2**k + d)
@@ -26,6 +26,9 @@ def verify(sdk, work, target):
     work.mkdir()
     (work/'naxus.toml').write_text(f'name="ints"\nversion="1"\nentry="main.nx"\ntarget="{target}"\n')
     (work/'width.nx').write_text("""class Width {
+      signed(n: i64): i64 { return n; }
+      pick(n: int): int { return 32; }
+      pick(n: i64): int { return 64; }
       wide(n: u64): u64 { return n; }
       small(n: i32): i32 { return n; }
       small(n: string): int { return 9; }
@@ -60,7 +63,7 @@ def verify(sdk, work, target):
 
     def outside(body, n, text, ty):
         program(body)
-        kind = 'int' if ty == 'i64' else ty
+        kind = 'int' if ty == 'i32' else ty
         reason = ('integer literal exceeds u64 magnitude' if abs(n) >= 2**64 else
                   f'integer literal out of range for {kind}')
         rejected(reason, (3, body.index(text) + 1))
@@ -96,7 +99,7 @@ def verify(sdk, work, target):
                     errors += 1
     execute('\n'.join(valid), results)
     for fmt in (str, hex, bin):
-        for n in (2**63, 2**63+1, 2**64-1, 2**64, 2**64+1, -2**63-1):
+        for n in (2**31, 2**31+1, -2**31-1, 2**63, 2**63+1, 2**64-1, 2**64, 2**64+1, -2**63-1):
             outside(f'console.log({fmt(n)});', n, fmt(n), 'int')
         top = fmt(2**64-1)
         low = fmt(-2**31)
@@ -112,17 +115,25 @@ def verify(sdk, work, target):
           console.log(this.width.wide({top})); console.log(u64({top}));
           let a={low}; console.log(this.width.small(a)); console.log(this.width.small({low}));
           console.log(this.width.pair("s", {fmt(2**32-1)})); console.log(this.width.last());
-          console.log({fmt(-2**63)}); console.log(00007);
-          console.log({fmt(2**31)}, {fmt(2**63-1)}, i64({fmt(2**31)}));
+          console.log(i64({fmt(-2**63)})); console.log(00007);
+          let signedId = {fmt(2**31)};
+          console.log(this.width.signed(signedId), this.width.signed({fmt(2**63-1)}), i64({fmt(2**31)}));
           let z={high}; console.log(this.width.wide(z), this.width.wide({high}), u64({high}));
           console.log(double(u64({high})) > 0.0);""",
                 [2**64-1]*3 + [-2**31]*2 + [2**32-1, -2**31, -2**63, 7,
                  2**31, 2**63-1, 2**31] + [2**63]*3 + [1])
+    width = work / 'width.nx'
+    base = width.read_text()
+    width.write_text(base.replace('pick(n: i64)', 'pick(n: i32)'))
+    reject('let n: i32=1; console.log(this.width.pick(n));', 'が重複しています')
+    width.write_text(base)
+    reject('let n=2147483648; console.log(this.width.pick(n));', 'integer literal out of range for int')
+    execute('console.log(this.width.pick(1), this.width.pick(i64(1)));', [32, 64])
     reject('let n=1; this.width.small(n); this.width.wide(n);', '型')
     reject('let n=1; this.width.wide(n); this.width.small(n);', 'overload')
     reject('let n=1; this.width.mix(n, n);', 'conflicting integer argument types')
     reject('let n: int=1; this.width.wide(n);', '型')
-    reject('let n: i32=1; let other: i64=n;', '型注釈 int と式の型 i32 が一致しません')
+    reject('let n: i32=1; let other: i64=n;', '型注釈 i64 と式の型 int が一致しません')
     reject('let n: u64=-1;', 'integer literal')
     reject('let n = 18446744073709551615;', 'integer literal')
     execute("""let word: u32=0xffffffff; let a: i32=2147483647; let b: u8=255;
@@ -131,6 +142,15 @@ def verify(sdk, work, target):
         let n = 2147483647; let later = n + 1; console.log(this.width.small(later));
         console.log(1 + this.width.small(2147483647));""",
             [1, 1, -2**31, 0, 2**64-1, 2**31-1, -1, 2**64-1, 0, -2**31, -2**31])
+    execute("""let a: int = 2147483647; let b: i32 = a;
+        let x: i64 = 1 << 40; let y = 2147483647 * 2147483647;
+        let z: i64 = 9223372036854775807;
+        console.log(this.width.pick(b), this.width.pick(x), x, this.width.signed(y));
+        console.log(a + 1, a * a, -a / 3, -a % 3, z + 1, z * z, z / 3);
+        console.log(int(x), i64(b), u64(-1), int(z));""",
+        [32, 64, 1 << 40, (2**31-1)**2, -2**31, 1, -715827882, -1,
+         -2**63, 1, (2**63-1)//3, 0, 2**31-1, 2**64-1, -1])
+    reject('let n = 1 << 32;', 'shift count')
     reject('let n: i32 = 1 << 32;', 'shift count')
     reject('let a = 1 << 8; let n: u8 = a;', 'shift count')
     reject('let n = 1 << u64(0xffffffffffffffff);', 'shift count')
@@ -144,7 +164,27 @@ def verify(sdk, work, target):
         console.log(u64(signed), i32(fixed), i64(fixed), i64(2147483648));
         let bound: i32 = -2147483648; console.log(-bound);""",
             [6, 2**64-1, -1, -1, 2**31, -2**31])
+    if target == 'js':
+        execute('let x: int=2147483647; console.log(x*x, x+1);', [1, -2**31])
+        code = (work / 'out/release/main.mjs').read_text()
+        assert 'Math.imul(' in code and '2147483647n' not in code, code
+        execute('let id: i64=9007199254740993; console.log(id*id);', [18014398509481985])
+        code = (work / 'out/release/main.mjs').read_text()
+        assert '9007199254740993n' in code and 'BigInt.asIntN(64,' in code, code
     if target == 'native':
+        execute("""let m = new Map<string, i64> {};
+            m.set("high", 9007199254740993);
+            let n = new Map<string, i32> {}; n.set("min", -2147483648);
+            let data = new List<i64> {}; data.add(-9223372036854775808);
+            console.log(m["high"], n["min"], data[0]);""",
+            [9007199254740993, -2**31, -2**63])
+        execute("""let words = new Array<i32, 2> {}; words[1] = 37;
+            let ids = new Array<i64, 2> {}; ids[1] = 9007199254740993;
+            let values = new List<i32> {}; values.add(words[1]);
+            let longs = new List<i64> {}; longs.add(ids[1]);
+            console.log(values[0], longs[0], sizeOf<Array<int, 2>>(), sizeOf<Array<i64, 2>>());
+            let view = ids.slice(0, 2); console.log(view[1]);""",
+            [37, 9007199254740993, 8, 16, 9007199254740993])
         execute('let a = new Array<u8, 0x10> {}; console.log(a.length(), sizeOf<Array<u32, 0b10>>());', [16, 8])
         execute('let a = [u8(1), 2, 0xff, 0b11]; console.log(int(a[0]), int(a[1]), int(a[2]), int(a[3]));',
                 [1, 2, 255, 3])
@@ -167,11 +207,11 @@ def other_entries(sdk, work):
         page.write_text('<button (click)="handle(' + fmt(2**64-1) + ')">go</button>\n' + original)
         invoke(views, cli, 'build', '--release')
         assert '18446744073709551615n' in (views/'out/release/main.mjs').read_text()
-        page.write_text('<p>{{ ' + fmt(-2**63) + ' }}</p>\n' + original)
+        page.write_text('<p>{{ ' + fmt(-2**31) + ' }}</p>\n' + original)
         invoke(views, cli, 'build', '--release')
         js = (views/'out/release/main.mjs').read_text()
-        assert '-9223372036854775808n' in js
-        page.write_text('<p>{{ ' + fmt(2**63) + ' }}</p>\n' + original)
+        assert '-2147483648' in js
+        page.write_text('<p>{{ ' + fmt(2**31) + ' }}</p>\n' + original)
         for command in ('check', 'build'):
             result = invoke(views, cli, command, ok=False)
             assert 'integer literal' in result and 'search.html' in result, result
@@ -189,12 +229,25 @@ class App { run() { console.log(Tables.users.id._brand); return 0.0; } }""")
     factory = (orm/'schema.nx').read_text()
     for fmt in (str, hex, bin):
         path = const/'schema.nx'
+        path.write_text(factory.replace('_brand: index', '_brand: '+fmt(-2**31)))
+        assert invoke(const, cli, 'run').strip() == str(-2**31)
+        path.write_text(factory.replace('_brand: index', '_brand: '+fmt(2**31)))
+        assert 'invalid namespace constant' in invoke(const, cli, 'check', ok=False)
+    # A generic result may spell the same argument int or i32 on either side.
+    for result, init in (('i32', 'int'), ('int', 'i32'), ('i64', 'i64')):
+        path.write_text(factory.replace('integer(): ColumnDef<int>', f'integer(): ColumnDef<{result}>')
+                               .replace('new ColumnDef<int>', f'new ColumnDef<{init}>'))
+        assert invoke(const, cli, 'run').strip() == '0'
+    path.write_text(factory.replace('new ColumnDef<int>', 'new ColumnDef<i64>'))
+    assert 'invalid namespace constant' in invoke(const, cli, 'check', ok=False)
+    column = const/'column.nx'
+    column.write_text(column.read_text().replace('_brand: int', '_brand: i64'))
+    for fmt in (str, hex, bin):
         path.write_text(factory.replace('_brand: index', '_brand: '+fmt(-2**63)))
         assert invoke(const, cli, 'run').strip() == str(-2**63)
         path.write_text(factory.replace('_brand: index', '_brand: '+fmt(2**63)))
         assert 'invalid namespace constant' in invoke(const, cli, 'check', ok=False)
-    column = const/'column.nx'
-    column.write_text(column.read_text().replace('_brand: int', '_brand: u64'))
+    column.write_text(column.read_text().replace('_brand: i64', '_brand: u64'))
     for fmt in (str, hex, bin):
         path.write_text(factory.replace('_brand: index', '_brand: '+fmt(2**64-1)))
         assert invoke(const, cli, 'run').strip() == str(2**64-1)

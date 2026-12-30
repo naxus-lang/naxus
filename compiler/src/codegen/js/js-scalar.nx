@@ -14,9 +14,9 @@ class JsScalar {
   }
 
   wrap(kind: string, value: string): string {
-    if (kind == "int") { return "BigInt.asIntN(64, " + value + ")"; }
+    if (kind == "i64") { return "BigInt.asIntN(64, " + value + ")"; }
     if (kind == "u64") { return "BigInt.asUintN(64, " + value + ")"; }
-    if (kind == "i32") { return "((" + value + ") | 0)"; }
+    if (kind == "int") { return "((" + value + ") | 0)"; }
     if (kind == "u32") { return "((" + value + ") >>> 0)"; }
     return "((" + value + ") & 255)";
   }
@@ -70,7 +70,7 @@ class JsScalar {
     let op = "<<";
     if (right) {
       op = ">>>";
-      if (kind == "i32") { op = ">>"; }
+      if (kind == "int") { op = ">>"; }
     }
     let guard = "if(n<0||n>=" + width + ")throw new RangeError('invalid shift count');";
     return "((v,n)=>{" + guard + "return " + this.wrap(kind, "v " + op + " n") + "})(" + a + ", Number(" + b + "))";
@@ -82,7 +82,7 @@ class JsScalar {
       return "divide(" + a + ", " + b + ", false)";
     }
     let error = "b===0";
-    if (kind == "i32") { error = error + "||(a===-2147483648&&b===-1)"; }
+    if (kind == "int") { error = error + "||(a===-2147483648&&b===-1)"; }
     let expr = "a/b";
     if (remainder) { expr = "a%b"; }
     return "((a,b)=>{if(" + error + ")throw new RangeError('invalid division');return " + this.wrap(kind, expr) + "})(" + a + ", " + b + ")";

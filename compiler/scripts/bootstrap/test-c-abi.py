@@ -75,24 +75,32 @@ def check(work, sdk):
       unsafe {
         console.log(int(cByteAt(data, 3)));
         let value = cCopyBytes(data, 3);
-        console.log(int(probe_data(value, 3)));
+        console.log(i64(probe_data(value, 3)));
         console.log(cCopyOwned(b));
       }
       let bytes = [u8(65), u8(0), u8(66)];
-      console.log(int(probe_data(bytes.slice(0, 3), 3)));
+      console.log(i64(probe_data(bytes.slice(0, 3), 3)));
       console.log(int(probe_ptr(null, null)));
-      let numbers = [42, 0];
+      let numbers = new Array<i64, 2> {};
+      numbers[0] = 42;
       unsafe { console.log(int(probe_ptr(addressOf(&mut numbers), null))); }
       console.log(int(probe_null(null, null)));
       console.log(int(CInt(2147483647)));
-      console.log(int(CInt(0 - 2147483648)));
-      console.log(int(CUInt(4294967295)));
-      console.log(int(CSize(4294967296)));
+      console.log(int(CInt(-2147483648)));
+      console.log(i64(CUInt(u32(4294967295))));
+      console.log(i64(CSize(u64(4294967296))));
       let count = 4;
       console.log(int(probe_send(cStrings(this.arg("雪"), null, "", this.arg("二")), CUInt(count), CInt(9))));
       console.log(int(probe_send(null, CUInt(0), CInt(9))));
     ''', LOG + "A\n255\n4294967295\nB\n4294967295\n1\n1\n1\n2147483647\n-2147483648\n4294967295\n4294967296\n雪\n二\n1\n1\n" + DROP,
             helpers="arg(text: string): string { console.log(text); return text; }")
+    execute("widths", """
+      let high: u64 = 0xffffffffffffffff;
+      let low: i32 = -2147483648;
+      console.log(probe_wide(-9223372036854775808, high, CInt(low)));
+      console.log(probe_wide(9223372036854775807, high, CInt(low)));
+      console.log(probe_wide(i64(low), high, CInt(low)));
+    """, "-9223372036854775808\n9223372036854775807\n-2147483648\n")
     execute("typed", '''
       let texts = new List<string> {};
       texts.add("日本");
@@ -128,8 +136,8 @@ def check(work, sdk):
         "InvalidHandleError": ["let c = probe_new(CInt(0));", "let c = probe_bytes(a, CInt(0));"],
         "AllocationSizeError": ['let x = probe_send(cStrings("x"), CUInt(2), CInt(9));',
                                 "let x = probe_send(null, CUInt(2), CInt(9));"],
-        "CIntegerRangeError": ["let n = CInt(2147483648);", "let n = CInt(0 - 2147483649);",
-                               "let n = CUInt(4294967296);", "let n = CSize(0 - 1);"],
+        "CIntegerRangeError": ["let n = CInt(i64(2147483648));", "let n = CInt(i64(-2147483649));",
+                               "let n = CUInt(i64(4294967296));", "let n = CSize(0 - 1);"],
         "InvalidCStringError": ['let x = cCopy(probe_bad(a));', BYTES + 'unsafe { let x = cCopyBytes(data, 4); }',
                                 BYTES + 'unsafe { let x = probe_len(cCopyBytes(data, 3)); }',
                                 BYTES + 'unsafe { let x = probe_send(cStrings(cCopyBytes(data, 3)), CUInt(1), CInt(9)); }'],
@@ -140,6 +148,7 @@ def check(work, sdk):
 
     invalid = [
         "let n = probe_mix(a, probe_bytes(a, CInt(1)));",
+        "let n: int = 1; let bad = probe_wide(n, u64(0), CInt(0));",
         "let bad: Ptr<int> = probe_oid();", "let bad: CInt = CUInt(2);",
         "let n = CUInt(2.0);", "let n = CInt(true);", "let n = CSize(1.0);",
         "let n = probe_len(null);", "let n = probe_ptr(1, null);", 'let n = probe_data("x", CInt(1));',

@@ -50,7 +50,7 @@ class EventStep {
       }
     }
     let start = slots + "%pc = load i64, ptr %self switch i64 %pc, label %begin [ " + cases + "] begin: ";
-    let done = "store i64 " + operands[values[end].right] + ", ptr %answer br label %return return: ret i64 0 ";
+    let done = this.format.widen("%answer.wide", operands[values[end].right]) + "store i64 %answer.wide, ptr %answer br label %return return: ret i64 0 ";
     return start + body + done + "bounds: store i64 -13, ptr %ev.reason br label %ev.error ev.error: store i64 0, ptr %answer ret i64 0 trap: call void @llvm.trap() unreachable } ";
   }
 }

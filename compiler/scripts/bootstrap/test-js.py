@@ -76,8 +76,8 @@ def verify(sdk, folder):
             if prior is not None:
                 assert other.read_bytes() == prior
     for body, expected in [
-        ('run(){let x=9007199254740993; console.log(x+2); '
-         'console.log(9223372036854775807+1);console.log(9/2); console.log(5%3);return 0.0;}',
+        ('run(){let x:i64=9007199254740993; console.log(x+2); '
+         'console.log(i64(9223372036854775807)+1);console.log(9/2); console.log(5%3);return 0.0;}',
          '9007199254740995\n-9223372036854775808\n4\n2\n'),
         ('run(){let x=1.5; console.log(x/3.0);console.log(1.0/3.0);'
          'console.log(1000000.0);console.log(123456.5);return 0.0;}',
@@ -98,7 +98,7 @@ def verify(sdk, folder):
     assert 'function divide(' not in js.read_text() and 'function formatDouble(' not in js.read_text()
     call(*package, 'build', '--release')
     assert (out / 'release/main.mjs').read_bytes() == js.read_bytes()
-    for expr in ('1/0', '(0-9223372036854775807-1)/(0-1)', '(0-9223372036854775807-1)%(0-1)'):
+    for expr in ('1/0', '(0-i64(9223372036854775807)-1)/(0-1)', '(0-i64(9223372036854775807)-1)%(0-1)'):
         entry.write_text('class App {run(){console.log(' + expr + ');return 0.0;}}')
         call(*package, 'build')
         trap = subprocess.run(['node', js], capture_output=True, timeout=10)
@@ -117,12 +117,12 @@ def verify(sdk, folder):
             assert (result.stdout, result.returncode, result.stderr) == (stdout.encode(), status, b''), (
                 target, body, result)
 
-    parity('run(){let n=9223372036854775807; let low=n+1; console.log(low);'
+    parity('run(){let n:i64=9223372036854775807; let low=n+1; console.log(low);'
            'console.log(low-1);console.log(n*2);console.log(low/(0-2));'
            'console.log((0-7)/3);console.log((0-7)%3);console.log(7%(0-3));'
-           'console.log(9007199254740993-9007199254740992);return 0.0;}',
+           'console.log(i64(9007199254740993)-9007199254740992);return 0.0;}',
            '-9223372036854775808\n9223372036854775807\n-2\n4611686018427387904\n-2\n-1\n1\n1\n')
-    parity('run(){let n=1;console.log(n<<63);console.log((0-5)>>1);'
+    parity('run(){let n:i64=1;console.log(n<<63);console.log((0-5)>>1);'
            'console.log(5&3);console.log(5|3);console.log(5^3);return 0.0;}',
            '-9223372036854775808\n-3\n1\n7\n6\n')
     assert 'function shift(' in js.read_text() and 'function divide(' not in js.read_text()
@@ -135,7 +135,7 @@ def verify(sdk, folder):
            'console.log(s.byteOffset(5));console.log(s.scalarIndex(11));'
            'console.log(s.indexOf("界"));console.log(s.indexOf("x"));'
            'console.log(s.substring(5,5));console.log(s.byteOffset(0-1));'
-           'console.log(s.scalarIndex(9223372036854775807));return 0.0;}',
+           'console.log(s.scalarIndex(2147483647));return 0.0;}',
            '5\n𠮷界\n134071\n-1\n5\n-1\n2\n11\n5\n2\n-1\n\n-1\n-1\n')
     call(*package, 'build', '--release')
     assert (out / 'release/main.mjs').read_bytes() == js.read_bytes()
@@ -152,10 +152,12 @@ def verify(sdk, folder):
     parity('value():double{return 3.5;} run(){return this.value();}', '', 3)
     assert 'process.' not in js.read_text()
     for body in ('let s="𠮷";console.log(s.substring(0,2));',
-                 'let n=64;console.log(1<<n);', 'let n=0-1;console.log(1>>n);',
+                 'let n=32;console.log(1<<n);', 'let n=64;console.log(i64(1)<<n);',
+                 'let n=-2147483648;console.log(n/(0-1));',
+                 'let n=-2147483648;console.log(n%(0-1));', 'let n=0-1;console.log(1>>n);',
                  'let n=0;console.log(1/n);', 'let n=0;console.log(1%n);',
-                 'let n=0-9223372036854775807-1;console.log(n/(0-1));',
-                 'let n=0-9223372036854775807-1;console.log(n%(0-1));'):
+                 'let n=0-i64(9223372036854775807)-1;console.log(n/(0-1));',
+                 'let n=0-i64(9223372036854775807)-1;console.log(n%(0-1));'):
         entry.write_text('class App {run(){' + body + 'return 0.0;}}')
         for target in ('native', 'js'):
             select(target)

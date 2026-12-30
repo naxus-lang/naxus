@@ -2,7 +2,7 @@
 // pointer representation. A List field never embeds its elements.
 class ValueStorage {
   scalar(name: string): string {
-    if (name == "int") { return "i"; }
+    if (name == "int") { return "w"; }
     if (name == "string") { return "s"; }
     if (name == "boolean") { return "b"; }
     if (name == "double") { return "d"; }
@@ -14,6 +14,7 @@ class ValueStorage {
     if (name == "i64") { return "i"; }
     if (name == "decimal") { return "s"; }
     if (name == "SliceInt") { return "v"; }
+    if (name == "SliceI64") { return "v"; }
     if (name == "SliceU8") { return "v"; }
     if (name.startsWith("List:")) { return "l"; }
     if (name.startsWith("Ref:")) { return "p"; }
@@ -30,6 +31,7 @@ class ValueStorage {
   element(name: string): string {
     if (name.startsWith("Array:u8:")) { return "u8"; }
     if (name.startsWith("Array:u32:")) { return "u32"; }
+    if (name.startsWith("Array:i64:")) { return "i64"; }
     if (name.startsWith("Array:int:")) { return "int"; }
     return "";
   }

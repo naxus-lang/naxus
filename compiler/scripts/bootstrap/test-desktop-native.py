@@ -148,7 +148,7 @@ def verify(root, sdk, kind):
             assert "call void @ui_cancel(" in ir
             assert "call ptr @SearchComponent.choose$.string.string(" in ir
             if kind == "transfer":
-                assert "call ptr @Transfer.read$(" in ir and "call i64 @Transfer.finishRead$(" in ir
+                assert "call ptr @Transfer.read$(" in ir and "call i32 @Transfer.finishRead$(" in ir
             else:
                 suffix = ".TextEncoding" if kind == "utf16" else ""
                 assert f"call ptr @Files.readText$.string{suffix}(" in ir and "call void @drop.IoError(" in ir

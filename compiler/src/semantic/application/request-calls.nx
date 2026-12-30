@@ -15,6 +15,7 @@ class RequestCalls {
   scalar(kind: string): boolean {
     if (kind == "string") { return true; }
     if (kind == "int") { return true; }
+    if (kind == "i64") { return true; }
     if (kind == "boolean") { return true; }
     if (kind == "double") { return true; }
     return false;
@@ -103,7 +104,8 @@ class RequestCalls {
   }
 
   integer(kind: string): boolean {
-    if (kind == "i32") { return true; }
+    if (kind == "int") { return true; }
+    if (kind == "i64") { return true; }
     if (kind == "u32") { return true; }
     if (kind == "u64") { return true; }
     return false;
@@ -115,7 +117,9 @@ class RequestCalls {
     let name = g.wordAt(f, n);
     let kind = "";
     if (name == "int") { kind = "int"; }
-    if (name == "CInt") { kind = "i32"; }
+    if (name == "i32") { kind = "int"; }
+    if (name == "i64") { kind = "i64"; }
+    if (name == "CInt") { kind = "int"; }
     if (name == "CUInt") { kind = "u32"; }
     if (name == "CSize") { kind = "u64"; }
     if (kind == "") {

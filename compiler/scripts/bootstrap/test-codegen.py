@@ -32,7 +32,7 @@ def check_local_values(binary, tmp):
     runtime = ROOT / "runtime"
     rt = runtime / "naxus_rt.c"
     main.write_text("""class App { run() {
-      let low = -9223372036854775807 - 1;
+      let low: i64 = -9223372036854775807 - 1;
       console.log(low);
       console.log(u64(-1));
       console.log(0);
@@ -629,10 +629,12 @@ class App { run() {
     console.log(decimal(9));
     console.log(decimal(10));
     console.log(decimal(-3));
+    console.log(decimal(i64(-9223372036854775808)));
+    console.log(decimal(i64(9223372036854775807)));
     return 0.0;
   }
 }""")
-    ir = execute(binary, main, tmp, "half-up", 0, "1.23\n-1.24\n10\n0\n1.2\n1.5\n0\n9\n10\n-3\n", rt)
+    ir = execute(binary, main, tmp, "half-up", 0, "1.23\n-1.24\n10\n0\n1.2\n1.5\n0\n9\n10\n-3\n-9223372036854775808\n9223372036854775807\n", rt)
     assert "call ptr @nx.decimal.halfup" in ir and "call ptr @nx.decimal.integer" in ir
 
 
@@ -701,8 +703,8 @@ class App {
 }
 """)
     ir = execute(binary, main, tmp, "diamond", 42, "", ROOT / "runtime/naxus_rt.c")
-    assert ir.count("define internal i64 @Leaf.answer") == 1
-    assert ir.count("define internal i64 @Leaf.read") == 1
+    assert ir.count("define internal i32 @Leaf.answer") == 1
+    assert ir.count("define internal i32 @Leaf.read") == 1
     assert ir.count("define internal double @Leaf.read") == 1
     second = tmp / "right.nx"
     second.write_text(second.read_text().replace("double(this.leaf.answer())", "this.leaf.read(true)"))
@@ -735,8 +737,8 @@ class App {
     rt = ROOT / "runtime/naxus_rt.c"
     ir = execute(binary, main, tmp, "reused", 21, "", rt)
     for name in ("Left", "Right", "Last"):
-        assert ir.count(f"define internal i64 @{name}.value") == 1
-        assert f"call i64 @{name}.value" in ir
+        assert ir.count(f"define internal i32 @{name}.value") == 1
+        assert f"call i32 @{name}.value" in ir
     main.write_text(program.replace("this.right.value(2)", "this.right.value(true)"))
     run(STAGE0, "check", main, status=1)
     assert "引数 `n`" in run(binary, "check", main, ROOT / "packages", status=1)
@@ -744,15 +746,15 @@ class App {
     right = tmp / "right.nx"
     right.write_text(body.replace("NAME", "Right").replace("+ 2", "+ 4"))
     changed = execute(binary, main, tmp, "changed", 25, "", rt)
-    assert changed.count("freeze i64 2 ") == 2
-    assert changed.count("freeze i64 4 ") == 1
+    assert changed.count("freeze i32 2 ") == 2
+    assert changed.count("freeze i32 4 ") == 1
     right.write_text(body.replace("NAME", "Right").replace("+ 2", "+ 0x04"))
     radix = execute(binary, main, tmp, "radix", 25, "", rt)
     # ADR 0048 normalizes both spellings before a method binding is emitted.
     assert radix == changed
     right.write_text(body.replace("NAME", "Right").replace("+ 2", "+ 2 + 2"))
     multiple = execute(binary, main, tmp, "multiple", 25, "", rt)
-    assert "freeze i64" not in multiple
+    assert "freeze i32" not in multiple
     right.write_text("class Right {}")
     run(binary, "check", main, ROOT / "packages", status=1)
     right.write_text(body.replace("NAME", "Right").replace("add(n)", "add(true)"))

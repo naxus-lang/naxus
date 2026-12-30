@@ -12,13 +12,23 @@ class ScreenPaths {
     return false;
   }
 
-  integer(value: string): boolean {
+  integer(value: string, wide: boolean): boolean {
     let start = 0;
     let limit = "9223372036854775807";
     if (value.startsWith("-")) { start = 1; limit = "9223372036854775808"; }
+    if (wide == false) {
+      limit = "2147483647";
+      if (start == 1) { limit = "2147483648"; }
+    }
     let length = value.length() - start;
     if (length < 1) { return false; }
     if (length > 19) { return false; }
+    for (let k = start; k + 1 < value.length(); k = k + 1) {
+      if (k == start) {
+        if (value.codePointAt(k) == 48) { start = start + 1; length = length - 1; }
+      }
+    }
+    if (length > limit.length()) { return false; }
     let cmp = 0;
     for (let i = 0; i < length; i = i + 1) {
       let c = value.codePointAt(start + i);
@@ -26,7 +36,7 @@ class ScreenPaths {
       if (c > 57) { return false; }
       if (cmp == 0) { cmp = c - limit.codePointAt(i); }
     }
-    if (length == 19) { if (cmp > 0) { return false; } }
+    if (length == limit.length()) { if (cmp > 0) { return false; } }
     return true;
   }
 
@@ -102,8 +112,10 @@ class ScreenPaths {
           }
         }
         let part = path.substring(pos, next);
-        if (key.startsWith(":i")) {
-          if (this.integer(part) == false) { return false; }
+        let numeric = key.startsWith(":i");
+        if (key.startsWith(":l")) { numeric = true; }
+        if (numeric) {
+          if (this.integer(part, key.startsWith(":l")) == false) { return false; }
         } else {
           if (key.startsWith(":s")) {
             if (this.segment(part) == false) { return false; }

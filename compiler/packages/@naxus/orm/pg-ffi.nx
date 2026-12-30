@@ -59,7 +59,7 @@ extern "C" function PQparameterStatus(c: NativeHandle<Conn>, key: CStr): CStr?;
 extern "C" function PQescapeIdentifier(c: NativeHandle<Conn>, s: CBytes, len: CSize): NativeHandle<Quoted>?;
 extern "C" function PQfreemem(p: NativeHandle<Quoted>): void;
 
-extern "C" function naxus_parse_int(s: CBytes, len: int, out: MutRef<int>): CInt;
+extern "C" function naxus_parse_int(s: CBytes, len: i64, out: MutRef<i64>): CInt;
 extern "C" function naxus_parse_double(s: CStr, out: MutRef<double>): CInt;
 extern function naxus_json_quote(s: string): string;
 

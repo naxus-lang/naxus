@@ -67,7 +67,7 @@ def cross(sdk, old, root, limit, source):
     store = registry(root / "current")
     target = publish(sdk, lib, store)
     assert target.with_suffix(".nxi.o").exists() != source
-    assert target.read_text().startswith("// Naxus public definitions nxi-2\n")
+    assert target.read_text().startswith("// Naxus public definitions nxi-3\n")
     project = root / "app"
     client(project, "1")
     run(sdk, project, "install", "--registry", store)
@@ -75,12 +75,15 @@ def cross(sdk, old, root, limit, source):
     if old:
         other = root / "old"
         client(other, "1")
-        run(old, other, "install", "--registry", store, error="public definition mismatch")
+        versions = (old / "runtime/naxus_native_abi.txt").read_text().splitlines()
+        assert "nxi-1" in versions or "nxi-2" in versions
+        diagnostic = message if "nxi-1" in versions else "incompatible distribution format"
+        run(old, other, "install", "--registry", store, error=diagnostic)
         assert not (other / "naxus.lock").exists()
-        run(old, project, "check", error="public definition mismatch")
+        run(old, project, "check", error=diagnostic)
         previous = registry(root / "previous")
         legacy = author(root / "legacy", limit, source=source)
-        prior = publish(old, legacy, previous, legacy=True)
+        prior = publish(old, legacy, previous, legacy="nxi-1" in versions)
         assert prior.with_suffix(".nxi.o").exists() != source
         run(old, other, "install", "--registry", previous)
         accepted(old, other, limit)
@@ -98,7 +101,7 @@ def cross(sdk, old, root, limit, source):
         before = snapshot(legacy / "out")
         run(sdk, legacy, *approve(legacy, restored))
         assert before == snapshot(legacy / "out")
-        assert (restored / "tickets/1.0.0/tickets.nxi").read_text().startswith("// Naxus public definitions nxi-2")
+        assert (restored / "tickets/1.0.0/tickets.nxi").read_text().startswith("// Naxus public definitions nxi-3")
         author(legacy, limit, "1.0.1", source)
         publish(sdk, legacy, restored, "1.0.1")
         run(sdk, other, "update", "--registry", restored)
@@ -122,18 +125,24 @@ def failures(sdk, root, limit):
     obj = target.with_suffix(".nxi.o")
     record = target.with_suffix(".nxi.inputs")
     body, inputs = target.read_text(), record.read_text()
-    assert "naxus-native-v3 " in inputs and "nxi-2 naxus-abi-1" in inputs
+    assert "naxus-native-v4 " in inputs and "nxi-3 naxus-abi-2" in inputs
     assert "make(): int; // " + ("@Available(Api)" if limit else all_kinds) in body
     # A valid old receipt for the old object hash cannot be accepted as a
     # dependency-free, unrestricted unit. Vary the two headers independently.
-    first = inputs.splitlines()[0].replace("interface-v2", "interface-v1")
+    first = inputs.splitlines()[0].replace("interface-v3", "interface-v1")
     v1 = first + "\nnaxus-native-v1 arm64-apple-macos " + sha256(obj.read_bytes()).hexdigest() + "\n"
-    v2 = inputs.replace("interface-v2", "interface-v1").replace("native-v3", "native-v2").replace("nxi-2", "nxi-1")
+    v2 = inputs.replace("interface-v3", "interface-v1").replace("native-v4", "native-v2").replace("nxi-3", "nxi-1")
+    previous = (inputs.replace("interface-v3", "interface-v2").replace("native-v4", "native-v3")
+                .replace("nxi-3", "nxi-2").replace("naxus-abi-2", "naxus-abi-1"))
     mutations = [
-        (record, v1), (record, v2), (record, inputs.replace("native-v3", "native-v1")),
-        (record, inputs.replace("native-v3", "native-v2")), (record, inputs.replace("nxi-2", "nxi-1")),
-        (record, inputs.replace("interface-v2", "interface-v1")),
-        (target, body.replace(" nxi-2", "")), (target, body.replace(" nxi-2", " nxi-1")),
+        (record, previous), (record, inputs.replace("naxus-abi-2", "naxus-abi-1")),
+        (record, inputs.replace("native-v4", "native-v3")), (record, inputs.replace("nxi-3", "nxi-2")),
+        (record, inputs.replace("interface-v3", "interface-v2")),
+        (target, body.replace(" nxi-3", " nxi-2")),
+        (record, v1), (record, v2), (record, inputs.replace("native-v4", "native-v1")),
+        (record, inputs.replace("native-v4", "native-v2")), (record, inputs.replace("nxi-3", "nxi-1")),
+        (record, inputs.replace("interface-v3", "interface-v1")),
+        (target, body.replace(" nxi-3", "")), (target, body.replace(" nxi-3", " nxi-1")),
         (target, body.splitlines(keepends=True)[0]),  # A header alone never means an empty module.
         (obj, good.with_suffix(".nxi.o").read_bytes()),
         *[(path, None) for path in (record, obj, target)],
@@ -201,7 +210,7 @@ def exercise(sdk, old=None):
         write(lib / "src/main.nx", "import { Module } from '@naxus/app'; @Module({ exports: [] }) class Library {}\n")
         store = registry(root / "empty-registry")
         target = publish(sdk, lib, store)
-        assert target.read_text() == "// Naxus public definitions nxi-2\n// exports none\n"
+        assert target.read_text() == "// Naxus public definitions nxi-3\n// exports none\n"
         project = root / "empty-client"
         client(project, "1", "class App { run() { return 0.0; } }\n")
         run(sdk, project, "install", "--registry", store)

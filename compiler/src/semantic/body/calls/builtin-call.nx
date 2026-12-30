@@ -24,7 +24,7 @@ object BuiltinCall {
     if (name == "CInt") { return this.unary(args, nodes, syntax); }
     if (name == "CUInt") { return this.unary(args, nodes, syntax); }
     if (name == "CSize") { return this.unary(args, nodes, syntax); }
-    if (name == "i64") { name = "int"; }
+    name = syntax.canonical(name);
     this.name = name;
     if (name == "nx_process_count") {
       if (table.native(members, name, "int") == false) { return syntax.fail(nodes, index, "invalid process count signature"); }
@@ -91,14 +91,13 @@ object BuiltinCall {
     if (name == "nx_process_count") { return operators.emit(out, "int", "argc", -1, -1); }
     let kind = out[a].typeName;
     let target = "";
-    if (name == "CInt") { target = "i32"; }
+    if (name == "CInt") { target = "int"; }
     if (name == "CUInt") { target = "u32"; }
     if (name == "CSize") { target = "u64"; }
     if (target != "") {
       if (table.bits(kind) == 0) { return syntax.fail(nodes, index, "expected integer for C conversion"); }
       operators.emit(out, "void", "c:range:" + target, a, -1);
-      if (kind == target) { return a; }
-      return operators.emit(out, target, "cast", a, -1);
+      return operators.cast(table, target, a, out);
     }
     if (name == "cCopyOwned") {
       if (kind.startsWith("C:handle:") == false) { return syntax.fail(nodes, index, "expected C handle"); }
@@ -136,19 +135,21 @@ object BuiltinCall {
     }
     if (name == "decimal") {
       if (kind == "int") { return operators.emit(out, "decimal", "dec:int", a, -1); }
+      if (kind == "i64") { return operators.emit(out, "decimal", "dec:int", a, -1); }
       if (kind == "string") { return operators.emit(out, "decimal", "dec:parse", a, -1); }
-      return syntax.fail(nodes, index, "expected int or string");
+      return syntax.fail(nodes, index, "expected int, i64 or string");
     }
     if (name == "addressOf") {
       if (kind.startsWith("MutRef:Array:u8:")) { return operators.emit(out, "Pointer:u8", "load", a, -1); }
+      if (kind.startsWith("MutRef:Array:i64:")) { return operators.emit(out, "Pointer:i64", "load", a, -1); }
       if (kind.startsWith("MutRef:Array:int:") == false) { return syntax.fail(nodes, index, "expected mutable array"); }
       return operators.emit(out, "Pointer:int", "load", a, -1);
     }
     if (name == "ptrAdd") {
-      if (kind != "Pointer:int") { return syntax.fail(nodes, index, "expected pointer"); }
+      if (kind != "Pointer:int") { if (kind != "Pointer:i64") { return syntax.fail(nodes, index, "expected pointer"); } }
       if (operators.requireType(b, "int", nodes, syntax, out) == false) { return -1; }
       if (out[b].typeName != "int") { return syntax.fail(nodes, index, "expected int"); }
-      return operators.emit(out, "Pointer:int", "ptradd", a, b);
+      return operators.emit(out, kind, "ptradd", a, b);
     }
     if (table.bits(name) > 0) {
       if (operators.pending(a)) {

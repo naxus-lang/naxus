@@ -3,7 +3,7 @@ import { Subscription } from './subscription.nx';
 // Callback handles stay with the host. Tokens, unlike array positions,
 // stay ordered across a detach during a synchronous notification.
 class Subscriptions {
-  add(entries: List<Subscription>, owner: int, token: int): int {
+  add(entries: List<Subscription>, owner: int, token: i64): int {
     entries.add(new Subscription { owner: owner, token: token });
     return entries.length() - 1;
   }
@@ -21,7 +21,7 @@ class Subscriptions {
     return count;
   }
 
-  next(entries: List<Subscription>, after: int, limit: int): int {
+  next(entries: List<Subscription>, after: i64, limit: i64): int {
     let low = 0;
     let high = entries.length();
     for (; low < high;) {

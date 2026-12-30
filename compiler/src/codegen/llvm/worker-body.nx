@@ -32,6 +32,7 @@ class WorkerBody {
         value = operands[end.right];
         if (ty != "i64") {
           let pack = "zext " + ty + " " + value + " to i64 ";
+          if (end.typeName == "int") { pack = "sext i32 " + value + " to i64 "; }
           if (ty == "ptr") { pack = "ptrtoint ptr " + value + " to i64 "; }
           if (ty == "double") { pack = "bitcast double " + value + " to i64 "; }
           if (ty == "float") {

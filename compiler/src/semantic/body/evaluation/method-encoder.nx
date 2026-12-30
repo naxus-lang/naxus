@@ -23,7 +23,7 @@ class MethodEncoder {
       if (length == 1) { return false; }
       if (length != 2) { return true; }
       let tens = source.codePointAt(token.start) - 48;
-      return tens * 10 + source.codePointAt(token.start + 1) - 48 >= 64;
+      return tens * 10 + source.codePointAt(token.start + 1) - 48 >= 32;
     }
     // Both sides are int. These operations cannot fail type checking.
     let tag = graph.tokenAt(file, node.token).kind;
@@ -148,7 +148,7 @@ class MethodEncoder {
         // Stage any potentially overflowing magnitude through the shared reader.
         if (whole) {
           let literal = graph.tokenAt(item.file, node.token);
-          if (literal.end - literal.start > 17) { op = 5; }
+          if (literal.end - literal.start > 9) { op = 5; }
         }
       }
       // The two AST children share the current base even after a let.

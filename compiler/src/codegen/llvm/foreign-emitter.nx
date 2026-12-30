@@ -52,7 +52,7 @@ class ForeignEmitter {
   range(op: string, source: string, ty: string, arg: string, id: string): string {
     let signed = false;
     if (source == "int") { signed = true; }
-    if (source == "i32") { signed = true; }
+    if (source == "i64") { signed = true; }
     let setup = "";
     let value = arg;
     if (ty != "i64") {
@@ -62,7 +62,7 @@ class ForeignEmitter {
       setup = value + " = " + extend + " " + ty + " " + arg + " to i64 ";
     }
     let test = "ule i64 " + value + ", 4294967295 ";
-    if (op == "c:range:i32") {
+    if (op == "c:range:int") {
       test = "ule i64 " + value + ", 2147483647 ";
       if (signed) {
         setup = setup + "%shift" + id + " = add i64 " + value + ", 2147483648 ";
@@ -119,10 +119,10 @@ class ForeignEmitter {
       return setup + "%valid" + id + " = call i1 @ffi.text(ptr " + name + ", i64 %size" + id + ") " + this.guard(id, "9");
     }
     if (v.op == "c:byte") {
-      return "%byte" + id + " = getelementptr i8, ptr " + arg + ", i64 " + operands[v.right] + " " + name + " = load i8, ptr %byte" + id + " ";
+      return "%byte" + id + " = getelementptr i8, ptr " + arg + ", i32 " + operands[v.right] + " " + name + " = load i8, ptr %byte" + id + " ";
     }
     if (v.op == "c:retain") { return this.copy(name, id, arg, ""); }
-    if (v.op == "c:bytes") { return this.copy(name, id, arg, operands[v.right]); }
+    if (v.op == "c:bytes") { return this.format.widen("%length." + id, operands[v.right]) + this.copy(name, id, arg, "%length." + id); }
     if (v.op == "c:copy") {
       let length = "%n" + id + " = call i64 @strlen(ptr " + arg + ") ";
       return length + this.copy(name, id, arg, "%n" + id);

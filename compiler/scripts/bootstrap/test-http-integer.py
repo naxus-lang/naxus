@@ -55,7 +55,7 @@ def cases():
         token = row["token"]
         current, future = row["int_now"], row["int_after_i32"]
         safe = row["http_safe"] == "yes"
-        # Keep the two contracts separate until the default width changes.
+        # Keep the old and new accept sets comparable against the same tokens.
         accepted = current not in failed and safe
         after = future not in failed and safe
         if after:
@@ -64,6 +64,7 @@ def cases():
             assert future == "range"
         if token in ("2147483648", "-2147483649"):
             assert accepted and not after
+        current, accepted = future, after
         raw = '{"version":' + token + '}'
         special = {'"5"': "string", "null": "object"}
         malformed = current == "syntax" and token not in special

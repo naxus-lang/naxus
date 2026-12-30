@@ -10,4 +10,5 @@ typedef struct WireField {
     size_t count;
     const struct WireField *child;
 } WireField;
-enum { NX_TEXT, NX_INT, NX_DOUBLE, NX_BOOL, NX_STRINGS, NX_MAP, NX_RECORD, NX_ROWS, NX_NULLABLE_TEXT };
+enum { NX_TEXT, NX_INT, NX_DOUBLE, NX_BOOL, NX_STRINGS, NX_MAP, NX_RECORD, NX_ROWS, NX_NULLABLE_TEXT,
+       NX_WIDE = 16, NX_I64 = NX_INT | NX_WIDE };

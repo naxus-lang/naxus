@@ -164,8 +164,14 @@ class App {
             app(target, 'one', 'two')
             code = build(target, '1\n1\n12\n2\n3')
             if target == 'js':
-                assert len(re.findall(r'^let \w+ = 0n;', code, re.M)) == 1, code
-                assert len(re.findall(r'^let \w+ = 0;', code, re.M)) == 2, code
+                # Both int and double start at Number zero. Identify the
+                # shared counter and the two independent counters by their writes.
+                fields = re.findall(r'^let (\w+) = 0;', code, re.M)
+                assert len(fields) == len(set(fields)) == 3, code
+                ints = re.findall(r'^const (\w+)=\(\(\w+ \+ 1\) \| 0\);\n(\w+)=\1;', code, re.M)
+                floats = re.findall(r"^const (\w+)=Number\(\w+ \+ Number\('1\.0'\)\);\n(\w+)=\1;", code, re.M)
+                assert len(ints) == 1 and len(floats) == 2, code
+                assert {slot for _, slot in ints + floats} == set(fields), code
     # The first failing branch should reflect the actual import order.
     module('shared', native)
     reject('NX2604', 'app -> two -> shared', 'two/src/item.nx')

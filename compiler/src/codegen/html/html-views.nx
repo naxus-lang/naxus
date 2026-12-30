@@ -91,6 +91,7 @@ class HtmlViews {
 
         let expr = "";
         if (u.typeName == "int") { expr = "this.html.decimal(" + name + ")"; }
+        if (u.typeName == "i64") { expr = "this.html.wideDecimal(" + name + ")"; }
         if (u.typeName == "string") {
           let attribute = "true";
           if (op == "text") { attribute = "false"; }

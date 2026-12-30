@@ -58,7 +58,7 @@ def verify(sdk, work):
         (controller, 'strlen("hi")', 'unknown("hi")', 'unsupported provider statement'),
         (controller, 'this.store.valid(true,', 'this.store.valid(1,', 'unsupported provider statement'),
         (controller, 'this.store.identity(req.body)', 'this.store.identity(req)', 'unsupported provider statement'),
-        (store, 'CInt(2147483648)', 'CInt("bad")', 'expected integer'),
+        (store, 'CInt(i64(2147483648))', 'CInt("bad")', 'expected integer'),
         (store, 'return value * 2;', 'return missing;', 'missing'),
     ]
     for file, before, after, message in cases:

@@ -232,7 +232,7 @@ def distribution(files):
     assert verify.index("this.format.check(") < verify.index("this.native.check(") < verify.index("this.remember("), "order"
     assert "this.format.header()" in files["public-definition"] and "this.format.header()" in files["native-interface"], "header"
     assert 'this.format.version()' in files["native-requirements"], "format requirement"
-    assert not re.search(r"naxus-native-v[12]|nxi-1|naxus-source-interface-v1", "\n".join(files.values())), "old format"
+    assert not re.search(r"naxus-native-v[123]|nxi-[12]|naxus-source-interface-v[12]|naxus-abi-1", "\n".join(files.values())), "old format"
     assert "if (start < 0) { return -1; }" in files["availability-text"], "origin omitted"
     assert "if (note < 0) { return -1; }" in files["native-interface"], "member omitted"
     assert "if (combined != mask) { return -1; }" in files["native-interface"], "inferred fallback"
@@ -254,20 +254,21 @@ for file, needle, reason in [
     ("package-store", "this.native.check(", "native"),
     ("public-definition", "this.format.header()", "header"),
     ("native-requirements", "this.format.version()", "format requirement"),
-    ("native-requirements", "naxus-native-v3", "old format"),
+    ("native-requirements", "naxus-native-v4", "old format"),
     ("availability-text", "if (start < 0) { return -1; }", "origin omitted"),
     ("native-interface", "if (note < 0) { return -1; }", "member omitted"),
     ("native-interface", "if (combined != mask) { return -1; }", "inferred fallback"),
 ]:
     assert needle in wire[file], needle
-    replacement = "naxus-native-v1" if reason == "old format" else ""
-    try:
-        distribution({**wire, file: wire[file].replace(needle, replacement)})
-    except AssertionError as error:
-        assert str(error) == reason, (reason, error)
-        print("rejected distribution mutation", reason)
-    else:
-        raise AssertionError("surviving distribution mutation " + reason)
+    previous = ("naxus-native-v1", "naxus-native-v2", "naxus-native-v3")
+    for replacement in previous if reason == "old format" else ("",):
+        try:
+            distribution({**wire, file: wire[file].replace(needle, replacement)})
+        except AssertionError as error:
+            assert str(error) == reason, (reason, error)
+            print("rejected distribution mutation", reason)
+        else:
+            raise AssertionError("surviving distribution mutation " + reason)
 
 # A text codec is selected from a checked call. Only its SDK record can
 # name the concrete conversion library, including in source-only SDKs.

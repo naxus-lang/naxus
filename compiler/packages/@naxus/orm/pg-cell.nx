@@ -1,6 +1,6 @@
 struct PgCell {
   text: string;
-  integer: int;
+  integer: i64;
   flag: boolean;
   number: double;
   missing: boolean;

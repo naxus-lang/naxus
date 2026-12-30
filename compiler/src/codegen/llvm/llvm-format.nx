@@ -8,6 +8,23 @@ class LlvmFormat {
 
   id(index: int): string { return this.numbers.decimal(index); }
 
+  // The host and LP64 runtime use 64-bit status and index slots. Keep the
+  // language value i32 on both sides of a runtime call.
+  nativeType(kind: string, rows: List<string>): string {
+    if (kind == "int") { return "i64"; }
+    return this.typeName(kind, rows);
+  }
+
+  widen(slot: string, value: string): string {
+    return slot + " = sext i32 " + value + " to i64 ";
+  }
+
+  narrow(name: string, instruction: string): string {
+    return name + ".wide = " + instruction + name + " = trunc i64 " + name + ".wide to i32 ";
+  }
+
+  storageCode(name: string): string { return this.storage.scalar(name); }
+
   storageType(code: string): string {
     if (code == "i") { return "i64"; }
     if (this.storage.indirect(code)) { return "ptr"; }
@@ -50,12 +67,14 @@ class LlvmFormat {
 
   row(rows: List<string>, name: string, size: int): string {
     if (name == "int") { return ""; }
+    if (name == "i64") { return ""; }
     if (name == "double") { return ""; }
     if (name == "boolean") { return ""; }
     for (let i = 0; i < rows.length(); i = i + 1) {
       if (rows[i] == name) { return ""; }
     }
     rows.add(name);
+    if (name == "ReactiveError") { return "%row.ReactiveError = type { i32 } "; }
     return "%row." + name + " = type [" + this.id(size) + " x i64] ";
   }
 

@@ -186,12 +186,9 @@ object JsonCall {
         if (member.typeName == "string") { owns = true; }
         else {
           if (member.typeName != "double") {
-            // i64 and int share the wide representation until the int migration.
-            let method = "readI64";
-            if (member.typeName == "i32") { method = "readI32"; }
-            else { if (member.typeName != "int") { return syntax.fail(nodes, index, "unsupported JSON field"); } }
+            if (member.typeName != "int") { if (member.typeName != "i64") { return syntax.fail(nodes, index, "unsupported JSON field"); } }
             if (binding < 0) { return syntax.fail(nodes, index, "missing JSON integer reader"); }
-            let symbol = members[binding].name + "." + method + "$.string.int.int";
+            let symbol = members[binding].name + ".readSigned$.string.int.int.boolean";
             reader = ops.emit(out, members[binding].typeName, "json reader:" + symbol, -1, -1);
           }
         }

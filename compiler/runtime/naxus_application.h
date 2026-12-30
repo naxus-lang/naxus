@@ -67,6 +67,7 @@ Word nx_app_query_valid(Context *, Word);
 Word nx_app_query_count(Context *, Word, Word);
 Word nx_app_query_at(Context *, Word, Word, Word);
 Word nx_app_query_int(Context *, Word, Word);
+Word nx_app_query_status(Context *, Word, Word);
 Word nx_app_at(Context *, Word, Word);
 Word nx_app_length(Context *, Word);
 Word nx_app_invoke(const Request *, Response *);

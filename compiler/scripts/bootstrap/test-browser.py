@@ -138,10 +138,12 @@ def verify(sdk, chrome, work, server):
     }''')
     (work / 'main.nx').write_text('''import { Browser } from "@naxus/browser/browser";
     import { Counter } from "./counter.nx";
+    import { SessionStorage } from "@naxus/browser/session-storage";
     class App {
-      constructor(private browser: Browser, private counter: Counter) {}
-      increment(): void { this.browser.setInt("total", 9007199254740992 + this.counter.next()); }
+      constructor(private browser: Browser, private counter: Counter, private storage: SessionStorage) {}
+      increment(): void { this.browser.setI64("total", i64(9007199254740992) + i64(this.counter.next())); }
       run() {
+        this.storage.write("counter", "active", 2592000000);
         this.browser.onClick("clear", this.increment);
         this.browser.onClick("clear", this.increment);
         return 0.0;
@@ -150,6 +152,8 @@ def verify(sdk, chrome, work, server):
     cli(sdk, work, 'build')
     run(chrome, server, work, 'debug', 'shared state', action='''
 if (total.textContent !== "") throw new Error("premature callback");
+const saved = JSON.parse(sessionStorage.getItem("counter"));
+if (saved.value !== "active" || saved.until - Date.now() <= 2147483647) throw new Error("session lifetime");
 for (let i = 1n; i <= 5n; i++) {
   document.getElementById("clear").click();
   if (total.textContent !== String(9007199254740992n + i)) throw new Error(total.textContent);

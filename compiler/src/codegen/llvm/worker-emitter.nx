@@ -14,7 +14,7 @@ class WorkerEmitter {
     ir = ir + this.failures();
     ir = ir + "define internal void @release.worker(ptr %slot, ptr %drop) { %value = load ptr, ptr %slot %absent = icmp eq ptr %value, null br i1 %absent, label %end, label %release release: call void %drop(ptr %value) br label %end end: ret void } ";
     if (batch) {
-      ir = ir + "define internal i32 @append.worker(ptr %list, i64 %value) { %slot = alloca i64 store i64 %value, ptr %slot %ok = call i32 @naxus_list_value_push(ptr %list, ptr %slot, i64 8, i64 8) ret i32 %ok } ";
+      ir = ir + "define internal i32 @append.worker(ptr %list, i64 %value) { %slot = alloca i32 %item = trunc i64 %value to i32 store i32 %item, ptr %slot %ok = call i32 @naxus_list_value_push(ptr %list, ptr %slot, i64 4, i64 4) ret i32 %ok } ";
     }
     return ir;
   }
@@ -84,7 +84,7 @@ class WorkerEmitter {
     }
     let init = "";
     if (op == "threads:scope") { init = "call ptr @naxus_threads_scope() "; }
-    if (op == "threads:channel") { init = "call ptr @naxus_threads_channel(i64 " + a + ") "; }
+    if (op == "threads:channel") { assign = this.format.widen("%capacity." + id, a) + assign; init = "call ptr @naxus_threads_channel(i64 %capacity." + id + ") "; }
     if (op == "threads:pool") {
       // An implicit pool has the initial list as its right operand. Keep
       // two workers for short ranges; explicit limits always pass through.
@@ -94,6 +94,9 @@ class WorkerEmitter {
         let small = "%short" + id + " = icmp ult i64 %batchSize" + id + ", 2048 ";
         limit = "%workers" + id;
         assign = size + small + limit + " = select i1 %short" + id + ", i64 2, i64 0 " + assign;
+      } else {
+        limit = "%workers" + id;
+        assign = this.format.widen(limit, a) + assign;
       }
       init = "call ptr @naxus_threads_pool(i64 " + limit + ") ";
     }
@@ -109,11 +112,15 @@ class WorkerEmitter {
     if (op == "threads:close") { return "call void @naxus_threads_close(ptr " + a + ") "; }
     if (op == "threads:transfer") {
       let input = "i32 0, i64 0";
-      if (v.right >= 0) { input = "i32 1, i64 " + operands[v.right]; }
-      return assign + "call i64 @naxus_threads_transfer(ptr " + a + ", " + input + ", ptr %thread.state) " + this.check(id);
+      let setup = "";
+      if (v.right >= 0) {
+        setup = this.format.widen("%send." + id, operands[v.right]);
+        input = "i32 1, i64 %send." + id;
+      }
+      return setup + this.format.narrow(name, "call i64 @naxus_threads_transfer(ptr " + a + ", " + input + ", ptr %thread.state) ") + this.check(id);
     }
     if (op == "threads:lock") {
-      return assign + "call i64 @naxus_threads_lock(ptr " + a + ", ptr @worker" + this.format.id(v.right) + ", ptr null, ptr %thread.state) " + this.check(id);
+      return this.format.narrow(name, "call i64 @naxus_threads_lock(ptr " + a + ", ptr @worker" + this.format.id(v.right) + ", ptr null, ptr %thread.state) ") + this.check(id);
     }
     if (op == "threads:spawn") {
       let start = values[v.right].left;
@@ -166,6 +173,8 @@ class WorkerEmitter {
       if (v.right >= 0) { output = operands[v.right]; }
       let source = "null";
       if (mode == "4") {
+        // Mode 4 must keep reading old bootstrap SDK lists at an 8-byte stride.
+        mode = "6";
         source = "%input" + id;
         length = length + source + " = call ptr @naxus_list_ptr_get(ptr " + list + ", i64 0) ";
       }
@@ -178,6 +187,7 @@ class WorkerEmitter {
       }
       let args = setup + "store ptr @worker" + this.format.id(v.left) + ", ptr %fn" + id + " store ptr " + list + ", ptr %list" + id + " ";
       let call = "call i64 @naxus_threads_batch(ptr " + operands[desc.right] + ", i32 " + mode + ", i64 %count" + id + ", ptr %fn" + id + ", ptr %list" + id + ", ptr %thread.state, ptr @discard.worker, ptr " + output + ", ptr @append.worker, ptr " + source + ") ";
+      if (v.typeName == "int") { return length + args + this.format.narrow(name, call) + this.check(id); }
       return length + args + assign + call + this.check(id);
     }
     return "";

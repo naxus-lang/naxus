@@ -1,7 +1,7 @@
 arm64-apple-macos
 darwin-macos11
-nxi-2
-naxus-abi-1
+nxi-3
+naxus-abi-2
 core-1
 list-1
 map-1

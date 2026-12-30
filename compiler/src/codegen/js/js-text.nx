@@ -35,7 +35,7 @@ object JsText {
     }
     if (op == "text:code_point_at") {
       this.offset = 1;
-      return "BigInt(" + a + ".codePointAt(scalarOffset(" + a + ", " + b + ")) ?? -1)";
+      return "(" + a + ".codePointAt(scalarOffset(" + a + ", " + b + ")) ?? -1)";
     }
     if (op == "text:substring") {
       this.offset = 1;

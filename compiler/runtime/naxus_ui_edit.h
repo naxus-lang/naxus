@@ -69,12 +69,12 @@ static NaxusString nxEventText(NSString *value, UInt8 *bytes, CFIndex capacity) 
 // Private Native row ABI. The pane and change rows are borrowed only until
 // the next mutating call. Each change owns one contiguous UTF-8 splice.
 typedef struct {
-  int64_t anchor, cursor, length, mark, marked, past;
+  int32_t anchor, cursor, length, mark, marked, past;
   double scroll;
 } NXSelectionRow;
 typedef struct {
   NaxusString *payload;
-  int64_t split, deleted, inserted, start, anchor, cursor;
+  int32_t split, deleted, inserted, start, anchor, cursor;
   double scroll;
 } NXChangeRow;
 

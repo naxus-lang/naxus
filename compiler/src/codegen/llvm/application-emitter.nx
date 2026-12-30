@@ -59,7 +59,12 @@ class ApplicationEmitter {
       if (kind == "double") { return "%d" + id + " = bitcast i64 " + a + " to double call void @naxus_console_log(double %d" + id + ") "; }
       return "call void @naxus_console_log_int(i64 " + a + ") ";
     }
-    if (op == "add") { return dest + "add i64 " + a + ", " + b + " "; }
+    if (op == "add") {
+      let sum = "add i64 " + a + ", " + b + " ";
+      if (v.typeName == "i64") { return dest + sum; }
+      let narrow = "%sum" + id + " = " + sum + "%word" + id + " = trunc i64 %sum" + id + " to i32 ";
+      return narrow + dest + "sext i32 %word" + id + " to i64 ";
+    }
     if (op == "not") { return dest + "xor i64 " + a + ", 1 "; }
     if (op.startsWith("cmp:")) {
       let code = op.substring(4, op.length());

@@ -216,10 +216,10 @@ def exercise(cli, work, env, page, client):
     print('failed build, reload and rebinding passed', flush=True)
 
     source = """class Search {
-  sum(query: string): int {
-    let total = 0;
+  sum(query: string): i64 {
+    let total: i64 = 0;
     if ("東京".contains(query)) {
-      let points = 9223372036854775807;
+      let points: i64 = 9223372036854775807;
       total = total + points;
     }
     if ("京都".contains(query)) {
@@ -242,7 +242,7 @@ def exercise(cli, work, env, page, client):
     for line, expected in [(6, '9223372036854775807'), (10, '1')]:
         client.pause('Search.sum', line)
         values = client.values()
-        assert (values['points']['scope'], values['points']['value']) == ('block', expected), values
+        assert (values['points']['scope'], values['points']['type'], values['points']['value']) == ('block', 'i64', expected), values
         call('continue')
     client.pause('Search.sum', 12)
     values = client.values()

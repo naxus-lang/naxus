@@ -247,11 +247,13 @@ class TemplateChecker {
     if (kind == "track") {
       if (ty == "string") { return true; }
       if (ty == "int") { return true; }
+      if (ty == "i64") { return true; }
       return t.fail(p.value, "expected string or int key, got " + ty);
     }
     if (kind == "text") {
       if (ty == "string") { return true; }
       if (ty == "int") { return true; }
+      if (ty == "i64") { return true; }
       if (ty == "boolean") { return true; }
       return t.fail(p.value, "cannot display " + ty + " as text");
     }

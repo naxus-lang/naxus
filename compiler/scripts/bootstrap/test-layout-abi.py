@@ -48,7 +48,7 @@ def program(work):
         body.extend(f'offsetOf<{row}>("{key}")' for key in fields)
     for kind in ('string', 'List<string>', 'List<Cell>', 'List<Mixed>',
                  'Map<string, int>', 'Map<string, string>', 'Slice<int>', 'Slice<u8>',
-                 'Array<u8, 0>', 'Array<u32, 3>', 'Array<int, 2>'):
+                 'Array<u8, 0>', 'Array<u32, 3>', 'Array<int, 2>', 'Array<i32, 2>', 'Array<i64, 2>', 'Slice<i64>'):
         body.extend([f'sizeOf<{kind}>()', f'alignOf<{kind}>()'])
     logs = '\n'.join(f'console.log({query});' for query in body)
     (work / 'main.nx').write_text('\n'.join(imports) + '\nclass App { run() {\n' + logs + '\nreturn 0.0; } }\n')
@@ -113,7 +113,7 @@ def test(work):
     run(work, CLI, 'compile', 'main.nx', '-o', work / 'main.ll')
     ir = run(work, 'opt', '-S', '-passes=verify', 'main.ll', '-o', '-')
     definitions = '\n'.join(line for line in ir.splitlines() if line.startswith('%row.') and ' = type ' in line)
-    assert '%row.Scalars = type { i8, i1, i32, i32, float, i64, i64, i64, double, ptr, ptr }' in definitions, definitions
+    assert '%row.Scalars = type { i8, i1, i32, i32, float, i32, i64, i64, double, ptr, ptr }' in definitions, definitions
     assert '%row.Mixed = type { i8, ptr, i8 }' in definitions, definitions
     assert '%row.Owner = type { i8, %row.Mixed, i8 }' in definitions, definitions
     assert '%row.Collection = type { i8, ptr, ptr, i8 }' in definitions, definitions
@@ -125,9 +125,9 @@ def test(work):
         end = start + 3 + len(fields)
         expected.extend(host[start:start+2] + host[start+3:end])
         start = end
-    # The self-hosted SDK currently uses int = i64. Pointers follow the host.
+    # The self-hosted SDK uses int = i32. Pointers follow the host.
     ptr = struct.calcsize('P')
-    expected.extend([ptr, ptr] * 6 + [16, 8] * 2 + [0, 1, 12, 4, 16, 8])
+    expected.extend([ptr, ptr] * 6 + [16, 8] * 2 + [0, 1, 12, 4, 8, 4, 8, 4, 16, 8, 16, 8])
     for mode, flags in [('debug', []), ('release', ['--release'])]:
         run(work, CLI, 'build', *flags)
         result = list(map(int, run(work, work / 'out' / mode / 'abi').split()))
@@ -142,7 +142,7 @@ def test(work):
     assert narrow == target and narrow != native, (narrow, target)
     for ty, error in [('Map<string, Missing>', 'unsupported map value'),
                       ('List<Missing>', 'invalid list element'),
-                      ('Array<i32, 3>', 'invalid array type')]:
+                      ('Array<string, 3>', 'invalid array type')]:
         for op in ('sizeOf', 'alignOf'):
             (work / 'main.nx').write_text(
                 f'class App {{ run() {{ console.log({op}<{ty}>()); return 0.0; }} }}\n')

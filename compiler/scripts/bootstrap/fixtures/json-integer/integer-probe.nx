@@ -14,11 +14,11 @@ class IntegerProbe {
   }
 
   read(text: string, start: int, end: int): void {
-    let current = this.numbers.readI64(text, start, end);
+    let current = this.numbers.readSigned(text, start, end, false);
     let narrow = this.numbers.readI32(text, start, end);
     let wide = this.numbers.readI64(text, start, end);
     if (current.ok) {
-      let n: int = current.value;
+      let n: int = int(current.value);
       if (i64(n) != current.value) { console.log("lost int"); }
     }
     if (narrow.ok) {

@@ -44,8 +44,9 @@ class JsonDecoder {
   }
 
   read(text: string, start: int, end: int, kind: string): JsonIntegerResult {
-    if (kind == "i32") { return this.integers.readI32(text, start, end); }
-    return this.integers.readI64(text, start, end);
+    let wide = false;
+    if (kind == "i64") { wide = true; }
+    return this.integers.readSigned(text, start, end, wide);
   }
 
   quotedEnd(text: string, pos: int): int {
@@ -106,7 +107,7 @@ class JsonDecoder {
           if (result.ok == false) { return ""; }
           let literal = new IntegerLiteral { text: "" };
           let width = "i64";
-          if (field.typeName == "i32") { width = "i32"; }
+          if (field.typeName == "int") { width = "i32"; }
           init = init + width + " " + literal.wideDecimal(result.value);
           pos = end;
         } else {
@@ -135,12 +136,15 @@ class JsonDecoder {
 
   // ASCII number tokens have one byte per Unicode scalar. Only the view
   // borrows the tree. The returned row owns its error string on either path.
-  integerField(n: string, reader: string, result: string): string {
+  integerField(n: string, reader: string, result: string, kind: string): string {
+    let wide = "false";
+    if (kind == "i64") { wide = "true"; }
     let ty = "%row." + result;
     let code = "%raw" + n + " = call ptr @naxus_json_number_token(ptr %f" + n + ") %digits" + n + " = call i64 @strlen(ptr %raw" + n + ") ";
     code = code + "store ptr %raw" + n + ", ptr %token store i64 %digits" + n + ", ptr %end ";
     code = code + "store " + ty + " zeroinitializer, ptr %result ";
-    code = code + "%number" + n + " = call " + ty + " @" + reader + "(ptr null, ptr %token, i64 0, i64 %digits" + n + ", ptr %result, ptr %failed) ";
+    code = code + "%fits" + n + " = icmp ule i64 %digits" + n + ", 2147483647 br i1 %fits" + n + ", label %parseInteger" + n + ", label %fail parseInteger" + n + ": %count" + n + " = trunc i64 %digits" + n + " to i32 ";
+    code = code + "%number" + n + " = call " + ty + " @" + reader + "(ptr null, ptr %token, i32 0, i32 %count" + n + ", i1 " + wide + ", ptr %result, ptr %failed) ";
     code = code + "call void @drop." + result + "(ptr %result) %threw" + n + " = load i1, ptr %failed br i1 %threw" + n + ", label %fail, label %check" + n + " check" + n + ": ";
     code = code + "%exact" + n + " = extractvalue " + ty + " %number" + n + ", 0 br i1 %exact" + n + ", label %convert" + n + ", label %fail convert" + n + ": ";
     return code + "%int" + n + " = extractvalue " + ty + " %number" + n + ", 1 ";
@@ -197,9 +201,9 @@ class JsonDecoder {
       if (field.left >= 0) {
         let reader = values[field.left];
         result = reader.typeName;
-        fields = fields + this.integerField(n, this.targets.symbol(reader.op), result);
+        fields = fields + this.integerField(n, this.targets.symbol(reader.op), result, field.typeName);
         value = "i64 %int" + n;
-        if (field.typeName == "i32") {
+        if (field.typeName == "int") {
           fields = fields + "%narrow" + n + " = trunc i64 %int" + n + " to i32 ";
           value = "i32 %narrow" + n;
         }
@@ -213,7 +217,7 @@ class JsonDecoder {
           initial = "ptr " + symbol + ".view";
         } else {
           if (field.typeName == "double") { initial = "double " + initial; }
-          else { initial = "i64 " + initial; }
+          else { initial = this.format.storageType(this.format.storageCode(field.typeName)) + " " + initial; }
         }
         fields = fields + "%given" + n + " = insertvalue " + ty + " " + current + ", " + value + ", " + n + " br label %selected" + n + " selected" + n + ": br label %merge" + n + " ";
         fields = fields + "default" + n + ": %fallback" + n + " = insertvalue " + ty + " " + current + ", " + initial + ", " + n + " br label %merge" + n + " ";

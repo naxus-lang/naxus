@@ -12,7 +12,7 @@ class NativeRequirements {
   constructor(private host: Host, private files: Files, private config: Manifest, private format: DefinitionFormat) {}
 
   header(): string {
-    return "naxus-native-v3 arm64-apple-macos darwin-macos11 " + this.format.version() + " naxus-abi-1";
+    return "naxus-native-v4 arm64-apple-macos darwin-macos11 " + this.format.version() + " naxus-abi-2";
   }
 
   level(data: List<string>, mode: string): string {

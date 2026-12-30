@@ -22,9 +22,17 @@ const clean = ticket => {
   assert.equal(owner.off.length, 0);
   assert.equal(body(ticket), "");
   assert.equal(mime(ticket), "");
-  assert.equal(status(ticket), 0n);
+  assert.equal(status(ticket), 0);
 };
 const never = () => assert.fail("cancelled completion");
+request.next = 2147483647;
+const first = start(never);
+assert.equal(first, 1);
+request.next = 2147483647;
+const second = start(never);
+assert.equal(second, 2);
+cancel(first);
+cancel(second);
 const skipped = start(never);
 cancel(skipped);
 cancel(skipped);
@@ -39,28 +47,33 @@ assert.ok(stale.options.signal.aborted);
 clean(old);
 const raw = '{"names":["a","b"]}';
 const reply = () => new Response(raw, {headers: {"Content-Type": "Application/JSON ; charset=utf-8"}});
+// A delayed response for a cancelled request must not consume a reused ticket.
+request.next = old - 1;
 let record;
 const current = start(() => {
-  assert.equal(status(current), 200n);
+  assert.equal(status(current), 200);
   assert.equal(mime(current), "application/json");
   assert.equal(body(current), raw);
   assert.equal(parses, 0);
   record = decode(body(current), ["names"]).value;
   assert.equal(parses, 1);
 });
+assert.equal(current, old);
 await tick();
+stale.resolve(reply());
+await tick();
+assert.equal(calls, 0);
+assert.equal(request.pending.size, 1);
 pending.shift().resolve(reply());
 await tick();
 clean(current);
-stale.resolve(reply());
-await tick();
 clean(old);
 assert.deepEqual(record, [["a","b"]]);
 assert.equal(calls, 1);
 assert.equal(owner.changes, 1);
 const legacy = start(() => {
-  assert.equal(count(legacy), 1n);
-  assert.equal(count(legacy), 1n);
+  assert.equal(count(legacy), 1);
+  assert.equal(count(legacy), 1);
   assert.equal(parses, 2);
 });
 await tick();
@@ -74,17 +87,17 @@ owner.off[0]();
 pending.shift().resolve(reply());
 await tick();
 clean(disposed);
-assert.equal(start(never), 0n);
+assert.equal(start(never), 0);
 assert.equal(calls, 2);
 assert.equal(owner.changes, 2);
 console.log("One parse, lazy rows, ticket cleanup, skipped, repeated and late cancellation OK");
 
 const malformed = '{"names":';
 const other = request("GET", "/demo", "", () => {
-  assert.equal(status(other), 422n);
+  assert.equal(status(other), 422);
   assert.equal(body(other), malformed);
   assert.equal(mime(other), "application/json");
-  assert.equal(count(other), -1n);
+  assert.equal(count(other), -1);
   assert.equal(parses, 2);
 });
 await tick();
@@ -108,19 +121,19 @@ draft[1].push("later");
 assert.deepEqual(JSON.parse(payload), {entry:{name:draft[0], labels:["日本語","𠮷"]}});
 for (const cookie of ["", "XSRF-TOKEN=", "XSRF-TOKEN=x; XSRF-TOKEN=y", "XSRF-TOKEN=a\nb"]) {
   env.cookie = cookie;
-  assert.equal(write("POST", "/entry", payload, never), 0n);
+  assert.equal(write("POST", "/entry", payload, never), 0);
 }
 env.cookie = "other=x; XSRF-TOKEN=abc=def";
-assert.equal(write("GET", "/entry", "", never), 0n);
-assert.equal(write("POST", "//other.invalid/entry", payload, never), 0n);
-assert.equal(write("POST", "https://a@local.invalid/entry", payload, never), 0n);
+assert.equal(write("GET", "/entry", "", never), 0);
+assert.equal(write("POST", "//other.invalid/entry", payload, never), 0);
+assert.equal(write("POST", "https://a@local.invalid/entry", payload, never), 0);
 const immediate = write("POST", "/entry", payload, never);
 stop(immediate);
 await tick();
 assert.equal(pending.length, 0);
 for (const value of [payload, "{}", ""]) {
   const id = write("POST", "/entry", value, never);
-  assert.ok(id > 0n);
+  assert.ok(id > 0);
   await tick();
   const {options, resolve} = pending.shift();
   assert.equal(options.method, "POST");
@@ -146,7 +159,7 @@ const partial = envelope(["", "ignored"], shape, ["value", "omit"]);
 assert.equal(partial, '{"entry":{"name":""}}');
 assert.equal(envelope(["a", "b"], shape, ["invalid", "null"]), "");
 for (const [method, data] of [["PUT", partial], ["DELETE", ""]]) {
-  assert.equal(write(method, "//other.invalid/a", data, never), 0n);
+  assert.equal(write(method, "//other.invalid/a", data, never), 0);
   const skipped = write(method, "/a", data, never);
   stop(skipped);
   await tick();
@@ -172,9 +185,9 @@ for (const [name, value, second = "", other = ""] of [
   ["content-type", "text/plain"], ["Host", "elsewhere"], ["Sec-Fetch-Site", "other"],
   ["X-Test", "a\nb"], ["X-Test", ""], ["", "unexpected"], ["X:Test", "x"]
 ]) {
-  assert.equal(write("PUT", "/entry", payload, name, value, second, other, never), 0n);
+  assert.equal(write("PUT", "/entry", payload, name, value, second, other, never), 0);
 }
-assert.equal(write("PUT", "//other.invalid", payload, "X-Test", "yes", "", "", never), 0n);
+assert.equal(write("PUT", "//other.invalid", payload, "X-Test", "yes", "", "", never), 0);
 const extended = write("PUT", "/entry", payload, "X-Test", "yes", "X-Number", "2", never);
 await tick();
 assert.equal(pending.length, 1);

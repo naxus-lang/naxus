@@ -8,7 +8,7 @@ import { nx_load_word, nx_store_word, nx_load_word_at, nx_store_word_at,
 class ListStorage {
   length(p: u64): u64 {
     if (p == u64(0)) { return u64(0); }
-    return nx_load_word(p + u64(offsetOf<ListBuffer>("length")));
+    return nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
   }
 
   capacity(p: u64): u64 { return nx_load_word(p + u64(offsetOf<ListBuffer>("capacity"))); }
@@ -82,27 +82,39 @@ class ListStorage {
 
   // reserve requests a minimum total capacity. Return -1 for layout or
   // size errors, 0 for allocation failure, 1 for success including no-op.
-  reserve(p: u64, count: u64, width: u64, stride: u64, align: u64): int {
-    if (count <= this.capacity(p)) { return 1; }
+  reserveRows(p: u64, count: u64, width: u64, align: u64): int {
     if (count > u64(-1) / width) { return -1; }
     let region = this.region(p);
     let next = nx_alloc_bytes(region, count * width, align);
     if (next == u64(0)) { return 0; }
-    let old = nx_load_word(p);
-    if (stride != u64(0)) { old = this.data(p); }
+    let old = this.data(p);
     let n = this.length(p);
     if (n != u64(0)) { nx_copy_bytes(next, old, n * width); }
     nx_release_bytes(region, old);
-    this.publish(p, next, count, stride, align);
+    this.publish(p, next, count, width, align);
+    return 1;
+  }
+
+  reserveWords(p: u64, count: u64, width: u64): int {
+    if (count <= nx_load_word_at(p, u64(offsetOf<ListBuffer>("capacity")))) { return 1; }
+    if (count > u64(-1) / width) { return -1; }
+    let region = nx_load_word_at(p, u64(offsetOf<ListBuffer>("region")));
+    let next = nx_alloc_bytes(region, count * width, u64(8));
+    if (next == u64(0)) { return 0; }
+    let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
+    if (n != u64(0)) { nx_copy_bytes(next, nx_load_word(p), n * width); }
+    nx_release_bytes(region, nx_load_word(p));
+    nx_store_word(p, next);
+    nx_store_word_at(p, u64(offsetOf<ListBuffer>("capacity")), count);
     return 1;
   }
 
   wordReserve(p: u64, count: u64): int {
-    return this.reserve(p, count, u64(8), u64(0), u64(8));
+    return this.reserveWords(p, count, u64(8));
   }
 
   byteReserve(p: u64, count: u64): int {
-    return this.reserve(p, count, u64(1), u64(0), u64(8));
+    return this.reserveWords(p, count, u64(1));
   }
 
   ptrReserve(p: u64, count: u64, stride: u64, align: u64): int {
@@ -118,18 +130,31 @@ class ListStorage {
       if (this.capacity(p) != u64(0)) { return this.wordReserve(p, count); }
     }
     if (count <= this.capacity(p)) { return 1; }
-    return this.reserve(p, count, stride, stride, align);
+    return this.reserveRows(p, count, stride, align);
   }
 
   // Only a full buffer reaches this helper. Finish the append here so the
   // caller needs no saved state across the allocator call.
   growAndAppend(p: u64, value: u64, width: u64): int {
+    return this.growStorage(p, value, width, nx_load_word(p));
+  }
+
+  // Keep the one-byte list from erasing the constant row stride when
+  // LLVM specializes growth. The allocation policy stays shared.
+  growScalar(p: u64, value: u64, width: u64, prior: u64): int {
+    return this.growStorage(p, value, width, prior);
+  }
+
+  growByte(p: u64, value: u64): int {
+    return this.growStorage(p, value, u64(1), nx_load_word(p));
+  }
+
+  growStorage(p: u64, value: u64, width: u64, prior: u64): int {
     let count = nx_load_word(p + u64(offsetOf<ListBuffer>("capacity")));
     if (count > (u64(-1) / width) >> 1) { return 0; }
     let next = count * u64(2);
     if (count == u64(0)) { next = u64(8); }
     let region = nx_load_word(p + u64(offsetOf<ListBuffer>("region")));
-    let prior = nx_load_word(p);
     let address = u64(0);
     if (region == u64(0)) {
       address = nx_realloc_bytes(prior, next * width);
@@ -148,19 +173,29 @@ class ListStorage {
     return 1;
   }
 
-  append(p: u64, value: u64, width: u64): int {
+  wordPush(p: u64, value: u64): int {
     if (p == u64(0)) { return 0; }
-    let n = this.length(p);
-    if (n == this.capacity(p)) { return this.growAndAppend(p, value, width); }
+    let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
+    let cap = nx_load_word_at(p, u64(offsetOf<ListBuffer>("capacity")));
     let items = nx_load_word(p);
-    if (width == u64(1)) { nx_store_byte(items + n, value); }
-    else { nx_store_word(items + n * width, value); }
-    this.resize(p, n + u64(1));
-    return 1;
+    if (n != cap) {
+      nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), n + u64(1));
+      nx_store_word_at(items, n * u64(8), value);
+      return 1;
+    }
+    return this.growScalar(p, value, u64(8), items);
   }
 
-  wordPush(p: u64, value: u64): int { return this.append(p, value, u64(8)); }
-  bytePush(p: u64, value: u64): int { return this.append(p, value, u64(1)); }
+  bytePush(p: u64, value: u64): int {
+    if (p == u64(0)) { return 0; }
+    let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
+    let cap = nx_load_word_at(p, u64(offsetOf<ListBuffer>("capacity")));
+    if (n == cap) { return this.growByte(p, value); }
+    let items = nx_load_word(p);
+    nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), n + u64(1));
+    nx_store_byte(items + n, value);
+    return 1;
+  }
 
   // Keep both counters available before testing the layout. Once space
   // is known to exist, neither store can fail or invoke user code.
@@ -188,38 +223,55 @@ class ListStorage {
 
   valuePush(p: u64, row: u64, width: u64, align: u64): int {
     if (p == u64(0)) { return 0; }
-    let stride = this.stride(p);
-    let cap = this.capacity(p);
+    let stride = nx_load_word_at(p, u64(offsetOf<ListBuffer>("stride")));
+    let cap = nx_load_word_at(p, u64(offsetOf<ListBuffer>("capacity")));
     if (stride == u64(0)) {
       if (this.valid(width, align) == false) { return 0; }
       if (cap != u64(0)) {
-        let box = nx_alloc_bytes(u64(0), width, align);
-        if (box == u64(0)) { return 0; }
-        nx_copy_bytes(box, row, width);
-        if (this.wordPush(p, box) == 1) { return 1; }
-        nx_release_bytes(u64(0), box);
-        return 0;
+        return this.boxRow(p, row, width, align);
       }
     } else {
       if (stride != width) { return 0; }
-      if (this.alignment(p) != align) { return 0; }
-      let used = this.length(p);
+      if (nx_load_word_at(p, u64(offsetOf<ListBuffer>("alignment"))) != align) { return 0; }
+      let used = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
       if (used < cap) {
-        let dest = this.data(p) + used * width;
-        this.copyRow(dest, row, width);
-        this.resize(p, used + u64(1));
+        let dest = nx_load_word_at(p, u64(offsetOf<ListBuffer>("data"))) + used * width;
+        nx_copy_bytes(dest, row, width);
+        nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), used + u64(1));
         return 1;
       }
     }
+    return this.expandRows(p, row, width, align);
+  }
+
+  boxRow(p: u64, row: u64, width: u64, align: u64): int {
+    let box = nx_alloc_bytes(u64(0), width, align);
+    if (box == u64(0)) { return 0; }
+    this.copyRow(box, row, width);
+    let used = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
+    let limit = nx_load_word_at(p, u64(offsetOf<ListBuffer>("capacity")));
+    let items = nx_load_word(p);
+    if (used < limit) {
+      nx_store_word_at(items, used * u64(8), box);
+      nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), used + u64(1));
+      return 1;
+    }
+    if (this.growStorage(p, box, u64(8), items) == 1) { return 1; }
+    nx_release_bytes(u64(0), box);
+    return 0;
+  }
+
+  expandRows(p: u64, row: u64, width: u64, align: u64): int {
+    let cap = nx_load_word_at(p, u64(offsetOf<ListBuffer>("capacity")));
     // Only full packed lists or a first append reach this path.
     if (width > (u64(-1) >> 3)) { return 0; }
     if (cap > (u64(-1) / width) >> 1) { return 0; }
     let count = cap * u64(2);
     if (cap == u64(0)) { count = u64(8); }
-    let region = this.region(p);
+    let region = nx_load_word_at(p, u64(offsetOf<ListBuffer>("region")));
     let next = nx_alloc_bytes(region, count * width, align);
     if (next == u64(0)) { return 0; }
-    let prior = this.data(p);
+    let prior = nx_load_word_at(p, u64(offsetOf<ListBuffer>("data")));
     let bytes = cap * width;
     if (cap != u64(0)) { nx_copy_bytes(next, prior, bytes); }
     nx_copy_bytes(next + bytes, row, width);
@@ -231,7 +283,7 @@ class ListStorage {
 
   wordGet(p: u64, index: u64): u64 {
     if (index >= this.length(p)) { return u64(0); }
-    return nx_load_word(nx_load_word(p) + index * u64(8));
+    return nx_load_word_at(nx_load_word(p), index * u64(8));
   }
 
   read(p: u64, index: u64, dest: u64, width: u64): int {
@@ -246,7 +298,7 @@ class ListStorage {
 
   wordSet(p: u64, index: u64, value: u64): int {
     if (index >= this.length(p)) { return 1; }
-    nx_store_word(nx_load_word(p) + index * u64(8), value);
+    nx_store_word_at(nx_load_word(p), index * u64(8), value);
     return 0;
   }
 
@@ -259,25 +311,31 @@ class ListStorage {
   wordPop(p: u64, dest: u64): int {
     let n = this.length(p);
     if (n == u64(0)) { return 0; }
-    let word = nx_load_word(nx_load_word(p) + (n - u64(1)) * u64(8));
-    this.resize(p, n - u64(1));
-    nx_store_word(dest, word);
+    // All addresses are valid and neither operation can fail. Publish
+    // the shorter length before waiting on the last element's load.
+    let items = nx_load_word(p);
+    let last = n - u64(1);
+    nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), last);
+    nx_store_word(dest, nx_load_word_at(items, last * u64(8)));
     return 1;
   }
 
   bytePop(p: u64, dest: u64): int {
     let n = this.length(p);
     if (n == u64(0)) { return 0; }
-    let value = nx_load_byte(nx_load_word(p) + n - u64(1));
-    this.resize(p, n - u64(1));
-    nx_store_byte(dest, value);
+    let items = nx_load_word(p);
+    let last = n - u64(1);
+    nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), last);
+    nx_store_byte(dest, nx_load_byte(items + last));
     return 1;
   }
 
   erase(p: u64, base: u64, index: u64, width: u64): void {
     let last = this.length(p) - u64(1);
-    let start = base + index * width;
-    nx_move_bytes(start, start + width, (last - index) * width);
+    if (index != last) {
+      let start = base + index * width;
+      nx_move_bytes(start, start + width, (last - index) * width);
+    }
     this.resize(p, last);
   }
 
@@ -356,21 +414,50 @@ class ListStorage {
     return box;
   }
 
+  // A packed row becomes independent before moving its successors.
+  // A failed allocation leaves both the length and element bytes intact.
+  extractPacked(p: u64, index: u64, width: u64, last: u64): u64 {
+    let align = nx_load_word_at(p, u64(offsetOf<ListBuffer>("alignment")));
+    let box = nx_alloc_bytes(u64(0), width, align);
+    if (box != u64(0)) {
+      let pos = nx_load_word_at(p, u64(offsetOf<ListBuffer>("data"))) + index * width;
+      if (width == u64(24)) { nx_copy_bytes(box, pos, u64(24)); }
+      else { this.copyRow(box, pos, width); }
+      if (index != last) {
+        nx_move_bytes(pos, pos + width, (last - index) * width);
+      }
+      nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), last);
+    }
+    return box;
+  }
+
   ptrPop(p: u64): u64 {
-    let n = this.length(p);
+    if (p == u64(0)) { return u64(0); }
+    let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
     if (n == u64(0)) { return u64(0); }
-    let row = this.detach(p, n - u64(1));
-    if (row != u64(0)) { this.resize(p, n - u64(1)); }
+    let last = n - u64(1);
+    let width = nx_load_word_at(p, u64(offsetOf<ListBuffer>("stride")));
+    if (width != u64(0)) { return this.extractPacked(p, last, width, last); }
+    let row = nx_load_word_at(nx_load_word(p), last * u64(8));
+    if (row != u64(0)) { nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), last); }
     return row;
   }
 
   ptrTakeAt(p: u64, index: u64): u64 {
-    if (index >= this.length(p)) { return u64(0); }
-    let row = this.detach(p, index);
+    if (p == u64(0)) { return u64(0); }
+    let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
+    if (index >= n) { return u64(0); }
+    let last = n - u64(1);
+    let width = nx_load_word_at(p, u64(offsetOf<ListBuffer>("stride")));
+    if (width != u64(0)) { return this.extractPacked(p, index, width, last); }
+    let items = nx_load_word(p);
+    let row = nx_load_word_at(items, index * u64(8));
     if (row == u64(0)) { return row; }
-    let width = this.stride(p);
-    if (width == u64(0)) { this.erase(p, nx_load_word(p), index, u64(8)); }
-    else { this.erase(p, this.data(p), index, width); }
+    nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), last);
+    if (last != index) {
+      let slot = items + index * u64(8);
+      nx_move_bytes(slot, slot + u64(8), (last - index) * u64(8));
+    }
     return row;
   }
 
@@ -420,24 +507,27 @@ class ListStorage {
   stringPush(p: u64, view: u64): int { return this.stringPushCstr(p, this.stringData(view)); }
 
   stringSet(p: u64, index: u64, view: u64): int {
-    if (index >= this.length(p)) { return 1; }
-    let region = this.region(p);
+    if (p == u64(0)) { return 1; }
+    if (index >= nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")))) { return 1; }
+    let region = nx_load_word_at(p, u64(offsetOf<ListBuffer>("region")));
     let copy = this.copyText(region, this.stringData(view));
     if (copy == u64(0)) { return 1; }
-    let slot = nx_load_word(p) + index * u64(8);
-    nx_release_bytes(region, nx_load_word(slot));
-    nx_store_word(slot, copy);
+    let items = nx_load_word(p);
+    let prior = nx_load_word_at(items, index * u64(8));
+    nx_store_word_at(items, index * u64(8), copy);
+    nx_release_bytes(region, prior);
     return 0;
   }
 
   stringPop(p: u64): u64 {
-    let n = this.length(p);
+    if (p == u64(0)) { return u64(0); }
+    let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
     if (n == u64(0)) { return u64(0); }
-    let src = nx_load_word(nx_load_word(p) + (n - u64(1)) * u64(8));
+    let src = nx_load_word_at(nx_load_word(p), (n - u64(1)) * u64(8));
     let text = nx_owned_string(src);
     if (text != u64(0)) {
-      this.resize(p, n - u64(1));
-      nx_release_bytes(this.region(p), src);
+      nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), n - u64(1));
+      nx_release_bytes(nx_load_word_at(p, u64(offsetOf<ListBuffer>("region"))), src);
     }
     return text;
   }
@@ -528,12 +618,25 @@ class ListStorage {
     return count;
   }
 
+  // Publish the clone only after the complete payload has been copied.
+  // Use bounded copies for long contiguous runs; the remaining bytes can
+  // include a partial block. Neither step reads spare capacity.
   scalarClone(p: u64, width: u64): u64 {
     if (p == u64(0)) { return u64(0); }
     let n = this.length(p);
     let dest = this.create(u64(0), this.cloneCapacity(n), width, u64(0), u64(8), u64(offsetOf<ListBuffer>("alignment")));
     if (dest == u64(0)) { nx_abort(); }
-    if (n != u64(0)) { nx_copy_bytes(nx_load_word(dest), nx_load_word(p), n * width); }
+    if (n != u64(0)) {
+      let target = nx_load_word(dest);
+      let source = nx_load_word(p);
+      let remaining = n * width;
+      for (; remaining > u64(4096); remaining = remaining - u64(4096)) {
+        nx_copy_bytes(target, source, u64(4096));
+        target = target + u64(4096);
+        source = source + u64(4096);
+      }
+      nx_copy_bytes(target, source, remaining);
+    }
     this.resize(dest, n);
     return dest;
   }
@@ -546,12 +649,20 @@ class ListStorage {
     let n = this.length(p);
     let dest = this.wordIn(u64(0), this.cloneCapacity(n));
     if (dest == u64(0)) { nx_abort(); }
+    // Reserve the complete pointer table once. During construction only
+    // successfully copied entries belong to the destination.
+    let items = nx_load_word(p);
+    let copies = nx_load_word(dest);
     for (let i = u64(0); i < n; i = i + u64(1)) {
-      if (this.stringPushCstr(dest, this.wordGet(p, i)) == 0) {
+      let text = this.copyText(u64(0), nx_load_word_at(items, i * u64(8)));
+      if (text == u64(0)) {
+        this.resize(dest, i);
         this.stringFree(dest);
         nx_abort();
       }
+      nx_store_word_at(copies, i * u64(8), text);
     }
+    this.resize(dest, n);
     return dest;
   }
 

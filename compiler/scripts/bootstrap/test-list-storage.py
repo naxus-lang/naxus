@@ -74,13 +74,30 @@ def read_unit(work, archive, mode):
     for key, symbol in UNITS.items():
         assert run(work, "nm", "-gUj", key + ".o").stdout.splitlines() == ["_" + symbol]
         imports = set(run(work, "nm", "-uj", key + ".o").stdout.splitlines())
-        if key == "list-replace":
+        if key in ("list-replace", "list-pop", "list-take"):
             assert imports <= {"_malloc", "_aligned_alloc", "_free", "_memcpy", "_memmove"}
-        elif key in ("list-append", "list-try-append"):
+        elif key in ("list-append", "list-try-append", "list-int-push", "list-f64-push", "list-bool-push"):
             assert "_realloc" in imports and imports <= {"_realloc", "_memcpy", "_memmove"}
-        elif key == "list-drop":
+        elif key.endswith("-reserve"):
+            assert {"_malloc", "_free"} <= imports <= {"_malloc", "_free", "_memcpy", "_memmove"}
+        elif key.endswith("-new"):
+            assert imports == {"_calloc"}
+        elif key.endswith("-in"):
+            required = {"_calloc", "_malloc", "_free"}
+            if key == "list-ptr-in":
+                required.add("_aligned_alloc")
+                # Clearing the larger row header in a region can use memset.
+                assert required <= imports <= required | {"_memset", "_bzero"}
+            else:
+                assert imports == required
+        elif key == "list-drop" or key.endswith("-free"):
             assert imports == {"_free"}
-        elif key == "list-clone":
+        elif key == "list-value-push":
+            assert {"_aligned_alloc", "_free", "_malloc", "_realloc"} <= imports
+            assert imports <= {"_aligned_alloc", "_free", "_malloc", "_realloc", "_memcpy", "_memmove"}
+        elif key == "list-string-clone":
+            assert imports == {"_malloc", "_calloc", "_free", "_abort", "_memcpy", "_strlen"}
+        elif key.endswith("-clone"):
             assert "_abort" in imports
             assert imports <= {"_malloc", "_aligned_alloc", "_calloc", "_free", "_abort",
                                "_memcpy", "_memmove"}
@@ -102,12 +119,18 @@ def read_unit(work, archive, mode):
     # of the legacy List member, other entry points and string helpers.
     for key, signature in (("list-append", "int {}(void *, void *)"),
                            ("list-try-append", "int {}(void *, void *)"),
+                           ("list-value-push", "int {}(void *, const void *, size_t, size_t)"),
                            ("list-drop", "void {}(void *, void (*)(void *))"),
-                           ("list-clone", "void *{}(void *, void *(*)(void *))")):
+                           ("list-clone", "void *{}(void *, void *(*)(void *))"),
+                           ("list-int-clone", "void *{}(void *, void *(*)(void *))"),
+                           ("list-bool-clone", "void *{}(void *, void *(*)(void *))"),
+                           ("list-f64-clone", "void *{}(void *, void *(*)(void *))"),
+                           ("list-string-clone", "void *{}(void *, void *(*)(void *))")):
         symbol = UNITS[key]
+        args = "0, 0, 0, 0" if key == "list-value-push" else "0, 0"
         source = work / (key + ".c")
-        source.write_text(f"extern {signature.format(symbol)};\n"
-                          f"int main(void) {{ {symbol}(0, 0); return 0; }}\n")
+        source.write_text(f"#include <stddef.h>\nextern {signature.format(symbol)};\n"
+                          f"int main(void) {{ {symbol}({args}); return 0; }}\n")
         binary = mode + "-" + key
         run(work, CC, source, archive, "-o", binary)
         run(work, work / binary)
@@ -147,13 +170,25 @@ def boundary(sdk, work, implementation):
             runtime / "naxus_rt.c", "-o", exe)
         env = os.environ.copy()
         env.pop("NX_FAIL_AT", None)
-        # The original C clone grows after calling the copier. Naxus
-        # reserves first, so neither failed allocation acquires a row.
+        # A refused allocation must neither invoke the row copier nor
+        # leave the destination header live.
         for at in (1, 2):
             abort = subprocess.run([exe, "clone-failure"], cwd=work, capture_output=True,
                                    env={**env, "NX_FAIL_AT": str(at)}, timeout=10)
-            expected = 71 if at == 2 and implementation == "C" else 70
-            assert abort.returncode == expected and not abort.stderr, (at, abort)
+            assert abort.returncode == 70 and not abort.stderr, (at, abort)
+        # Nine entries cross the first growth boundary. Both scalar
+        # copies and their headers must be complete before publication.
+        # Reject the following allocation too to prove the sweep is exact.
+        cases = [(("scalar-failure", str(i)), 2) for i in range(3)]
+        # Header, reserved table, then nine individual string copies.
+        cases.append((("text-failure",), 11))
+        for args, count in cases:
+            for at in range(1, count + 1):
+                abort = subprocess.run([exe, *args], cwd=work, capture_output=True,
+                                       env={**env, "NX_FAIL_AT": str(at)}, timeout=10)
+                assert abort.returncode == 72 and not abort.stderr, (args, at, abort)
+            success = run(work, exe, *args, env={**env, "NX_FAIL_AT": str(count + 1)})
+            assert not success.stderr
         scan = run(work, exe, "scan", env=env)
         assert not scan.stdout and scan.stderr.endswith("remaining=0 live=0\n"), scan
         for args in ([], ["inject"]):

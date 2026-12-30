@@ -1,4 +1,4 @@
-import { nx_sys_web_store, nx_sys_web_text } from './settings-ffi.nx';
+import { nx_sys_web_store, nx_sys_web_text } from '@naxus/io/web-delivery-ffi';
 
 // The immutable record is shared across requests, never the reply.
 object PublicSettings {

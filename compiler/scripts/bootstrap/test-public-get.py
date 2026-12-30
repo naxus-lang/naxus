@@ -230,6 +230,28 @@ def standalone(sdk, work):
                    for source in sources)
 
 
+def coexistence(sdk, work):
+    # A screen bundle loads the delivery snapshot. The reader must use the
+    # same declaration for both operations even before a page calls it.
+    web = work / "web"
+    src = web / "src"
+    src.mkdir(parents=True)
+    example = WEB["ROOT"] / "examples/static-web"
+    shutil.copyfile(example / "naxus.toml", web / "naxus.toml")
+    shutil.copyfile(HERE / "fixtures/public-get/public-reads.nx", src / "public-reads.nx")
+    (web / "index.html").write_text("<app-root></app-root>")
+    (src / "home.nx").write_text('@Component({ selector: "app-root", templateUrl: "./home.html" }) class Home {}')
+    (src / "home.html").write_text("<h1>Home</h1>")
+    entry = (example / "src/main.nx").read_text()
+    entry = entry.replace("@WebApplication()", """import { Home } from './home.nx';
+import { PublicReads } from './public-reads.nx';
+@WebApplication({ root: Home })""")
+    entry = entry.replace("private web: WebServer)", "private web: WebServer, private reads: PublicReads)")
+    (src / "main.nx").write_text(entry)
+    WEB["command"](web, sdk, "check")
+    WEB["command"](web, sdk, "build", "--release")
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Python assertions required")
@@ -244,13 +266,16 @@ if __name__ == "__main__":
         entry = app / "main.nx"
         source = entry.read_text()
         for path, name in (("public-settings", "PublicSettings"), ("public-paths", "PublicPaths"),
-                           ("settings-ffi", "nx_sys_web_store")):
+                           ("public-target", "PublicTarget")):
             spec = "@naxus/public-get/" + path
             entry.write_text(f"import {{ {name} }} from '{spec}';\n" + source)
             WEB["command"](app, sdk, "check", error=f"unknown export {spec} {name}")
+        entry.write_text("import { nx_sys_web_store } from '@naxus/io/web-delivery-ffi';\n" + source)
+        WEB["command"](app, sdk, "check", error="invalid native bindings")
         entry.write_text(source)
         WEB["command"](app, sdk, "check")
         for profile, flags in (("debug", []), ("release", ["--release"])):
             WEB["command"](app, sdk, "build", *flags)
             exercise(app / "out" / profile / "public-get", root)
             print(profile, "public GET, HTTP loopback and isolated HTTPS, limits, recovery and release passed")
+        coexistence(sdk, root)

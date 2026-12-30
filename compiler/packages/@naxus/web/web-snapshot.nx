@@ -3,7 +3,7 @@ import { VerifiedFile } from '@naxus/io/verified-file';
 import { Sha256 } from '@naxus/io/sha256';
 import { LineEnding } from '@naxus/io/line-ending';
 import { HttpText } from './http-text.nx';
-import { nx_sys_web_list, nx_sys_web_pin, nx_sys_web_text } from './delivery-ffi.nx';
+import { nx_sys_web_list, nx_sys_web_pin, nx_sys_web_text } from '@naxus/io/web-delivery-ffi';
 
 // Take one snapshot before opening the listener. We enumerate actual
 // entries, never paths supplied by a request or a receipt.

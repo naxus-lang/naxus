@@ -1,6 +1,6 @@
 import { nx_web_now, nx_web_wait_io, nx_web_peer_closed } from '@naxus/http/request-io';
 import { nx_sys_web_connect, nx_sys_web_connected, nx_sys_web_send, nx_sys_web_receive,
-         nx_sys_web_take, nx_sys_web_prefix, nx_sys_web_field, nx_sys_web_append, nx_sys_web_reply } from './delivery-ffi.nx';
+         nx_sys_web_take, nx_sys_web_prefix, nx_sys_web_field, nx_sys_web_append, nx_sys_web_reply } from '@naxus/io/web-delivery-ffi';
 import { LineEnding } from '@naxus/io/line-ending';
 import { HttpText } from './http-text.nx';
 

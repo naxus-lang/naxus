@@ -78,7 +78,8 @@ def check(files):
         assert source not in ("driver/module-build.nx", "driver/native-module.nx"), source
     js = "codegen/js/"
     pure = {js + "js-" + name + ".nx" for name in (
-        "checks", "kind", "step", "live", "reachability", "symbols", "types")}
+        "checks", "kind", "step", "live", "reachability", "symbols", "types",
+        "inputs", "requirement", "plan", "selection", "view-inputs")}
     for source in dependencies(files, js + "js-checks.nx"):
         if source.startswith(("codegen/", "cli/", "driver/", "native/")):
             assert source in pure, "emitter dependency"

@@ -1,0 +1,88 @@
+import { JsRequirement } from './js-requirement.nx';
+
+// One request, one ordered set of SDK inputs. Keep the checked bytes so
+// publication cannot accidentally select another SDK or reopen a changed file.
+object JsPlan {
+  private requirements: List<JsRequirement>;
+  private sources: List<string>;
+  private packages: List<string>;
+  private states: List<int>;
+  private products: List<int>;
+  private literals: List<int>;
+  private reason: string;
+
+  selected(name: string): boolean {
+    for (let i = 0; i < this.packages.length(); i = i + 1) {
+      if (this.packages[i] == name) { return true; }
+    }
+    return false;
+  }
+
+  select(name: string): void { this.packages.add(name); }
+
+  forms(site: int): void {
+    this.need("forms/forms", site);
+    this.need("nxInput", site);
+    this.need("nxProperty", site);
+  }
+
+  stores(): boolean { return this.states.length() > 0; }
+
+  hasStore(file: int): boolean {
+    for (let i = 0; i < this.states.length(); i = i + 1) {
+      if (this.states[i] == file) { return true; }
+    }
+    return false;
+  }
+
+  need(name: string, site: int): boolean {
+    for (let i = 0; i < this.requirements.length(); i = i + 1) {
+      if (this.requirements[i].name == name) { return false; }
+    }
+    this.requirements.add(new JsRequirement { name: name, site: site });
+    return true;
+  }
+
+  count(): int { return this.requirements.length(); }
+  item(i: int): JsRequirement { return this.requirements[i]; }
+  accept(source: string): void { this.sources.add(source); }
+  source(i: int): string { return this.sources[i]; }
+  fail(reason: string, site: int): int { this.reason = reason; return site; }
+  error(): string { return this.reason; }
+
+  store(file: int, direct: boolean, site: int): void {
+    this.states.add(file);
+    this.need("nxValues", site);
+    if (direct) {
+      this.products.add(file);
+      this.need("store-forms/product", site);
+    } else {
+      this.need("store/selection", site);
+      this.need("nxValueCopy", site);
+    }
+  }
+
+  product(file: int): boolean {
+    for (let i = 0; i < this.products.length(); i = i + 1) {
+      if (this.products[i] == file) { return true; }
+    }
+    return false;
+  }
+
+  literal(index: int, site: int): void {
+    this.literals.add(index);
+    this.need("nxLiteral", site);
+  }
+
+  standalone(index: int): boolean {
+    // Collected in part order, emitted in component and child order.
+    let lo = 0;
+    let hi = this.literals.length();
+    for (let search = 0; lo < hi; search = search + 1) {
+      let mid = lo + (hi - lo) / 2;
+      if (this.literals[mid] == index) { return true; }
+      if (this.literals[mid] < index) { lo = mid + 1; } else { hi = mid; }
+    }
+    return false;
+  }
+}

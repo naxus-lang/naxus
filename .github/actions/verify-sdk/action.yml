@@ -96,6 +96,7 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-static-web.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-native-plan.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-native-plan-probe.py "$sdk"
+        python3 -B compiler/scripts/bootstrap/test-js-plan.py "$sdk"
     - name: Source preview
       working-directory: naxus
       shell: bash

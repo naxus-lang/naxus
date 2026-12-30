@@ -11,7 +11,12 @@ RECEIPT = re.compile(r"""['"](?:dependency (?:link|check) |naxus-native-v|(?:lis
 NATIVE = "compiler/src/native/native-build.nx"
 MODULE = "compiler/src/driver/native-module.nx"
 LINKER = "compiler/src/native/linker/clang-linker.nx"
-JS = "compiler/src/codegen/js/js-build.nx"
+JS_DIR = "compiler/src/codegen/js/"
+JS = JS_DIR + "js-checks.nx"
+JS_SELECTION = JS_DIR + "js-selection.nx"
+JS_EMIT = JS_DIR + "js-emitter.nx"
+JS_INPUTS = JS_DIR + "js-inputs.nx"
+JS_BUILD = JS_DIR + "js-build.nx"
 PLAN = "compiler/src/native/linker/native-plan.nx"
 SELECT = "compiler/src/native/linker/native-selection.nx"
 REACH = "compiler/src/native/linker/native-reachability.nx"
@@ -37,10 +42,10 @@ def violations(path, source):
                 yield "reverse import"
         if path.startswith("tools/pm/") and RECEIPT.search(source):
             yield "PM receipt interpretation"
-    if path in (*NATIVE_FILES, JS) or path.startswith("compiler/src/native/"):
+    if path in NATIVE_FILES or path.startswith(("compiler/src/native/", JS_DIR)):
         if RECEIPT.search(source) or re.search(r"""['"](?:compiled/|/receipt/|/unit/|/recorded-link/)""", source):
             yield "raw package data"
-    if path in (NATIVE, MODULE, SELECT, JS):
+    if path in (NATIVE, MODULE, SELECT, JS, JS_SELECTION):
         if "List<ResolvedDependency>" not in source or "List<ResolvedEdge>" not in source:
             yield "untyped handoff"
     if path in (NATIVE, MODULE):
@@ -77,11 +82,39 @@ def violations(path, source):
         if path not in (REACH, SELECT) and (re.search(r"""['"](?:library:|link-source:|invoke:|borrow:)""", source)
                                             or "targets.symbol(" in source):
             yield "duplicate instruction reader"
-    if path == JS and (".checked(" not in source or "ClangLinker" in source or ".nxi.o" in source):
-        yield "JS resolution"
+    if path.startswith(JS_DIR):
+        if re.search(r"ClangLinker|NativePlan|NativeSelection|\.nxi\.o|\.needs(?:List|Map|Json)|/native-library/", source):
+            yield "JS resolution"
+        if path != JS_INPUTS and re.search(r"\.readText\(|/runtime/js/|\.mjs[\x22\x27]", source):
+            if path != JS_BUILD or ".readText(" in source or "/runtime/js/" in source:
+                yield "JS SDK input outside selection"
+        if path == JS:
+            order = [source.find(call) for call in (".snapshots.checked(", ".reach.analyze(",
+                     ".selection.declarations(", "if (live.has(i))", ".selection.collect(", ".inputs.load(")]
+            if min(order) < 0 or sorted(order) != order or source.count(".selection.collect(") != 1:
+                yield "JS resolution"
+        if path == JS_SELECTION:
+            if "options" in source or "PackageImports" in source:
+                yield "JS reinterpreted package"
+            for fact in ("live.has(i)", "graph.named(name)", "path.startsWith(base", "item.name", "edge.target == name",
+                         "edge.recordedLink == false", 'item.unit != ""'):
+                if fact not in source:
+                    yield "JS source selection"
+        if path in (JS_BUILD, JS_EMIT, JS_INPUTS) and re.search(r"ResolvedDependency|ResolvedEdge|DependencySnapshot", source):
+            yield "JS reinterpreted package"
+        if path == JS_EMIT and ("links: JsPlan" not in source or "links.source(j)" not in source):
+            yield "JS unchecked output"
+        if path == JS_INPUTS and not all(part in source for part in
+                ('"links.txt"', 'this.expand(', 'j < links.count()', 'links.need(targets[k], item.site)')):
+            yield "JS SDK closure"
+        if any(name in source for name in ('"nxHttpWrite"', '"nxHttpRequest"', '"nxBlocks"')):
+            yield "JS binding policy"
 
 
 sources = {path: (ROOT / path).read_text() for path in (*NATIVE_FILES, JS)}
+for file in (ROOT / JS_DIR).glob("*.nx"):
+    if not file.name.endswith(".test.nx"):
+        sources[file.relative_to(ROOT).as_posix()] = file.read_text()
 for file in (ROOT / "compiler/src/native").rglob("*.nx"):
     sources[file.relative_to(ROOT).as_posix()] = file.read_text()
 for package in ("tooling", "tools/pm"):
@@ -108,6 +141,13 @@ for path, change, expected in [
     (MODULE, 'if (op.startsWith("library:")) {}', "duplicate instruction reader"),
     (NATIVE, 'this.selection.collect(values, options, dependencies, usage);', "extract once"),
     (PROJECT, 'this.native.inputs(sdk, level, values, options, desktop, plan);', "shared plan"),
+    (JS_BUILD, 'let objectPath = item.definition + ".nxi.o";', "JS resolution"),
+    (JS_EMIT, 'this.files.readText(path);', "JS SDK input outside selection"),
+    (JS_SELECTION, 'this.imports.owner(path, options);', "JS reinterpreted package"),
+    (JS_SELECTION, 'if (name == "nxHttpWrite") {}', "JS binding policy"),
+    (JS_SELECTION, 'links.need("nxBlocks", i);', "JS binding policy"),
+    (JS_INPUTS, 'let items = new List<ResolvedEdge> {};', "JS reinterpreted package"),
+    (JS, 'this.selection.collect(links, values, i, kind, owner);', "JS resolution"),
     (JS, 'let objectPath = item.definition + ".nxi.o";', "JS resolution"),
 ]:
     assert expected in violations(path, sources[path] + "\n" + change), (path, expected)
@@ -119,6 +159,11 @@ for path, name, expected in [(NATIVE, ".compatibleSdk(", "SDK before selection")
                              (SELECT, "units[u] == item.unit", "object closure"),
                              (SELECT, "this.store.receiver(", "selected receiver"),
                              (JS, ".checked(", "JS resolution"),
+                             (JS, "if (live.has(i))", "JS resolution"),
+                             (JS_SELECTION, "edge.recordedLink == false", "JS source selection"),
+                             (JS_SELECTION, "graph.named(name)", "JS source selection"),
+                             (JS_INPUTS, "links.need(targets[k], item.site)", "JS SDK closure"),
+                             (JS_EMIT, "links.source(j)", "JS unchecked output"),
                              (MODULE, "List<ResolvedEdge>", "untyped handoff")]:
     assert expected in violations(path, sources[path].replace(name, "removed")), (path, expected)
     print("rejected omission", path, name)

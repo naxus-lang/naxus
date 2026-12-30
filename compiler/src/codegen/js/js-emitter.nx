@@ -1,8 +1,6 @@
-import { LineEnding } from '@naxus/io/line-ending';
-import { Installation } from '@naxus/process/installation';
 import { JsonSyntax, JsonPolicy } from '@naxus/json';
 import { ReactivePolicy } from '@naxus/reactive';
-import { BinaryOp } from '../../ir/binary-op.nx';
+import { JsPlan } from './js-plan.nx';
 import { JsKind } from './js-kind.nx';
 import { JsLive } from './js-live.nx';
 import { JsLiteral } from 'tooling';
@@ -14,15 +12,13 @@ import { ViewPlan } from '../../template/view-plan.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { JsOutput } from './js-output.nx';
 import { JsText } from './js-text.nx';
-import { Files } from '@naxus/io/files';
 import { JsScalar } from './js-scalar.nx';
 import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
+import { LineEnding } from '@naxus/io/line-ending';
 
 class JsEmitter {
-  constructor(private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private ending: LineEnding, private location: Installation, private scalar: JsScalar, private stateValues: StateValues, private json: JsonSyntax) {}
-
-  quote(text: string): string { return this.literal.quote(text); }
+  constructor(private stores: JsStores, private literal: JsLiteral, private views: JsViews, private strings: JsText, private ending: LineEnding, private scalar: JsScalar, private stateValues: StateValues, private json: JsonSyntax) {}
 
   schemaSlot(schemas: List<string>, key: string): int {
     for (let i = 0; i < schemas.length(); i = i + 1) {
@@ -30,6 +26,8 @@ class JsEmitter {
     }
     return schemas.length();
   }
+
+  quote(text: string): string { return this.literal.quote(text); }
 
   objectReceiver(graph: SourceGraph, symbol: string): boolean {
     let end = symbol.indexOf(".");
@@ -76,7 +74,7 @@ class JsEmitter {
     return true;
   }
 
-  emit(values: List<CheckedValue>, root: int, positions: boolean, live: JsLive, graph: SourceGraph, plan: ViewPlan, stamps: List<string>): JsOutput {
+  emit(values: List<CheckedValue>, root: int, positions: boolean, live: JsLive, graph: SourceGraph, plan: ViewPlan, stamps: List<string>, links: JsPlan): JsOutput {
     for (let r = 0; r < graph.routeCount(); r = r + 1) {
       if (graph.route(r).server) {
         if (this.hasStamp(stamps, r) == false) {
@@ -93,13 +91,11 @@ class JsEmitter {
     }
     let limit = live.limit();
     let status = limit > root;
-    let strings = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
-    let shifts = false;
     let names = new List<string> {};
     let ids = new IntegerLiteral { text: "" };
     let entry = live.first();
     live.number(positions);
-    let stores = false;
+    let stores = links.stores();
     let mounted = plan.entry() >= 0;
     if (mounted) {
       for (let j = 0; j < plan.count(); j = j + 1) {
@@ -115,7 +111,6 @@ class JsEmitter {
               let item = plan.item(owner);
               live.file(item.file);
               live.file(item.scope);
-              if (graph.isState(item.file)) { stores = true; }
             }
           }
         }
@@ -125,17 +120,9 @@ class JsEmitter {
     // Keep their initialization separate from both method bodies and the entry.
     let state = "";
     let code = "";
-    let helpers = "";
-    let linked = "|";
     let jsonSchemas = new List<string> {};
+    let descriptors = "";
     let initial = new List<string> {};
-    let bound = false;
-    let indexed = false;
-    let collections = false;
-    let forms = false;
-    let channels = false;
-    let division = false;
-    let decimals = false;
     let contextBound = false;
     for (let i = 0; i < limit; i = i + 1) {
       if (i == entry) { code = code + main; }
@@ -155,8 +142,6 @@ class JsEmitter {
         let b = "";
         if (v.left >= 0) { if (v.left < i) { a = names[v.left]; } }
         if (v.right >= 0) { if (v.right < i) { b = names[v.right]; } }
-        if (v.typeName.startsWith("FormGroup:")) { forms = true; }
-        if (v.typeName.startsWith("FormControl:")) { forms = true; }
         match (step.kind) {
           .Invalid => { return this.unsupported(i); }
           .Metadata => {
@@ -171,7 +156,7 @@ class JsEmitter {
           .Variant => { name = ids.decimal(v.left); }
           .EventType => { expr = a + ".type"; }
           .Extract => { expr = a + "[" + ids.decimal(v.right) + "]"; }
-          .Text => { expr = strings.call(op, v.typeName, a, b); }
+          .Text => { expr = this.strings.call(op, v.typeName, a, b); }
           .Method => {
             if (positions) { console.log("generated", i, code.length()); }
             let params = this.parameters(values, live, i);
@@ -203,8 +188,8 @@ class JsEmitter {
               if (live.step(v.left).kind == JsKind.StringValue) { zero = this.quote(atom.op.substring(8, atom.op.length())); }
               else { zero = this.scalar.literal(atom); }
             }
-            if (v.typeName == "Observable:int") { zero = "nxChannel()"; channels = true; }
-            if (v.typeName.startsWith("EventEmitter:")) { zero = "nxChannel()"; channels = true; }
+            if (v.typeName == "Observable:int") { zero = "nxChannel()"; }
+            if (v.typeName.startsWith("EventEmitter:")) { zero = "nxChannel()"; }
             if (owner < 0) { state = state + "let " + name + " = " + zero + ";" + lf; }
             else {
               init = zero;
@@ -237,24 +222,17 @@ class JsEmitter {
           .Subscribe => { line = a + ".subscribe(c, " + b + ");"; }
           .StringValue => { name = this.quote(op.substring(8, op.length())); }
           .Local => {
-            if (v.typeName.startsWith("Wire:")) {
-              if (values[v.left].op != "json:strict") { a = "nxValueCopy(" + a + ")"; collections = true; }
-            }
+            if (step.copy) { a = "nxValueCopy(" + a + ")"; }
             line = "let " + name + "=" + a + ";";
           }
           .Store => {
-            let copy = v.typeName.startsWith("List:");
-            if (v.typeName.startsWith("Wire:")) { copy = true; }
-            if (stores) { if (this.scalar.wide(v.typeName) == false) {
-              if ("|string|double|boolean|".contains("|" + v.typeName + "|") == false) { copy = true; }
-            } }
-            if (copy) { b = "nxValueCopy(" + b + ")"; collections = true; }
+            if (step.copy) { b = "nxValueCopy(" + b + ")"; }
             line = a + "=" + b + ";";
             name = a;
           }
           .Load => {
             expr = a;
-            if (op != "load") { expr = "nxValueCopy(" + a + ")"; collections = true; }
+            if (step.copy) { expr = "nxValueCopy(" + a + ")"; }
           }
           .Row => { expr = "[]"; }
           .Field => { name = a; }
@@ -274,33 +252,18 @@ class JsEmitter {
           .NullValue => { expr = a + "===null"; }
           .TextValue => { expr = "(" + a + '??"")'; }
           .Envelope => {
-            if (linked.contains("|nxJsonEnvelope|") == false) {
-              let source = live.helper("nxJsonEnvelopeRules") + lf + live.helper("nxJsonEnvelope");
-              helpers = helpers + source + lf;
-              linked = linked + "nxJsonEnvelope|";
-            }
             let schema = values[v.right].op;
             let modes = "";
             if (values[v.right].left >= 0) { modes = "," + names[values[v.right].left]; }
             expr = "nxJsonEnvelope(" + a + "," + schema.substring(12, schema.length()) + modes + ")";
           }
           .Strict => {
-            if (linked.contains("|nxJsonStrict|") == false) {
-              let source = live.helper("nxJsonStrict");
-              let syntax = this.quote(this.json.alphabet()) + "," + this.quote(this.json.numberEdges()) + "," + this.quote(this.json.numberFinal());
-              let policy = new JsonPolicy { api: "strict" };
-              syntax = syntax + "," + this.quote(policy.reason("root")) + "," + this.quote(policy.unknown()) + "," + this.quote(policy.duplicate());
-              syntax = syntax + "," + this.quote(this.json.container(false)) + "," + this.quote(this.json.container(true));
-              syntax = syntax + "," + this.quote(this.json.nil()) + "," + this.quote(this.json.truth(true)) + "," + this.quote(this.json.truth(false));
-              helpers = helpers + "const nxJsonSyntax=[" + syntax + "];" + lf + source + lf;
-              linked = linked + "nxJsonStrict|";
-            }
             let schema = values[v.right].op;
             let slot = this.schemaSlot(jsonSchemas, schema);
             let descriptor = "nxSchema" + ids.decimal(slot);
             if (slot == jsonSchemas.length()) {
               jsonSchemas.add(schema);
-              helpers = helpers + "const " + descriptor + "=nxJsonSlots(" + schema.substring(12, schema.length()) + ");" + lf;
+              descriptors = descriptors + "const " + descriptor + "=nxJsonSlots(" + schema.substring(12, schema.length()) + ");" + lf;
             }
             let reader = "";
             if (target >= 0) { reader = ",m" + ids.decimal(live.slot(target)); }
@@ -318,31 +281,18 @@ class JsEmitter {
               }
               keys = keys + key;
             }
-            if (linked.contains("|nxJsonRecord|") == false) {
-              let source = live.helper("nxJsonRecordRules") + lf + live.helper("nxJsonRecord");
-              helpers = helpers + source + lf;
-              linked = linked + "nxJsonRecord|";
-            }
             line = "const {value:" + name + ",error:e" + id + "}=nxJsonRecord(" + a + ",[" + keys + "]);";
           }
           .Success => { expr = a + "!==null"; }
           .ErrorValue => { expr = "e" + ids.decimal(live.slot(v.left)); }
           .Push => {
-            let copy = values[v.right].typeName.startsWith("Wire:");
-            if (live.step(v.right).kind == JsKind.Load) {
-              if (values[v.right].op == "snapshot") { copy = true; }
-            }
-            if (stores) {
-              if (graph.declarationId(values[v.right].typeName) >= 0) { copy = true; }
-            }
-            if (copy) { b = "nxValueCopy(" + b + ")"; collections = true; }
+            if (step.copy) { b = "nxValueCopy(" + b + ")"; }
             line = a + ".push(" + b + ");";
           }
           .Length => { expr = a + ".length"; }
           .Address => {
             if (op == "object address") { name = a + "[" + ids.decimal(v.right) + "]"; }
             else {
-              indexed = true;
               name = a + "[nxIndex(" + a + ", " + b + ")]";
             }
           }
@@ -353,7 +303,7 @@ class JsEmitter {
           .Log => {
             let text = a;
             if (this.scalar.wide(values[v.left].typeName)) { text = "String(" + a + ")"; }
-            if (values[v.left].typeName == "double") { decimals = true; text = "formatDouble(" + a + ")"; }
+            if (values[v.left].typeName == "double") { text = "formatDouble(" + a + ")"; }
             line = "console.log(" + text + ");";
           }
           .Return => {
@@ -368,18 +318,6 @@ class JsEmitter {
           .Repeat => { line = "}"; }
           .Runtime => {
             let symbol = op.substring(3, op.length());
-            if (symbol == "nxHttpWrite") {
-              if (linked.contains("|nxHttpRequest|") == false) {
-                let transport = live.helper("nxHttpRequest");
-                helpers = helpers + transport + lf;
-                linked = linked + "nxHttpRequest|";
-              }
-            }
-            if (linked.contains("|" + symbol + "|") == false) {
-              let source = live.helper(symbol);
-              helpers = helpers + source + lf;
-              linked = linked + symbol + "|";
-            }
             if (symbol == "nxMount") { if (graph.hasServerRoutes()) { symbol = "nxMountServer"; } }
             let call = symbol + "(" + this.arguments(values, names, v.right) + ")";
             if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
@@ -393,9 +331,6 @@ class JsEmitter {
           .Cast => { expr = this.scalar.cast(values[v.left].typeName, v.typeName, a); }
           .Binary => {
             expr = this.scalar.binary(v, values[v.left].typeName, a, b);
-            if (v.binary == BinaryOp.ShiftLeft) { if (this.scalar.wide(v.typeName)) { shifts = true; } }
-            if (v.binary == BinaryOp.ShiftRight) { if (this.scalar.wide(v.typeName)) { shifts = true; } }
-            if (expr.startsWith("divide(")) { division = true; }
           }
           .Listen => {
             name = "m" + ids.decimal(live.slot(target));
@@ -403,7 +338,6 @@ class JsEmitter {
               let view = plan.item(owner);
               let context = "c";
               if (view.component == false) { context = "c.scopes.s" + ids.decimal(live.file(view.scope)) + ".owner"; }
-              bound = true;
               name = "nxBound(" + context + ", " + name + ")";
             }
           }
@@ -458,79 +392,20 @@ class JsEmitter {
     // Prefixes are inserted after lowering. Offsets are Unicode scalars.
     let bodyLength = 0;
     if (positions) { bodyLength = code.length(); }
-    if (strings.counts()) { code = this.helper("scalar-count") + code; }
-    if (strings.slices()) { code = this.helper("substring") + code; }
-    if (strings.offsets()) { code = this.helper("scalar-index") + code; }
-    if (strings.boundaries()) { code = this.helper("utf8") + code; }
-    if (shifts) { code = this.helper("shift") + code; }
-    if (division) { code = this.helper("divide") + code; }
-    if (decimals) { code = this.helper("format-double") + code; }
     if (mounted) {
-      let controls = forms;
-      let property = forms;
-      let attribute = false;
-      let children = false;
-      let branch = false;
-      let repeat = false;
-      let formStore = false;
-      for (let k = 0; k < plan.length(); k = k + 1) {
-        let p = plan.part(k);
-        if (plan.enabled(p.file)) {
-          if (p.child >= 0) { children = true; }
-          let operation = plan.webPart(k).operation;
-          if (operation == "nxBranch") { branch = true; }
-          if (operation == "nxRepeat") { repeat = true; }
-          if (operation == "nxAttribute") { attribute = true; }
-          if (p.kind == "property") {
-            if (p.name == "routerParams") { attribute = true; }
-            property = true;
-          }
-          if (p.kind == "twoWay") { controls = true; }
-          if (p.kind == "event") { if (p.name == "valueChange") { controls = true; } }
-          if (p.kind == "property") { if (p.name == "storeForm") { formStore = true; } }
-        }
-      }
-      if (graph.routeCount() > 0) {
-        if (graph.hasServerRoutes()) { helpers = this.helper("nxHydrate") + helpers; }
-        if (graph.guardCount() > 0) { helpers = this.helper("nxGuards") + helpers; }
-        else { helpers = this.helper("nxNavigation") + helpers; }
-        helpers = this.helper("nxHistory") + this.files.readText(this.location.root("NAXUS_SDK") + "/packages/@naxus/router/router.mjs") + helpers;
-        if (positions) {
-          for (let r = 0; r < graph.routeCount() - 1; r = r + 1) { console.log("route", graph.route(r).pattern); }
-        }
-      }
-      if (controls) { helpers = this.helper("nxInput") + helpers; }
-      if (forms) { helpers = this.files.readText(this.location.root("NAXUS_SDK") + "/packages/@naxus/forms/forms.mjs") + helpers; }
-      if (formStore) { helpers = this.files.readText(this.location.root("NAXUS_SDK") + "/packages/@naxus/store-forms/connect.mjs") + helpers; }
-      if (bound) { helpers = this.helper("nxBound") + helpers; }
-      if (children) { helpers = this.helper("nxChild") + helpers; }
-      if (attribute) { helpers = this.helper("nxAttribute") + helpers; }
-      if (property) { helpers = this.helper("nxProperty") + helpers; }
-      if (repeat) { helpers = this.helper("nxRepeat") + helpers; }
-      if (branch) { helpers = this.helper("nxBranch") + helpers; }
-      if (repeat) { branch = true; }
-      if (branch) {
-        helpers = this.helper("nxBlocks") + helpers;
-        if (positions) {
-          for (let k = 0; k < plan.length(); k = k + 1) {
-            let part = plan.part(k);
-            if (part.kind == "track") {
-              if (plan.enabled(part.file)) { console.log("track", this.views.track(plan, k), graph.path(part.html), part.start); }
-            }
-          }
-        }
-      }
-    }
-    // Link exactly the store implementations selected by the emitted factories.
-    let kinds = new List<int> {};
-    if (mounted) {
-      kinds.add(0);
-      kinds.add(0);
-      let sites = new List<int> {};
-      code = this.views.emit(graph, plan, values, live, initial, lf, sites, kinds, stamps) + code;
-      if (sites.length() > 0) { helpers = this.helper("nxLiteral") + helpers; }
       if (positions) {
-        if (stores) { this.stores.positions(graph, plan, values, live); }
+        for (let r = 0; r < graph.routeCount() - 1; r = r + 1) { console.log("route", graph.route(r).pattern); }
+        for (let k = 0; k < plan.length(); k = k + 1) {
+          let part = plan.part(k);
+          if (part.kind == "track") {
+            if (plan.enabled(part.file)) { console.log("track", this.views.track(plan, k), graph.path(part.html), part.start); }
+          }
+        }
+      }
+      let sites = new List<int> {};
+      code = this.views.emit(graph, plan, values, live, initial, lf, sites, links, stamps) + code;
+      if (positions) {
+        if (stores) { this.stores.positions(graph, plan, values, live, links); }
         for (let j = 0; j < plan.length(); j = j + 1) {
           let part = plan.part(j);
           if (plan.enabled(part.file)) {
@@ -551,19 +426,23 @@ class JsEmitter {
         }
       }
     }
-    if (stores) {
-      let packages = this.location.root("NAXUS_SDK") + "/packages/@naxus/";
-      helpers = this.helper("nxValues") + helpers;
-      if (kinds[0] == 1) {
-        collections = true;
-        helpers = this.files.readText(packages + "store/selection.mjs") + helpers;
+    let helpers = "";
+    for (let j = 0; j < links.count(); j = j + 1) {
+      let name = links.item(j).name;
+      let source = links.source(j);
+      if (name == "nxJsonStrict") {
+        let syntax = this.quote(this.json.alphabet()) + "," + this.quote(this.json.numberEdges()) + "," + this.quote(this.json.numberFinal());
+        let policy = new JsonPolicy { api: "strict" };
+        syntax = syntax + "," + this.quote(policy.reason("root")) + "," + this.quote(policy.unknown()) + "," + this.quote(policy.duplicate());
+        syntax = syntax + "," + this.quote(this.json.container(false)) + "," + this.quote(this.json.container(true));
+        syntax = syntax + "," + this.quote(this.json.nil()) + "," + this.quote(this.json.truth(true)) + "," + this.quote(this.json.truth(false));
+        helpers = helpers + "const nxJsonSyntax=[" + syntax + "];" + lf;
       }
-      if (kinds[1] == 1) { helpers = this.files.readText(packages + "store-forms/product.mjs") + helpers; }
+      if (name == "nxChannel") { source = this.channelDispatch(source); }
+      helpers = helpers + source;
+      if (source.endsWith(lf) == false) { helpers = helpers + lf; }
     }
-    if (indexed) { helpers = this.helper("nxIndex") + helpers; }
-    if (collections) { helpers = this.helper("nxValueCopy") + helpers; }
-    if (channels) { helpers = this.channelDispatch() + helpers; }
-    if (helpers != "") { code = helpers + code; }
+    if (helpers != "") { code = helpers + descriptors + code; }
     if (state != "") { code = state + code; }
     if (positions) { console.log("prefix", code.length() - bodyLength); }
     return new JsOutput { module: code + end, unsupported: -1, missingRoute: -1 };
@@ -571,9 +450,8 @@ class JsEmitter {
 
   // JS Set provides stable identities and insertion order. Materialize
   // the registration frontier once, then check each live ticket in turn.
-  channelDispatch(): string {
+  channelDispatch(channel: string): string {
     let policy = new ReactivePolicy { api: "owner" };
-    let channel = this.helper("nxChannel");
     let marker = "nxDeliver(handlers, value);";
     let at = channel.indexOf(marker);
     if (at < 0) { return channel; }
@@ -583,9 +461,5 @@ class JsEmitter {
     if (policy.reverse(false)) { order = order + ".reverse()"; }
     let loop = "for (const handler of " + order + ") {" + this.ending.lf() + "          " + selected + "handler(value);" + this.ending.lf() + "        }";
     return channel.substring(0, at) + loop + channel.substring(at + marker.length(), channel.length());
-  }
-
-  helper(name: string): string {
-    return this.files.readText(this.location.root("NAXUS_SDK") + "/runtime/js/" + name + ".mjs");
   }
 }

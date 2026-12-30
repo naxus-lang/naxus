@@ -1,0 +1,5 @@
+// The first retained use owns any missing-input diagnostic.
+struct JsRequirement {
+  name: string;
+  site: int;
+}

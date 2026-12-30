@@ -13,27 +13,11 @@ object JsLive {
 
   private entry: int;
   private steps: List<JsStep>;
-  private helpers: List<string>;
-  private sources: List<string>;
-
   start(index: int): void { this.entry = index; }
   first(): int { return this.entry; }
   accept(step: JsStep): void { this.steps.add(step); }
   limit(): int { return this.steps.length(); }
   step(i: int): JsStep { return this.steps[i]; }
-
-  // Check helper availability once. Reuse precisely the source checked.
-  addHelper(name: string, text: string): void {
-    this.helpers.add(name);
-    this.sources.add(text);
-  }
-
-  helper(name: string): string {
-    for (let i = 0; i < this.helpers.length(); i = i + 1) {
-      if (this.helpers[i] == name) { return this.sources[i]; }
-    }
-    return "";
-  }
 
   index(g: SourceGraph, values: List<CheckedValue>): void {
     for (let i = 0; i < values.length(); i = i + 1) {

@@ -5,6 +5,8 @@ import { Numbers } from 'tooling';
 import { Sha256 } from '@naxus/io/sha256';
 import { Environment } from '@naxus/process/environment';
 import { QueryCache } from './query-cache.nx';
+import { JsPlan } from '../codegen/js/js-plan.nx';
+import { JsRequirement } from '../codegen/js/js-requirement.nx';
 import { JsChecks } from '../codegen/js/js-checks.nx';
 import { JsLive } from '../codegen/js/js-live.nx';
 import { JsStep } from '../codegen/js/js-step.nx';
@@ -84,7 +86,7 @@ class FrontEnd {
     return new FrontResult { status: status, root: -1, key: "", module: "" };
   }
 
-  validate(graph: SourceGraph, values: List<CheckedValue>, result: int, options: List<string>, failure: int, preserve: boolean): int {
+  validate(graph: SourceGraph, values: List<CheckedValue>, result: int, options: List<string>, failure: int, preserve: boolean, reason: string): int {
     if (this.config.javascript(options)) {
       for (let file = 0; file < graph.size(); file = file + 1) {
         let index = graph.lastNode(file);
@@ -108,6 +110,7 @@ class FrontEnd {
         // Recheck only the failure path. Successful builds need no per-value source map.
         let index = failure;
         let message = "NX2603 unsupported JS operation: " + values[index].op + " (" + values[index].typeName + ")";
+        if (reason != "") { message = "NX2603 " + reason; }
         graph.locate(index);
         let replay = new List<CheckedValue> {};
         let fresh = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
@@ -360,17 +363,21 @@ class FrontEnd {
     if (plan.stop == AnalysisStop.Layout) { return this.finished(this.inspection.layout(graph)); }
     if (js) {
       let live = new JsLive {
-        steps: new List<JsStep> {}, helpers: new List<string> {}, sources: new List<string> {}, entry: 0,
+        steps: new List<JsStep> {}, entry: 0,
         files: new List<int> {}, heads: new List<int> {}, symbols: new List<int> {}, marks: new List<int> {}, queue: new List<int> {}
       };
-      let failure = this.jsChecks.check(values, result, graph, views, live);
-      if (this.validate(graph, values, result, options, failure, preserve) != 0) { return this.finished(1); }
+      let links = new JsPlan {
+        requirements: new List<JsRequirement> {}, sources: new List<string> {}, packages: new List<string> {},
+        states: new List<int> {}, products: new List<int> {}, literals: new List<int> {}, reason: ""
+      };
+      let failure = this.jsChecks.check(values, result, graph, views, live, options, links);
+      if (this.validate(graph, values, result, options, failure, preserve, links.error()) != 0) { return this.finished(1); }
       if (plan.stop != AnalysisStop.Generate) {
         if (plan.ssrSource == false) { return this.validated(graph, packages); }
       }
       if (graph.hasServerRoutes()) { renderSource = this.html.emit(graph, views, stamps, ops); }
       if (plan.stop == AnalysisStop.Generate) {
-        let output = this.js.emit(values, result, graph.tracing(), live, graph, views, stamps);
+        let output = this.js.emit(values, result, graph.tracing(), live, graph, views, stamps, links);
         if (output.missingRoute >= 0) {
           let route = graph.route(output.missingRoute);
           this.renderer.display(graph, route.file, 0, "missing SSR version for route " + route.path);
@@ -380,7 +387,7 @@ class FrontEnd {
         generated = output.module;
       }
     } else {
-      if (this.validate(graph, values, result, options, -1, preserve) != 0) { return this.finished(1); }
+      if (this.validate(graph, values, result, options, -1, preserve, "") != 0) { return this.finished(1); }
     }
     if (plan.ssrSource) {
       if (renderSource == "") { console.log("expected a RenderMode.Server route"); return this.finished(1); }

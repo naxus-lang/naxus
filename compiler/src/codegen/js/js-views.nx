@@ -1,4 +1,5 @@
 import { JsScalar } from './js-scalar.nx';
+import { JsPlan } from './js-plan.nx';
 import { JsLive } from './js-live.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { JsStores } from './js-stores.nx';
@@ -197,27 +198,7 @@ class JsViews {
     return initial;
   }
 
-  // Only a sole, nonblank text child in a fixed element. Parts before
-  // the text can be attributes or bindings, but never another child.
-  standalone(plan: ViewPlan, base: int, p: ViewPart): boolean {
-    if (p.owner < 0) { return false; }
-    let tag = plan.part(base + p.owner).name;
-    if ("|textarea|option|select|script|style|title|router-outlet|".contains("|" + tag + "|")) { return false; }
-    let end = base + p.index;
-    if (end + 1 < plan.length()) {
-      let next = plan.part(end + 1);
-      if (next.file == p.file) { if (next.owner == p.owner) { return false; } }
-    }
-    for (let k = base + p.owner + 1; k < end; k = k + 1) {
-      if ("|element|literal|text|if|for|".contains("|" + plan.part(k).kind + "|")) { return false; }
-    }
-    for (let k = 0; k < p.value.length(); k = k + 1) {
-      if (p.value.codePointAt(k) > 32) { return true; }
-    }
-    return false;
-  }
-
-  dom(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, f: int, lf: string, scope: int, claim: boolean, sites: List<int>): string {
+  dom(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, f: int, lf: string, scope: int, claim: boolean, sites: List<int>, links: JsPlan): string {
     let owner = "c";
     if (scope >= 0) { owner = "v"; }
     let slots = "";
@@ -340,9 +321,9 @@ class JsViews {
                   call = "nxRepeat(" + owner + "," + name + "," + this.id(this.track(plan, keyNode)) + ",()=>" + value + "," + row + "=>" + track;
                 }
                 nodes = nodes + "const " + name + "=" + parent + ".appendChild(document.createComment(''));" + lf;
-                call = call + ",(v," + row + ")=>{" + lf + this.dom(g, plan, values, live, f, lf, p.index, false, sites) + "}";
+                call = call + ",(v," + row + ")=>{" + lf + this.dom(g, plan, values, live, f, lf, p.index, false, sites, links) + "}";
                 if (node.alternate >= 0) {
-                  call = call + ",v=>{" + lf + this.dom(g, plan, values, live, f, lf, node.alternate, false, sites) + "}";
+                  call = call + ",v=>{" + lf + this.dom(g, plan, values, live, f, lf, node.alternate, false, sites, links) + "}";
                 }
                 bindings = bindings + "let u" + name + ";" + lf;
                 children = children + "u" + name + "=" + call + ");" + lf + "u" + name + "();" + lf;
@@ -358,9 +339,7 @@ class JsViews {
                 }
               } else {
                 if (operation == "literal") {
-                  let single = false;
-                  if (scope < 0) { if (g.hasServerRoutes() == false) { single = this.standalone(plan, base, p); } }
-                  if (single) {
+                  if (links.standalone(j)) {
                     nodes = nodes + "nxLiteral(c," + parent + "," + this.id(sites.length()) + "," + this.literal.quote(p.value) + ");" + lf;
                     sites.add(j);
                   } else { nodes = nodes + parent + ".append(" + this.literal.quote(p.value) + ");" + lf; }
@@ -388,8 +367,8 @@ class JsViews {
     return nodes + bindings + children;
   }
 
-  emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, initial: List<string>, lf: string, sites: List<int>, kinds: List<int>, stamps: List<string>): string {
-    let code = this.stores.emit(g, plan, values, live, initial, -1, lf, kinds);
+  emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, initial: List<string>, lf: string, sites: List<int>, links: JsPlan, stamps: List<string>): string {
+    let code = this.stores.emit(g, plan, values, live, initial, -1, lf, links);
     for (let k = 0; k < plan.count(); k = k + 1) {
       let view = plan.item(k);
       let f = view.file;
@@ -398,7 +377,7 @@ class JsViews {
         if (view.scope >= 0) {
           code = code + "c.scopes={...c.scopes,s" + this.id(live.file(view.scope)) + ":{owner:c}};" + lf;
         }
-        if (view.scope >= 0) { code = code + this.stores.emit(g, plan, values, live, initial, view.scope, lf, kinds); }
+        if (view.scope >= 0) { code = code + this.stores.emit(g, plan, values, live, initial, view.scope, lf, links); }
         let connect = "";
         let claim = plan.initialBase(f) >= 0;
         for (let j = 0; j < live.declarations(); j = j + 1) {
@@ -440,7 +419,7 @@ class JsViews {
           }
         }
         if (init >= 0) { code = code + "m" + this.id(init) + "(c);" + lf; }
-        code = code + this.dom(g, plan, values, live, f, lf, -1, claim, sites) + "}" + lf;
+        code = code + this.dom(g, plan, values, live, f, lf, -1, claim, sites, links) + "}" + lf;
       }
     }
     if (g.routeCount() > 0) {

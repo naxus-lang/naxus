@@ -1,0 +1,68 @@
+import { LineEnding } from '@naxus/io/line-ending';
+import { Test, Expect } from '@naxus/test';
+import { DependencySnapshot, ResolvedDependency, ResolvedEdge } from 'tooling';
+import { JsPlan } from './js-plan.nx';
+import { JsRequirement } from './js-requirement.nx';
+import { JsSelection } from './js-selection.nx';
+import { JsInputs } from './js-inputs.nx';
+
+class JsSelectionTest {
+  constructor(private snapshot: DependencySnapshot, private selection: JsSelection, private inputs: JsInputs, private lines: LineEnding) {}
+
+  @Test("live sources use the resolved member and never a Native receipt edge")
+  sources() {
+    let data = new List<string> {};
+    data.add("/resolved"); data.add("test");
+    data.add("local/:alias"); data.add("#books");
+    data.add("need/#books:leaf"); data.add("1");
+    data.add("need/:@team/leaf"); data.add("1");
+    data.add("need/:dev"); data.add("1");
+    data.add("/dev/need/:dev"); data.add("yes");
+    data.add("/recorded-link/leaf"); data.add("receipt");
+    data.add("package/#books"); data.add("/books");
+    data.add("package/leaf"); data.add("/books/leaf");
+    data.add("package/@team/leaf"); data.add("/team/leaf");
+    data.add("/unit/@team/leaf"); data.add("native");
+    data.add("package/receipt"); data.add("/receipt");
+    data.add("package/dev"); data.add("/dev");
+    let packages = new List<ResolvedDependency> {};
+    let edges = new List<ResolvedEdge> {};
+    Expect.equal(this.snapshot.checked(data, packages, edges), true);
+    let links = new JsPlan {
+      requirements: new List<JsRequirement> {}, sources: new List<string> {}, packages: new List<string> {},
+      states: new List<int> {}, products: new List<int> {}, literals: new List<int> {}, reason: ""
+    };
+    Expect.equal(this.selection.source("/books/leaf/item.nx", packages, edges, links), true);
+    Expect.equal(links.selected("leaf"), true);
+    Expect.equal(links.selected("#books"), false);
+    Expect.equal(this.selection.source("/books/leaf/item.nx", packages, edges, links), true);
+    Expect.equal(links.selected("leaf"), true);
+    Expect.equal(this.selection.source("/team/leaf/item.nx", packages, edges, links), false);
+    Expect.equal(this.selection.source("/receipt/item.nx", packages, edges, links), false);
+    Expect.equal(this.selection.source("/dev/item.nx", packages, edges, links), true);
+    Expect.equal(links.selected("dev"), true);
+    Expect.equal(this.selection.source("/books/item.nx", packages, edges, links), true);
+    Expect.equal(links.selected("#books"), true);
+    Expect.equal(links.selected("receipt"), false);
+    Expect.equal(links.selected("@team/leaf"), false);
+  }
+
+  @Test("a shared or cyclic browser binding is requested once with the original site")
+  closure() {
+    let links = new JsPlan {
+      requirements: new List<JsRequirement> {}, sources: new List<string> {}, packages: new List<string> {},
+      states: new List<int> {}, products: new List<int> {}, literals: new List<int> {}, reason: ""
+    };
+    links.need("first", 7);
+    links.need("second", 9);
+    let lf = this.lines.lf();
+    let ok = this.inputs.expand(links, "first shared" + lf + "second shared" + lf + "shared first" + lf + "unused absent" + lf);
+    Expect.equal(ok, true);
+    let shared = links.item(2);
+    Expect.equal(links.count(), 3);
+    Expect.equal(shared.name, "shared");
+    Expect.equal(shared.site, 7);
+    let invalid = this.inputs.expand(links, "first ../lib" + lf);
+    Expect.equal(invalid, false);
+  }
+}

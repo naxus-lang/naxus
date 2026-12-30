@@ -1,0 +1,134 @@
+import { ResolvedDependency, ResolvedEdge } from 'tooling';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+import { JsPlan } from './js-plan.nx';
+import { JsKind } from './js-kind.nx';
+import { JsLive } from './js-live.nx';
+import { JsTypes } from './js-types.nx';
+import { JsSymbols } from './js-symbols.nx';
+import { JsViewInputs } from './js-view-inputs.nx';
+
+class JsSelection {
+  constructor(private types: JsTypes, private symbols: JsSymbols, private views: JsViewInputs) {}
+
+  // Re-exports and aliases point at the checked declaration's source.
+  // Only manifest edges admit source code. Receipt links describe Native.
+  source(path: string, packages: List<ResolvedDependency>, edges: List<ResolvedEdge>, links: JsPlan): boolean {
+    // The app and official SDK sources have no resolved package root.
+    // A nested workspace member belongs to its most specific root.
+    let owner = -1;
+    let length = 0;
+    for (let i = 0; i < packages.length(); i = i + 1) {
+      let base = packages[i].root;
+      if (base.length() > length) {
+        if (path.startsWith(base + "/")) { owner = i; length = base.length(); }
+      }
+    }
+    if (owner < 0) { return true; }
+    let item = packages[owner];
+    if (item.unit != "") { return false; }
+    let name = item.name;
+    if (links.selected(name)) { return true; }
+    for (let j = 0; j < edges.length(); j = j + 1) {
+      let edge = edges[j];
+      if (edge.target == name) {
+        if (edge.recordedLink == false) {
+          if (edge.development == false) { links.select(name); return true; }
+          if (item.development) { links.select(name); return true; }
+        }
+      }
+    }
+    return false;
+  }
+
+  declarations(graph: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive,
+               packages: List<ResolvedDependency>, edges: List<ResolvedEdge>, links: JsPlan): int {
+    if (packages.length() == 0) { if (plan.entry() < 0) { return -1; } }
+    for (let j = 0; j < live.declarations(); j = j + 1) {
+      let i = live.declaration(j);
+      if (live.has(i)) {
+        let op = values[i].op;
+        if (packages.length() > 0) {
+          let name = this.symbols.receiver(op);
+          let file = graph.named(name);
+          if (file < 0) { return links.fail("unknown JS receiver " + name, i); }
+          if (this.source(graph.path(file), packages, edges, links) == false) {
+            return links.fail("missing JS implementation " + name, i);
+          }
+        }
+        if (op.startsWith("static:Object:")) {
+          let owner = this.symbols.owner(plan, op);
+          if (owner >= 0) {
+            let file = plan.item(owner).file;
+            if (graph.isState(file)) {
+              if (links.hasStore(file) == false) { links.store(file, this.views.direct(graph, plan, file), i); }
+            }
+          }
+        }
+      }
+    }
+    return -1;
+  }
+
+  copy(graph: SourceGraph, values: List<CheckedValue>, live: JsLive, kind: JsKind, i: int, stores: boolean): boolean {
+    let v = values[i];
+    if (kind == JsKind.Local) {
+      if (v.typeName.startsWith("Wire:")) { if (values[v.left].op != "json:strict") { return true; } }
+    }
+    if (kind == JsKind.Load) { if (v.op != "load") { return true; } }
+    if (kind == JsKind.Store) {
+      if (v.typeName.startsWith("List:")) { return true; }
+      if (v.typeName.startsWith("Wire:")) { return true; }
+      if (stores) { if (this.types.wide(v.typeName) == false) {
+        return "|string|double|boolean|".contains("|" + v.typeName + "|") == false;
+      } }
+    }
+    if (kind == JsKind.Push) {
+      if (values[v.right].typeName.startsWith("Wire:")) { return true; }
+      if (live.step(v.right).kind == JsKind.Load) {
+        if (values[v.right].op == "snapshot") { return true; }
+      }
+      if (stores) { return graph.declarationId(values[v.right].typeName) >= 0; }
+    }
+    return false;
+  }
+
+  text(links: JsPlan, op: string, kind: string, i: int): void {
+    if (op == "text:index_of") { if (kind != "boolean") { links.need("scalar-count", i); } }
+    if (op == "text:length") { links.need("scalar-count", i); }
+    if (op == "text:bytes") { links.need("scalar-count", i); links.need("utf8", i); }
+    if (op == "text:scalar_index") { links.need("utf8", i); }
+    if (op == "text:byte_offset") { links.need("utf8", i); }
+    if (op == "text:char_at") { links.need("scalar-index", i); }
+    if (op == "text:code_point_at") { links.need("scalar-index", i); }
+    if (op == "text:substring") { links.need("substring", i); }
+  }
+
+  collect(links: JsPlan, values: List<CheckedValue>, i: int, kind: JsKind, owner: int): void {
+    let v = values[i];
+    if (kind == JsKind.Runtime) { links.need(v.op.substring(3, v.op.length()), i); }
+    if (kind == JsKind.Envelope) { links.need("nxJsonEnvelope", i); }
+    if (kind == JsKind.Strict) { links.need("nxJsonStrict", i); }
+    if (kind == JsKind.Record) { links.need("nxJsonRecord", i); }
+    if (kind == JsKind.Text) { this.text(links, v.op, v.typeName, i); }
+    if (kind == JsKind.Log) { if (values[v.left].typeName == "double") { links.need("format-double", i); } }
+    if (kind == JsKind.Listen) { if (owner >= 0) { links.need("nxBound", i); } }
+    if (kind == JsKind.Address) { if (v.op != "object address") { links.need("nxIndex", i); } }
+    if (kind == JsKind.Static) {
+      if (v.typeName == "Observable:int") { links.need("nxChannel", i); }
+      if (v.typeName.startsWith("EventEmitter:")) { links.need("nxChannel", i); }
+    }
+    if (kind == JsKind.Binary) {
+      if (this.types.wide(v.typeName)) {
+        if (v.binary == BinaryOp.ShiftLeft) { links.need("shift", i); }
+        if (v.binary == BinaryOp.ShiftRight) { links.need("shift", i); }
+        if (v.binary == BinaryOp.Divide) { links.need("divide", i); }
+        if (v.binary == BinaryOp.Remainder) { links.need("divide", i); }
+      }
+    }
+    if (v.typeName.startsWith("FormGroup:")) { links.forms(i); }
+    if (v.typeName.startsWith("FormControl:")) { links.forms(i); }
+  }
+}

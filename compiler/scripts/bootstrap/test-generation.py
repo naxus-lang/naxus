@@ -84,7 +84,7 @@ def instrument(seed, top):
         ("project/syntax-image", "this.hits = this.hits + 1;", "image", 1),
         ("source/syntax-cache", "this.hits = this.hits + 1;", "hit", 1),
         ("source/public-definition", "input: this.files.readText(path)", "compare", 1),
-        ("codegen/js/js-checks", "let text = this.files.readText(", "helper", 1),
+        ("codegen/js/js-inputs", "let text = this.files.readText(", "helper", 1),
     ]:
         path = src / (file + ".nx")
         code = path.read_text()

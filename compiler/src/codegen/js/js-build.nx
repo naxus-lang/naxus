@@ -1,20 +1,15 @@
 import { OutputFiles } from '../../driver/output-files.nx';
 import { Sha256 } from '@naxus/io/sha256';
 import { TemporaryDirectory } from '@naxus/io/temporary-directory';
-import { ResolvedDependency, ResolvedEdge } from 'tooling';
 import { BuildOutput } from '../../project/build-output.nx';
-import { Manifest, DependencySnapshot } from 'tooling';
+import { Manifest } from 'tooling';
 import { Files } from '@naxus/io/files';
 
 class JsBuild {
-  constructor(private outputs: OutputFiles, private snapshots: DependencySnapshot, private output: BuildOutput, private config: Manifest, private sha: Sha256, private temporary: TemporaryDirectory, private files: Files) {}
+  constructor(private outputs: OutputFiles, private output: BuildOutput, private config: Manifest, private sha: Sha256, private temporary: TemporaryDirectory, private files: Files) {}
 
   build(module: string, options: List<string>): int {
-    // JS publishes only after the same full resolution as Native. Receipt
-    // references are metadata, never inputs to the JavaScript module.
-    let dependencies = new List<ResolvedDependency> {};
-    let edges = new List<ResolvedEdge> {};
-    if (this.snapshots.checked(options, dependencies, edges) == false) { return 1; }
+    // Publish the fully checked module without reopening dependencies.
     let base = this.config.storage(options);
     let dir = this.output.profile(options, this.config.get(options, "/mode", "debug"));
     let target = dir + "/main.mjs";

@@ -1,0 +1,79 @@
+import { JsPlan } from './js-plan.nx';
+import { Files } from '@naxus/io/files';
+import { FileInfo } from '@naxus/io/file-info';
+import { Installation } from '@naxus/process/installation';
+
+// The SDK owns the additional runtime symbols needed by its browser
+// bindings. A binding may only require another symbol, never a path.
+class JsInputs {
+  constructor(private info: FileInfo, private location: Installation, private files: Files) {}
+
+  symbol(name: string): boolean {
+    if (name == "") { return false; }
+    for (let k = 0; k < name.length(); k = k + 1) {
+      let c = name.codePointAt(k);
+      let ok = c == 95;
+      if (c >= 65) { if (c <= 90) { ok = true; } }
+      if (c >= 97) { if (c <= 122) { ok = true; } }
+      if (k > 0) {
+        if (c == 45) { ok = true; }
+        if (c >= 48) { if (c <= 57) { ok = true; } }
+      }
+      if (ok == false) { return false; }
+    }
+    return true;
+  }
+
+  read(path: string): string {
+    if (this.info.isFile(path) == false) { return ""; }
+    let text = this.files.readText(path);
+    return text;
+  }
+
+  expand(links: JsPlan, table: string): boolean {
+    if (table == "") { return false; }
+    let owners = new List<string> {};
+    let targets = new List<string> {};
+    let start = 0;
+    for (let i = 0; i < table.length(); i = i + 1) {
+      if (table.codePointAt(i) == 10) {
+        let row = table.substring(start, i);
+        let split = row.indexOf(" ");
+        if (split < 1) { return false; }
+        let name = row.substring(0, split);
+        let target = row.substring(split + 1, row.length());
+        if (this.symbol(name) == false) { return false; }
+        if (this.symbol(target) == false) { return false; }
+        owners.add(name);
+        targets.add(target);
+        start = i + 1;
+      }
+    }
+    if (start != table.length()) { return false; }
+    for (let j = 0; j < links.count(); j = j + 1) {
+      let item = links.item(j);
+      for (let k = 0; k < owners.length(); k = k + 1) {
+        if (owners[k] == item.name) { links.need(targets[k], item.site); }
+      }
+    }
+    return true;
+  }
+
+  load(links: JsPlan): int {
+    if (links.count() == 0) { return -1; }
+    let sdk = this.location.root("NAXUS_SDK");
+    let runtime = sdk + "/runtime/js/";
+    if (this.expand(links, this.read(runtime + "links.txt")) == false) {
+      return links.fail("invalid JS runtime dependencies links.txt", links.item(0).site);
+    }
+    for (let i = 0; i < links.count(); i = i + 1) {
+      let item = links.item(i);
+      let path = runtime + item.name + ".mjs";
+      if (item.name.contains("/")) { path = sdk + "/packages/@naxus/" + item.name + ".mjs"; }
+      let text = this.read(path);
+      if (text == "") { return links.fail("missing JS implementation " + item.name, item.site); }
+      links.accept(text);
+    }
+    return -1;
+  }
+}

@@ -1,4 +1,3 @@
-import { Installation } from '@naxus/process/installation';
 import { JsKind } from './js-kind.nx';
 import { JsStep } from './js-step.nx';
 import { JsTypes } from './js-types.nx';
@@ -10,13 +9,17 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
-import { Files } from '@naxus/io/files';
+import { JsInputs } from './js-inputs.nx';
+import { JsSelection } from './js-selection.nx';
+import { JsViewInputs } from './js-view-inputs.nx';
+import { JsPlan } from './js-plan.nx';
+import { DependencySnapshot, ResolvedDependency, ResolvedEdge } from 'tooling';
 
 // Validate all bodies, including unreachable ones. No JS names, expressions,
-// output positions or runtime links are constructed here.
+// output positions or JavaScript fragments are constructed here.
 class JsChecks {
   constructor(private reach: JsReachability, private symbols: JsSymbols, private types: JsTypes,
-              private files: Files, private location: Installation) {}
+              private snapshots: DependencySnapshot, private selection: JsSelection, private views: JsViewInputs, private inputs: JsInputs) {}
 
   rows(g: SourceGraph): string {
     let types = "|";
@@ -224,15 +227,11 @@ class JsChecks {
     return JsKind.Invalid;
   }
 
-  available(live: JsLive, name: string): boolean {
-    if (live.helper(name) != "") { return true; }
-    let text = this.files.readText(this.location.root("NAXUS_SDK") + "/runtime/js/" + name + ".mjs");
-    if (text == "") { return false; }
-    live.addHelper(name, text);
-    return true;
-  }
-
-  check(values: List<CheckedValue>, root: int, graph: SourceGraph, plan: ViewPlan, live: JsLive): int {
+  check(values: List<CheckedValue>, root: int, graph: SourceGraph, plan: ViewPlan, live: JsLive,
+        options: List<string>, links: JsPlan): int {
+    let dependencies = new List<ResolvedDependency> {};
+    let edges = new List<ResolvedEdge> {};
+    if (this.snapshots.checked(options, dependencies, edges) == false) { return links.fail("unresolved JS dependencies", root); }
     if (root + 1 != values.length()) { return root; }
     if (values[root].typeName == "string") {
       if (root != 0) { return root; }
@@ -247,6 +246,8 @@ class JsChecks {
     }
     live.start(entry);
     this.reach.analyze(graph, plan, values, entry, live);
+    let failed = this.selection.declarations(graph, plan, values, live, dependencies, edges, links);
+    if (failed >= 0) { return failed; }
     let events = graph.eventTypes();
     let mounted = plan.entry() >= 0;
     let rows = "|";
@@ -297,30 +298,22 @@ class JsChecks {
         if (owner >= 0) { instance = plan.item(owner).component; }
       }
       if (kind == JsKind.Finish) { instance = false; }
+      let copy = false;
       if (live.has(i)) {
-        if (kind == JsKind.Envelope) {
-          if (this.available(live, "nxJsonEnvelopeRules") == false) { return i; }
-          if (this.available(live, "nxJsonEnvelope") == false) { return i; }
-        }
+        this.selection.collect(links, values, i, kind, owner);
+        copy = this.selection.copy(graph, values, live, kind, i, links.stores());
+        if (copy) { links.need("nxValueCopy", i); }
         if (kind == JsKind.Strict) {
-          if (this.available(live, "nxJsonStrict") == false) { return i; }
           if (this.symbols.integerSlot(values[v.right].op)) {
             target = live.find(graph, values, this.symbols.integerReader(graph));
             if (target < 0) { return i; }
             if (live.has(target) == false) { return i; }
           }
         }
-        if (kind == JsKind.Record) {
-          if (this.available(live, "nxJsonRecordRules") == false) { return i; }
-          if (this.available(live, "nxJsonRecord") == false) { return i; }
-        }
-        if (v.op == "js:nxHttpWrite") { if (this.available(live, "nxHttpRequest") == false) { return i; } }
       }
-      if (kind == JsKind.Runtime) {
-        if (this.available(live, v.op.substring(3, v.op.length())) == false) { return i; }
-      }
-      live.accept(new JsStep { kind: kind, owner: owner, target: target });
+      live.accept(new JsStep { kind: kind, owner: owner, target: target, copy: copy });
     }
-    return -1;
+    this.views.collect(graph, plan, links, root);
+    return this.inputs.load(links);
   }
 }

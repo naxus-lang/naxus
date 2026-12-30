@@ -19,13 +19,17 @@ class JsSymbols {
     return "method:" + g.symbol(file, "JsonInteger") + ".readSigned$.string.int.int.boolean";
   }
 
-  owner(plan: ViewPlan, op: string): int {
-    if (plan.entry() < 0) { return -1; }
+  receiver(op: string): string {
     let start = 7;
     if (op.startsWith("static:Object:")) { start = 14; }
     let end = op.indexOf(".");
-    if (end <= start) { return -1; }
-    return plan.named(op.substring(start, end));
+    if (end <= start) { return ""; }
+    return op.substring(start, end);
+  }
+
+  owner(plan: ViewPlan, op: string): int {
+    if (plan.entry() < 0) { return -1; }
+    return plan.named(this.receiver(op));
   }
 
   fieldKey(plan: ViewPlan, f: int, name: string): string {

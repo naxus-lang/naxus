@@ -1,0 +1,142 @@
+import { JsPlan } from './js-plan.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+import { ViewPart } from '../../template/view-part.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+
+class JsViewInputs {
+  // Specialize only a complete scalar product with exactly one projection
+  // and one inverse Action. Any computation, alias or extra method keeps
+  // the normal transactional Store. Walk the three declarations in lockstep.
+  product(g: SourceGraph, f: int, method: int, action: int, model: string): boolean {
+    let nodes = g.nodes(f);
+    let methods = 0;
+    let fields = 0;
+    for (let k = nodes[g.declarationRoot(f)].left; k >= 0; k = nodes[k].left) {
+      if (nodes[nodes[k].right].kind == NodeKind.Method) { methods = methods + 1; }
+      else { fields = fields + 1; }
+    }
+    if (methods != 2) { return false; }
+    let body = nodes[nodes[method].right].left;
+    if (body < 0) { return false; }
+    if (nodes[body].left >= 0) { return false; }
+    let ret = nodes[nodes[body].right];
+    if (ret.kind != NodeKind.Return) { return false; }
+    let row = nodes[ret.left];
+    if (row.kind != NodeKind.New) { return false; }
+    let read = row.right;
+    let write = nodes[nodes[action].right].left;
+    let param = g.wordAt(f, nodes[nodes[nodes[action].left].left].right);
+    let file = g.importedFile(f, model);
+    let seen = "|";
+    for (let k = g.nodeAt(file, g.declarationRoot(file)).left; k >= 0; k = g.nodeAt(file, k).left) {
+      if (read < 0) { return false; }
+      if (write < 0) { return false; }
+      let key = g.wordAt(file, g.nodeAt(file, k).right);
+      let init = nodes[read].right;
+      if (nodes[init].kind != NodeKind.Initializer) { return false; }
+      if (g.wordAt(f, init) != key) { return false; }
+      let src = nodes[init].left;
+      if (nodes[src].kind != NodeKind.Field) { return false; }
+      if (nodes[nodes[src].left].kind != NodeKind.Atom) { return false; }
+      if (g.wordAt(f, nodes[src].left) != "this") { return false; }
+      let slot = g.wordAt(f, src);
+      if (seen.contains("|" + slot + "|")) { return false; }
+      seen = seen + slot + "|";
+      let stmt = nodes[nodes[write].right];
+      if (stmt.kind != NodeKind.Statement) { return false; }
+      let assign = nodes[stmt.left];
+      if (assign.kind != NodeKind.Assign) { return false; }
+      if (nodes[assign.left].kind != NodeKind.Field) { return false; }
+      if (nodes[assign.right].kind != NodeKind.Field) { return false; }
+      if (nodes[nodes[assign.left].left].kind != NodeKind.Atom) { return false; }
+      if (nodes[nodes[assign.right].left].kind != NodeKind.Atom) { return false; }
+      if (g.wordAt(f, nodes[assign.left].left) != "this") { return false; }
+      if (g.wordAt(f, assign.left) != slot) { return false; }
+      if (g.wordAt(f, nodes[assign.right].left) != param) { return false; }
+      if (g.wordAt(f, assign.right) != key) { return false; }
+      fields = fields - 1;
+      read = nodes[read].left;
+      write = nodes[write].left;
+    }
+    if (fields != 0) { return false; }
+    if (write >= 0) { return false; }
+    return read < 0;
+  }
+
+  direct(g: SourceGraph, plan: ViewPlan, file: int): boolean {
+    for (let k = 0; k < plan.length(); k = k + 1) {
+      let p = plan.part(k);
+      if (p.name == "storeForm") {
+        if (p.kind == "property") {
+          if (p.limit == p.first + 2) {
+            if (plan.enabled(p.file)) {
+              let read = plan.use(p.first);
+              if (read.source == file) { return this.product(g, file, read.declaration, plan.use(p.first + 1).declaration, read.typeName); }
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  // Only a sole, nonblank text child in a fixed element. Parts before
+  // the text can be attributes or bindings, but never another child.
+  standalone(plan: ViewPlan, base: int, p: ViewPart): boolean {
+    if (p.owner < 0) { return false; }
+    let tag = plan.part(base + p.owner).name;
+    if ("|textarea|option|select|script|style|title|router-outlet|".contains("|" + tag + "|")) { return false; }
+    let end = base + p.index;
+    if (end + 1 < plan.length()) {
+      let next = plan.part(end + 1);
+      if (next.file == p.file) { if (next.owner == p.owner) { return false; } }
+    }
+    for (let k = base + p.owner + 1; k < end; k = k + 1) {
+      if ("|element|literal|text|if|for|".contains("|" + plan.part(k).kind + "|")) { return false; }
+    }
+    for (let k = 0; k < p.value.length(); k = k + 1) {
+      if (p.value.codePointAt(k) > 32) { return true; }
+    }
+    return false;
+  }
+
+  collect(g: SourceGraph, plan: ViewPlan, links: JsPlan, site: int): boolean {
+    if (plan.entry() < 0) { return false; }
+    for (let k = 0; k < plan.length(); k = k + 1) {
+      let p = plan.part(k);
+      if (plan.enabled(p.file)) {
+        if (p.child >= 0) { links.need("nxChild", site); }
+        let operation = plan.webPart(k).operation;
+        if (operation == "nxBranch") { links.need("nxBranch", site); }
+        if (operation == "nxRepeat") { links.need("nxRepeat", site); }
+        if (operation == "nxAttribute") { links.need("nxAttribute", site); }
+        if (operation == "literal") {
+          if (plan.node(k).lifetime < 0) {
+            if (g.hasServerRoutes() == false) {
+              let base = plan.base(p.file);
+              if (this.standalone(plan, base, p)) {
+                if (plan.node(base + p.owner).child < 0) { links.literal(k, site); }
+              }
+            }
+          }
+        }
+        if (p.kind == "property") {
+          if (p.name == "routerParams") { links.need("nxAttribute", site); }
+          if (p.name == "storeForm") { links.need("store-forms/connect", site); }
+          links.need("nxProperty", site);
+        }
+        if (p.kind == "twoWay") { links.need("nxInput", site); }
+        if (p.kind == "event") { if (p.name == "valueChange") { links.need("nxInput", site); } }
+      }
+    }
+    if (g.routeCount() > 0) {
+      if (g.hasServerRoutes()) { links.need("nxHydrate", site); }
+      if (g.guardCount() > 0) { links.need("nxGuards", site); }
+      else { links.need("nxNavigation", site); }
+      links.need("nxHistory", site);
+      links.need("router/router", site);
+    }
+    return true;
+  }
+}

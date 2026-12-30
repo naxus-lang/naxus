@@ -1,46 +1,85 @@
+import { LineEnding } from '@naxus/io/line-ending';
 import { Test, Expect } from '@naxus/test';
 import { JsText } from './js-text.nx';
+import { JsInputs } from './js-inputs.nx';
+import { JsPlan } from './js-plan.nx';
+import { JsRequirement } from './js-requirement.nx';
+import { JsSelection } from './js-selection.nx';
 
 class JsTextTest {
+  constructor(private text: JsText, private selection: JsSelection, private inputs: JsInputs, private lines: LineEnding) {}
+
   @Test("string predicates need no scalar or UTF-8 helpers")
   predicates() {
-    let text = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
-    Expect.equal(text.call("text:index_of", "boolean", "s", "t"), "s.includes(t)");
-    Expect.equal(text.counts(), false);
-    Expect.equal(text.call("text:index_of", "int", "s", "t"), "scalarCount(s, s.indexOf(t))");
-    Expect.equal(text.counts(), true);
-    Expect.equal(text.offsets(), false);
-    Expect.equal(text.boundaries(), false);
+    Expect.equal(this.text.call("text:index_of", "boolean", "s", "t"), "s.includes(t)");
+    let links = new JsPlan {
+      requirements: new List<JsRequirement> {}, sources: new List<string> {}, packages: new List<string> {},
+      states: new List<int> {}, products: new List<int> {}, literals: new List<int> {}, reason: ""
+    };
+    this.selection.text(links, "text:index_of", "boolean", 4);
+    this.selection.text(links, "text:index_of", "boolean", 7);
+    Expect.equal(links.count(), 0);
+    Expect.equal(this.text.call("text:index_of", "int", "s", "t"), "scalarCount(s, s.indexOf(t))");
+    this.selection.text(links, "text:index_of", "int", 4);
+    this.selection.text(links, "text:index_of", "int", 7);
+    Expect.equal(links.count(), 1);
+    let item0 = links.item(0);
+    Expect.equal(item0.name, "scalar-count");
+    Expect.equal(item0.site, 4);
   }
 
   @Test("substring requests both bounds conversion and range checks")
   bounds() {
-    let text = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
-    Expect.equal(text.call("text:substring", "string", "s", "i, j"), "substring(s, i, j)");
-    Expect.equal(text.slices(), true);
-    Expect.equal(text.offsets(), true);
-    Expect.equal(text.counts(), false);
-    Expect.equal(text.boundaries(), false);
+    Expect.equal(this.text.call("text:substring", "string", "s", "i, j"), "substring(s, i, j)");
+    let links = new JsPlan {
+      requirements: new List<JsRequirement> {}, sources: new List<string> {}, packages: new List<string> {},
+      states: new List<int> {}, products: new List<int> {}, literals: new List<int> {}, reason: ""
+    };
+    this.selection.text(links, "text:substring", "string", 4);
+    this.selection.text(links, "text:substring", "string", 7);
+    let lf = this.lines.lf();
+    let ok = this.inputs.expand(links, "substring scalar-index" + lf);
+    Expect.equal(ok, true);
+    Expect.equal(links.count(), 2);
+    let item0 = links.item(0);
+    Expect.equal(item0.name, "substring");
+    Expect.equal(item0.site, 4);
+    let item1 = links.item(1);
+    Expect.equal(item1.name, "scalar-index");
+    Expect.equal(item1.site, 4);
   }
 
   @Test("charAt seeks a scalar without substring bounds or byte conversions")
   character() {
-    let text = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
-    let expr = text.call("text:char_at", "string", "s", "i");
+    let expr = this.text.call("text:char_at", "string", "s", "i");
     Expect.equal(expr.contains("s.codePointAt(scalarOffset(s, i))"), true);
-    Expect.equal(text.offsets(), true);
-    Expect.equal(text.slices(), false);
-    Expect.equal(text.boundaries(), false);
-    Expect.equal(text.counts(), false);
+    let links = new JsPlan {
+      requirements: new List<JsRequirement> {}, sources: new List<string> {}, packages: new List<string> {},
+      states: new List<int> {}, products: new List<int> {}, literals: new List<int> {}, reason: ""
+    };
+    this.selection.text(links, "text:char_at", "string", 4);
+    this.selection.text(links, "text:char_at", "string", 7);
+    Expect.equal(links.count(), 1);
+    let item0 = links.item(0);
+    Expect.equal(item0.name, "scalar-index");
+    Expect.equal(item0.site, 4);
   }
 
   @Test("byte length uses the UTF-8 boundary after the last scalar")
   byteCount() {
-    let text = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
-    Expect.equal(text.call("text:bytes", "int", "s", ""), "utf8Boundary(s, scalarCount(s), false)");
-    Expect.equal(text.counts(), true);
-    Expect.equal(text.boundaries(), true);
-    Expect.equal(text.offsets(), false);
-    Expect.equal(text.slices(), false);
+    Expect.equal(this.text.call("text:bytes", "int", "s", ""), "utf8Boundary(s, scalarCount(s), false)");
+    let links = new JsPlan {
+      requirements: new List<JsRequirement> {}, sources: new List<string> {}, packages: new List<string> {},
+      states: new List<int> {}, products: new List<int> {}, literals: new List<int> {}, reason: ""
+    };
+    this.selection.text(links, "text:bytes", "int", 4);
+    this.selection.text(links, "text:bytes", "int", 7);
+    Expect.equal(links.count(), 2);
+    let item0 = links.item(0);
+    Expect.equal(item0.name, "scalar-count");
+    Expect.equal(item0.site, 4);
+    let item1 = links.item(1);
+    Expect.equal(item1.name, "utf8");
+    Expect.equal(item1.site, 4);
   }
 }

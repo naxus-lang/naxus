@@ -15,6 +15,58 @@ extern NaxusString *text_cut(const NaxusString *, int64_t, int64_t);
 extern NaxusString *text_borrowed_cut(const NaxusString *, int64_t, int64_t);
 typedef NaxusString *(*Cut)(const NaxusString *, int64_t, int64_t);
 
+extern int64_t text_count(const NaxusString *, size_t *);
+extern int64_t text_offset(void *, const NaxusString *, size_t *, int64_t);
+extern int64_t text_index(void *, const NaxusString *, size_t *, int64_t);
+extern int64_t text_point(void *, const NaxusString *, size_t *, int64_t);
+
+static void positions(void) {
+    size_t cursor[3] = {0}, empty[3] = {0};
+    NaxusString zero = {NULL, 0};
+    assert(text_count(NULL, empty) == 0 && !empty[0]);
+    assert(text_count(&zero, empty) == 0 && empty[0] == 1);
+    assert(text_offset(NULL, &zero, empty, 0) == 0);
+    assert(text_index(NULL, &zero, empty, 1) == -1);
+    assert(text_point(NULL, &zero, empty, 0) == -1);
+    const char data[] = "A\0日𐐀\xff�";
+    NaxusString s = {data, sizeof data - 1};
+    const int64_t offsets[] = {0, 1, 2, 5, 9, 10, 13};
+    const int64_t points[] = {'A', 0, 0x65e5, 0x10400, 0xfffd, 0xfffd, -1};
+    assert(text_count(&s, cursor) == 6 && cursor[0] == 7);
+    assert(text_count(&s, cursor) == 6 && text_count(&s, NULL) == 6);
+    for (int from = 0; from <= 6; ++from) {
+        for (int to = 0; to <= 6; ++to) {
+            assert(text_offset(NULL, &s, cursor, from) == offsets[from]);
+            assert(text_index(NULL, &s, cursor, offsets[to]) == to);
+            assert(cursor[0] == 7 && cursor[1] == to && cursor[2] == offsets[to]);
+            assert(text_point(NULL, &s, cursor, from) == points[from]);
+            assert(cursor[1] == from && cursor[2] == offsets[from]);
+            assert(text_offset(NULL, &s, NULL, to) == offsets[to]);
+            assert(text_index(NULL, &s, NULL, offsets[to]) == to);
+            assert(text_point(NULL, &s, NULL, to) == points[to]);
+        }
+        const int64_t invalid[] = {-1, 3, 4, 6, 7, 8, 11, 12, 14, INT64_MAX};
+        for (unsigned i = 0; i < sizeof invalid / sizeof *invalid; ++i)
+            assert(text_index(NULL, &s, cursor, invalid[i]) == -1);
+        assert(text_offset(NULL, &s, cursor, 7) == -1);
+        assert(text_offset(NULL, &s, cursor, -1) == -1);
+        assert(text_point(NULL, &s, cursor, INT64_MAX) == -1);
+        assert(cursor[0] == 7 && cursor[1] == from && cursor[2] == offsets[from]);
+    }
+
+    char run[135];
+    memset(run, 'x', sizeof run);
+    memcpy(run, "𐐀", 4);
+    NaxusString mixed = {run, sizeof run};
+    size_t local[3] = {0};
+    for (int back = 63; back <= 65; ++back) {
+        assert(text_offset(NULL, &mixed, local, 132) == 135);
+        assert(text_offset(NULL, &mixed, local, 132 - back) == 135 - back);
+        assert(text_index(NULL, &mixed, local, 135) == 132);
+        assert(text_index(NULL, &mixed, local, 135 - back) == 132 - back);
+    }
+}
+
 static void check(NaxusString *s, const char *expected, size_t n) {
     assert(s && s->data == (const char *)(s + 1));
     assert(s->len == n && !memcmp(s->data, expected, n) && !s->data[n]);
@@ -53,6 +105,8 @@ static int scratch(void) {
         large[i] = text_create(arena, 262144);
         if (!large[i]) goto release;
         memset((void *)large[i]->data, i, large[i]->len);
+        assert(text_offset(arena, large[i], NULL, 128) == 128);
+        assert(text_index(arena, large[i], NULL, 129) == 129);
         NaxusString *other = text_duplicate(arena, large[i]);
         if (!other) goto release;
         assert((i < 16) == (large[i] == other));
@@ -203,6 +257,7 @@ static void boundaries(Cut cut) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "positions")) { positions(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "scratch")) return scratch();
     if (argc == 2 && !strcmp(argv[1], "slice")) return slices(text_cut);
     if (argc == 2 && !strcmp(argv[1], "borrowed")) return slices(text_borrowed_cut);

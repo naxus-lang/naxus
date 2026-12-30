@@ -3,3 +3,6 @@
 extern "C" function nx_view_seek(view: u64, index: i64): i64;
 extern "C" function nx_view_measure(view: u64, firstByte: i64, scalars: i64): i64;
 extern "C" function nx_view_scalar(view: u64, offset: i64): i32;
+extern "C" function nx_view_count(view: u64): i64;
+extern "C" function nx_view_offset(view: u64, target: i64, index: i64, offset: i64): i64;
+extern "C" function nx_view_index(view: u64, target: i64, index: i64, offset: i64): i64;

@@ -45,11 +45,17 @@ class StringPositions {
 
   // The endpoint is a boundary. An interior byte is never a scalar index.
   seek(text: string, target: i64, bytes: boolean): i64 {
+    return this.resume(text, target, 0, 0, bytes);
+  }
+
+  // The caller supplies a previously verified scalar boundary at or
+  // before the target. Both positions belong to the same immutable view.
+  resume(text: string, target: i64, first: i64, begin: i64, bytes: boolean): i64 {
     let size = nx_text_size(text);
     if (target < 0) { return -1; }
     if (target > size) { return -1; }
-    let index: i64 = 0;
-    let offset: i64 = 0;
+    let index = first;
+    let offset = begin;
     for (; offset <= size; ) {
       if (bytes) {
         if (offset == target) { return index; }

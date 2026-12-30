@@ -1,0 +1,8 @@
+// The caller supplies zeroed space for one immutable view. Only positions
+// are retained, never the view or its data. A stored length includes one
+// so that an empty string is distinct from an uncomputed length.
+struct TextCursor {
+  length: u64;
+  index: u64;
+  offset: u64;
+}

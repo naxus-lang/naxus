@@ -1,0 +1,90 @@
+import { TextCursor } from './text-cursor.nx';
+import { StringStorage } from './string-storage.nx';
+import { StringView } from './string-view.nx';
+import { nx_load_word, nx_store_word } from './memory-ffi.nx';
+import { nx_view_count, nx_view_offset, nx_view_index, nx_view_scalar } from './borrowed-ffi.nx';
+
+class StringCursor {
+  constructor(private view: StringView, private storage: StringStorage) {}
+
+  count(view: u64, cursor: u64): i64 {
+    if (view == u64(0)) { return 0; }
+    if (cursor != u64(0)) {
+      let saved = nx_load_word(cursor + u64(offsetOf<TextCursor>("length")));
+      if (saved != u64(0)) { return i64(saved - u64(1)); }
+    }
+    let result = nx_view_count(view);
+    if (cursor != u64(0)) {
+      nx_store_word(cursor + u64(offsetOf<TextCursor>("length")), u64(result) + u64(1));
+    }
+    return result;
+  }
+
+  find(arena: u64, view: u64, cursor: u64, target: i64, bytes: boolean): i64 {
+    if (view == u64(0)) { return -1; }
+    if (target < 0) { return -1; }
+    if (u64(target) > this.view.length(view)) { return -1; }
+    let index: i64 = 0;
+    let offset: i64 = 0;
+    if (cursor == u64(0)) {
+      if (target >= 128) {
+        if (arena != u64(0)) {
+          if (this.storage.ascii(arena, view, u64(target)) != u64(0)) { return target; }
+        }
+      }
+    } else {
+      let savedIndex = i64(nx_load_word(cursor + u64(offsetOf<TextCursor>("index"))));
+      let savedOffset = i64(nx_load_word(cursor + u64(offsetOf<TextCursor>("offset"))));
+      let back = savedIndex - target;
+      if (bytes) { back = savedOffset - target; }
+      if (back <= 0) {
+        index = savedIndex;
+        offset = savedOffset;
+      } else {
+        // Only an ASCII run can be rewound by the same number of bytes
+        // and scalars without rechecking earlier boundaries.
+        if (back <= 64) {
+          if (back <= savedOffset) {
+            let start = this.view.data(view) + u64(savedOffset - back);
+            if (this.storage.asciiPrefix(start, u64(back)) == u64(back)) {
+              index = savedIndex - back;
+              offset = savedOffset - back;
+            }
+          }
+        }
+      }
+    }
+    let result: i64 = 0;
+    if (bytes) {
+      result = nx_view_index(view, target, index, offset);
+      index = result;
+      offset = target;
+    } else {
+      result = nx_view_offset(view, target, index, offset);
+      index = target;
+      offset = result;
+    }
+    if (result < 0) { return -1; }
+    if (cursor != u64(0)) {
+      nx_store_word(cursor + u64(offsetOf<TextCursor>("index")), u64(index));
+      nx_store_word(cursor + u64(offsetOf<TextCursor>("offset")), u64(offset));
+    }
+    return result;
+  }
+
+  offset(arena: u64, view: u64, cursor: u64, target: i64): i64 {
+    return this.find(arena, view, cursor, target, false);
+  }
+
+  index(arena: u64, view: u64, cursor: u64, target: i64): i64 {
+    return this.find(arena, view, cursor, target, true);
+  }
+
+  point(arena: u64, view: u64, cursor: u64, target: i64): i64 {
+    let pos = this.find(arena, view, cursor, target, false);
+    if (pos < 0) { return -1; }
+    let token = nx_view_scalar(view, pos);
+    if (token < 0) { return -1; }
+    return i64(token / 8);
+  }
+}

@@ -11,11 +11,46 @@ extern NaxusString *naxus_string_char_at(const NaxusString *, long long, size_t 
 extern NaxusString *naxus_string_substring(const NaxusString *, long long, long long, size_t *);
 extern NaxusString *naxus_string_concat(const NaxusString *, const NaxusString *);
 extern void naxus_string_free(NaxusString *);
+#ifdef NX_SPLIT_TEXT
+extern long long naxus_string_length(const NaxusString *, size_t *);
+extern long long naxus_string_scalar_index(const NaxusString *, long long, size_t *);
+extern long long naxus_string_code_point_at(const NaxusString *, long long, size_t *);
+extern int64_t text_count(const NaxusString *, size_t *);
+extern int64_t text_offset(void *, const NaxusString *, size_t *, int64_t);
+extern int64_t text_index(void *, const NaxusString *, size_t *, int64_t);
+extern int64_t text_point(void *, const NaxusString *, size_t *, int64_t);
+#endif
+extern long long naxus_string_byte_offset(const NaxusString *, long long, size_t *);
 #ifdef __APPLE__
 #include <pthread.h>
 extern void nx_text_scratch_open(void);
 extern void nx_text_scratch_close(void);
-extern long long naxus_string_byte_offset(const NaxusString *, long long, size_t *);
+#endif
+
+#ifdef NX_SPLIT_TEXT
+// Compare both the return value and the state left for the next operation.
+// Vary each byte of one scalar, including malformed leads and continuations.
+static void cursor_parity(void) {
+    for (int at = 0; at < 4; ++at) {
+        for (int byte = 0; byte < 256; ++byte) {
+            char data[] = "A\0𐐀\xff�日";
+            data[2 + at] = (char)byte;
+            NaxusString s = {data, sizeof data - 1};
+            size_t old[3] = {0}, current[3] = {0};
+            assert(naxus_string_length(&s, old) == text_count(&s, current));
+            assert(!memcmp(old, current, sizeof old));
+            for (int64_t i = -1; i <= (int64_t)s.len + 1; ++i) {
+                int64_t reverse = (int64_t)s.len - i;
+                assert(naxus_string_byte_offset(&s, i, old) == text_offset(NULL, &s, current, i));
+                assert(!memcmp(old, current, sizeof old));
+                assert(naxus_string_scalar_index(&s, reverse, old) == text_index(NULL, &s, current, reverse));
+                assert(!memcmp(old, current, sizeof old));
+                assert(naxus_string_code_point_at(&s, i, old) == text_point(NULL, &s, current, i));
+                assert(!memcmp(old, current, sizeof old));
+            }
+        }
+    }
+}
 #endif
 
 static void bytes(const NaxusString *s, const char *expected, size_t n) {
@@ -124,6 +159,9 @@ int main(void) {
         assert(!live && data[0] == (char)0xff);
         return 0;
     }
+#ifdef NX_SPLIT_TEXT
+    cursor_parity();
+#endif
     exercise();
     assert(!live);
 #ifdef __APPLE__

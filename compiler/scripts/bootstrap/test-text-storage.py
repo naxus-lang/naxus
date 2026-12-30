@@ -37,7 +37,17 @@ SLICE = """define ptr @text_cut(ptr %view, i64 %start, i64 %end) {
 }
 """
 
+CURSORS = {
+    "text_count": ("wpp", "count"),
+    "text_offset": ("wpppw", "offset"),
+    "text_index": ("wpppw", "index"),
+    "text_point": ("wpppw", "point"),
+}
+
 READERS = {
+    "nx_view_count": ("StringPositions.length$.string", "i64", 0, ""),
+    "nx_view_index": ("StringPositions.resume$.string.i64.i64.i64.boolean", "i64", 3, ", i1 true"),
+    "nx_view_offset": ("StringPositions.resume$.string.i64.i64.i64.boolean", "i64", 3, ", i1 false"),
     "nx_view_measure": ("StringPositions.slicePlan$.string.i64.i64", "i64", 2, ""),
     "nx_view_seek": ("StringPositions.seek$.string.i64.boolean", "i64", 1, ", i1 false"),
     "nx_view_scalar": ("StringScalar.read$.string.i64", "i32", 1, ""),
@@ -104,21 +114,34 @@ def build(sdk, work, *, tracked=True):
         owner, field = ("StringView", "view") if name in VIEWS else ("StringStorage", "storage")
         calls.append(f"this.{field}.{method}({', '.join(['u64(0)'] * count)});")
         wrappers.append(bridge(name, signature, method, count, owner=owner))
+    for name, (signature, method) in CURSORS.items():
+        count = len(signature) - 1
+        adapter = bridge(name, signature, method, count, owner="StringCursor")
+        if count == 4:
+            adapter = adapter.replace(".u64.u64.u64.u64(", ".u64.u64.u64.i64(")
+        wrappers.append(adapter)
     wrappers.append(bridge("text_borrowed_cut", "ppww", "cut", 3, owner="BorrowedSlice")
                     .replace("cut$.u64.u64.u64", "cut$.u64.i64.i64"))
     entry.write_text("import { StringView } from '@naxus/text/string-view';\n"
                      "import { StringStorage } from '@naxus/text/string-storage';\n"
                      "import { OwnedSlice } from '@naxus/text/owned-slice';\n"
                      "import { BorrowedSlice } from '@naxus/text/borrowed-slice';\n"
-                     "class App { constructor(private storage: StringStorage, private slices: OwnedSlice,"
+                     "import { StringCursor } from '@naxus/text/string-cursor';\n"
+                     "import { StringPositions } from '@naxus/text/string-positions';\n"
+                     "class App { constructor(private positions: StringPositions, private state: StringCursor,"
+                     " private storage: StringStorage, private slices: OwnedSlice,"
                      " private borrowed: BorrowedSlice, private view: StringView) {} run() {\n"
                      'this.slices.cut("日", 0, 1);\n'
                      'this.borrowed.cut(u64(0), 0, 1);\n'
+                     'this.positions.length("A"); this.state.count(u64(0), u64(0));\n'
+                     'this.state.index(u64(0), u64(0), u64(0), 0);\n'
+                     'this.state.offset(u64(0), u64(0), u64(0), 0);\n'
+                     'this.state.point(u64(0), u64(0), u64(0), 0);\n'
                      + "\n".join(calls) + "\nreturn 0.0; } }\n")
     checked = work / "checked.ll"
     subprocess.run([sdk / "bin/naxus-compiler", "compile", entry, packages, checked], cwd=work, check=True)
     ir = checked.read_text()
-    methods = re.findall(r"define internal \w+ @((?:BorrowedSlice|OwnedSlice|StringStorage|StringView|StringScalar|StringPositions)\.[^(]+)\((.*?)(?=define |$)", ir, re.S)
+    methods = re.findall(r"define internal \w+ @((?:StringCursor|BorrowedSlice|OwnedSlice|StringStorage|StringView|StringScalar|StringPositions)\.[^(]+)\((.*?)(?=define |$)", ir, re.S)
     allowed = {"nx_load_word", "nx_load_word_at", "nx_store_word", "nx_store_byte", "nx_alloc_bytes",
                "nx_release_bytes", "nx_copy_bytes", "nx_zero_bytes", "nx_equal_bytes",
                "nx_load_byte", "nx_text_byte", "nx_text_size", "nx_text_word", "nx_word_clz", "llvm.trap"}
@@ -126,12 +149,15 @@ def build(sdk, work, *, tracked=True):
     for name, body in methods:
         calls = re.findall(r"call [^ ]+ @([^ (]+)\(", body)
         assert body.count("call ") == len(calls) and "invoke " not in body
-        if name.startswith("BorrowedSlice.cut"):
+        if name.startswith("StringCursor."):
+            assert not {"naxus_string_dup", "nx_alloc_bytes", "nx_release_bytes"} & set(calls)
+            graph[name] = {READERS[c][0] if c in READERS else c for c in calls} - allowed
+        elif name.startswith("BorrowedSlice.cut"):
             assert calls.count("StringStorage.asciiPrefix$.u64.u64") == 1
             assert calls.count("BorrowedSlice.mixed$.u64.u64.i64.i64.u64") == 2
             graph[name] = set(calls) - allowed
         elif name.startswith("BorrowedSlice.mixed"):
-            assert set(READERS) <= set(calls) and "naxus_string_dup" not in calls
+            assert {"nx_view_seek", "nx_view_measure", "nx_view_scalar"} == set(READERS).intersection(calls) and "naxus_string_dup" not in calls
             # Only seek to the beginning. Measuring the range determines
             # whether a byte copy is safe, even for a literal U+FFFD.
             assert calls.count("nx_view_seek") == calls.count("nx_view_measure") == 1
@@ -152,6 +178,8 @@ def build(sdk, work, *, tracked=True):
         "StringStorage.bin", "StringStorage.reserve", "StringStorage.shortCopy", "StringStorage.retire",
         "StringStorage.bins", "StringStorage.small", "StringStorage.metadata", "StringStorage.ascii",
         "OwnedSlice.cut", "BorrowedSlice.cut", "BorrowedSlice.mixed", "StringPositions.advance", "StringPositions.sliceSize",
+        "StringCursor.count", "StringCursor.offset", "StringCursor.index", "StringCursor.point", "StringCursor.find",
+        "StringPositions.resume", "StringPositions.length",
         "StringPositions.seek", "StringPositions.asciiWidth", "StringPositions.slicePlan", "StringScalar.read",
         "StringStorage.asciiPrefix", "StringStorage.asciiBlocks", "StringStorage.asciiGroup",
     }, graph
@@ -172,7 +200,7 @@ def build(sdk, work, *, tracked=True):
     assert len(target) == 2 and "target datalayout" not in ir and "target triple" not in ir
     module.write_text("\n".join([*target, bind_word(bind_readers(bind_owners(ir))), *wrappers, SLICE]))
     subprocess.run(["llvm-link", raw, module, "-o", linked], check=True)
-    public = set(EXPORTS) | {"text_cut", "text_borrowed_cut"}
+    public = set(EXPORTS) | set(CURSORS) | {"text_cut", "text_borrowed_cut"}
     subprocess.run(["opt", *lowering(public), "-S", linked, "-o", result], check=True)
     code = result.read_text()
     assert "@main(" not in code and "@nx_view_" not in code
@@ -289,7 +317,7 @@ def check(sdk, work, *, development=False, from_package=False):
         env.pop("NX_FAIL_AT", None)
         bounds = subprocess.run([exe, "bounds"], cwd=work, capture_output=True, text=True, env=env, timeout=15)
         assert bounds.returncode == 0 and bounds.stderr.endswith("remaining=0 live=0\n"), bounds
-        for args, count in (([], 4), (["scratch"], 19), (["slice"], 2), (["borrowed"], 1)):
+        for args, count in ((["positions"], 0), ([], 4), (["scratch"], 19), (["slice"], 2), (["borrowed"], 1)):
             for at in range(count + 1):
                 trial = {**env, "NX_FAIL_AT": str(at)} if at else env
                 p = subprocess.run([exe, *args], cwd=work, capture_output=True, text=True, env=trial, timeout=15)

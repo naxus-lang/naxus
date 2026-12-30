@@ -33,15 +33,22 @@ def check_link_inputs(args):
             r"(?:lib)?(?:naxus_)?bootstrap(?:_debug)?\.(?:a|c|o)", name), arg
 
 
+def uses_host_type(text):
+    if "Host" not in text:
+        return False
+    # Match the Naxus lexer: // comments and single-line strings ending at
+    # the next matching quote. A backslash does not escape that quote.
+    code = re.sub(r"""//[^\n]*|"[^"\n]*"|'[^'\n]*'""", " ", text)
+    return re.search(r"\bHost\b", code) is not None
+
+
 def check_source(path, text, packages=()):
     # Shared sources have the same relative paths in the compiler and SDK.
     area = path.parts[0]
     assert path.name not in RETIRED and not path.match("native/host.nx"), path
     assert not BRIDGE.search(text), path
-    if path.suffix == ".nx" and "Host" in text:
-        # HTTP Host headers and comments are not uses of the former type.
-        code = re.sub(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", "", text, flags=re.S)
-        assert not re.search(r"\bHost\b", code), path
+    if path.suffix == ".nx":
+        assert not uses_host_type(text), path
     if area != "src" and path != Path("runtime/naxus_llvm.c"):
         assert "nx_llvm_" not in text, path
     if area in SHARED:
@@ -94,6 +101,7 @@ def mutations():
     for file, text in (
         ("src/driver/test.nx", "import { Host } from 'tooling';"),
         ("tooling/test.nx", "constructor(private host: Host)"),
+        ("tooling/test.nx", r'let path = "\"; let host: Host; let end = "";'),
         ("migrate/test.nx", "import {\nHost\n} from 'tooling';"),
         ("src/test.nx", "import { f } from './native/bootstrap-ffi.nx';"),
         ("packages/io/test.nx", "import { PackageStore } from 'tooling';"),

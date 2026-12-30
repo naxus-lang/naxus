@@ -5,22 +5,35 @@ import re
 import shutil
 import subprocess
 
+from tooling_boundaries import uses_host_type
+
 
 def check_boundaries(sdk):
-    forbidden = re.compile(r"""\bnx_bootstrap_|\bHost\b|bootstrap-ffi|\bfrom\s*['"]tooling|naxus_(?:driver|bootstrap)\.[hc]""")
+    forbidden = re.compile(r"""\bnx_bootstrap_|bootstrap-ffi|\bfrom\s*['"]tooling|naxus_(?:driver|bootstrap)\.[hc]""")
     policy = re.compile(r'MigrationProject|migrations/|history-checksum|history-missing')
+
+    def uses_tooling(source):
+        # Quoted import paths and FFI symbols must remain visible.
+        return uses_host_type(source) or forbidden.search(source) is not None
+
     for root in (sdk / 'lib/migrate', sdk / 'packages/@naxus'):
         for file in root.rglob('*.nx'):
             source = file.read_text()
-            assert not forbidden.search(source), file
+            assert not uses_tooling(source), file
             if file.parent.name in ('io', 'path'):
                 assert not policy.search(source), file
     for name in ('file_kind', 'sha256', 'io', 'io_*', 'path'):
         for file in (sdk / 'runtime').glob('naxus_' + name + '.[ch]'):
             source = file.read_text()
+            assert not re.search(r'\bHost\b', source), file
             assert not forbidden.search(source) and not policy.search(source), file
-    for mutation in ("import { Host } from 'tooling';", "nx_bootstrap_fs(", '#include "naxus_driver.h"'):
-        assert forbidden.search(mutation)
+    assert not uses_tooling('let header = "Host: 127.0.0.1:" + port;')
+    assert not uses_tooling("let header = 'Host: ' + authority; // Host header")
+    for mutation in ("import { Host } from 'tooling';", "import { Files } from 'tooling';",
+                     'let header = "Host: " + authority; let host: Host;',
+                     'let url = "http://example"; let host: Host;',
+                     "import { X } from './bootstrap-ffi';", "nx_bootstrap_fs(", '#include "naxus_driver.h"'):
+        assert uses_tooling(mutation), mutation
     assert policy.search('return "history-checksum";')
     for suffix in ('', '_debug'):
         host = sdk / f'lib/libnaxus_host{suffix}.a'

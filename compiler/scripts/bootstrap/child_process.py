@@ -5,6 +5,8 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
+from tooling_boundaries import uses_host_type
+
 
 PROGRAM = """import { Process } from '@naxus/process/process';
 import { Environment } from '@naxus/process/environment';
@@ -152,7 +154,8 @@ def check(sdk):
 
 def boundaries(root):
     for file in (*(root / "cli/src").rglob("*.nx"), *(root / "tools/pm/src").rglob("*.nx")):
-        assert not re.search(r"\bHost\b|nx_bootstrap_", file.read_text()), file
+        source = file.read_text()
+        assert not uses_host_type(source) and "nx_bootstrap_" not in source, file
     for name in ("child", "environment", "entries", "temporary", "transfer", "lines"):
         source = (root / f"compiler/runtime/naxus_{name}.c").read_text()
         assert not re.search(r"NAXUS_SDK|NAXUS_REGISTRY|/v1/|naxus-(?:compiler|pm)|nx_bootstrap_|naxus_driver", source), name

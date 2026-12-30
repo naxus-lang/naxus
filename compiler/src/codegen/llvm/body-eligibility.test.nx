@@ -6,6 +6,34 @@ import { BodyEligibility } from './body-eligibility.nx';
 class BodyEligibilityTest {
   constructor(private eligibility: BodyEligibility) {}
 
+  @Test("read-only string queries borrow only through a scalar leaf")
+  textQueries() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "parameter", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "local", typeName: "string", left: 0, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "load", typeName: "string", left: 1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "text:starts_with", typeName: "boolean", left: 2, right: 2, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "text:ends_with", typeName: "boolean", left: 2, right: 2, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "text:bytes", typeName: "int", left: 2, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "text:index_of", typeName: "int", left: 2, right: 2, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "return", typeName: "int", left: 6, right: -1, binary: BinaryOp.None });
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+    values.add(new CheckedValue { op: "finish", typeName: "int", left: 0, right: -1, binary: BinaryOp.None });
+    Expect.equal(this.eligibility.borrowedText(values, 1), true);
+    values[7] = new CheckedValue { op: "return", typeName: "string", left: 2, right: -1, binary: BinaryOp.None };
+    values[8] = new CheckedValue { op: "finish", typeName: "string", left: 0, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+    values[7] = new CheckedValue { op: "return", typeName: "boolean", left: 3, right: -1, binary: BinaryOp.None };
+    values[8] = new CheckedValue { op: "finish", typeName: "boolean", left: 0, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), true);
+    values[6] = new CheckedValue { op: "store", typeName: "void", left: 1, right: 2, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+    values[6] = new CheckedValue { op: "invoke:App.change", typeName: "void", left: -1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+    values[6] = new CheckedValue { op: "address", typeName: "int", left: 1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+  }
+
   @Test("scalar counters do not transfer borrowed input ownership")
   scalarCounter() {
     let values = new List<CheckedValue> {};

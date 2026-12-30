@@ -61,23 +61,44 @@ class BodyEligibility {
       if (source.startsWith("literal:") == false) { return false; }
     }
     let limit = 192;
+    let query = false;
     for (let n = slot + 1; n < values.length(); n = n + 1) {
       if (n - slot > limit) { return false; }
       let v = values[n];
       if (v.left == slot) { if (v.op != "load") { return false; } }
       if (v.right == slot) { return false; }
-      if (v.op == "finish") { return true; }
+      if (v.op == "finish") {
+        if (query) {
+          if (v.typeName == "boolean") { return true; }
+          if (v.typeName == "int") { return true; }
+          return false;
+        }
+        return true;
+      }
       if (parameter) {
         if (this.leafTextStep(v.op) == false) {
           if (source != "parameter") { return false; }
-          if (this.scalarStep(values, v) == false) { return false; }
+          if (this.scalarStep(values, v) == false) {
+            if (this.textQuery(v.op) == false) { return false; }
+            query = true;
+          }
           // Bounded byte readers can validate a whole UTF-8 scalar in
           // one leaf. Continue checking every step through the finish.
           if (v.op == "native:nx_text_byte") { limit = 512; }
         }
       }
     }
-    return true;
+    return query == false;
+  }
+
+  // These queries only read their operands during the call. Keep scanning
+  // through the scalar return so a later mutation or escape still wins.
+  textQuery(op: string): boolean {
+    if (op == "text:starts_with") { return true; }
+    if (op == "text:ends_with") { return true; }
+    if (op == "text:index_of") { return true; }
+    if (op == "text:bytes") { return true; }
+    return false;
   }
 
   leafTextStep(op: string): boolean {

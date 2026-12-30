@@ -145,6 +145,45 @@ def view_checks(execute):
     execute(source, "".join(f"{line}\n" for line in expected))
 
 
+def query_parameters(execute, cli, work, target):
+    # Both arguments are live through each call. Mutating a parameter after
+    # the query must still leave the caller's value alone.
+    execute("""class App {
+  first(a: string, b: string): int { return a.indexOf(b); }
+  prefix(a: string, b: string): boolean { return a.startsWith(b); }
+  suffix(a: string, b: string): boolean { return a.endsWith(b); }
+  has(a: string, b: string): boolean { return a.contains(b); }
+  size(a: string): int { return a.byteLength(); }
+  change(a: string, b: string): int {
+    let first = a.indexOf(b);
+    a = b;
+    return first + a.byteLength();
+  }
+  run() {
+    let s = "𐐀日A日";
+    console.log(this.first(s, "日"));
+    if (this.prefix(s, "𐐀")) { console.log(2); }
+    if (this.suffix(s, "日")) { console.log(3); }
+    if (this.has(s, "")) { console.log(4); }
+    console.log(this.size(s));
+    console.log(this.change(s, "日"));
+    console.log(s);
+    return 0.0;
+  }
+}""", "1\n2\n3\n4\n11\n4\n𐐀日A日\n")
+    if target == "native":
+        path = work / "queries.ll"
+        run(work, cli, "compile", "main.nx", "-o", path)
+        ir = path.read_text()
+        for method, symbol in (("first", "index_of"), ("prefix", "starts_with"),
+                               ("suffix", "ends_with"), ("has", "index_of"),
+                               ("size", "bytes"), ("change", "index_of")):
+            body = ir.split(" @App." + method + "$", 1)[1].split("}", 1)[0]
+            assert "call i64 @naxus_string_" + symbol + "(" in body, method
+            for name in ("naxus_string_dup", "naxus_string_free", "nx.text.replace"):
+                assert ("@" + name + "(" in body) == (method == "change"), (method, name)
+
+
 def run(work, *args, status=0, env=None):
     p = subprocess.run(args, cwd=work, text=True, capture_output=True, env=env, timeout=45)
     assert p.returncode == status, p
@@ -222,6 +261,7 @@ def verify(cli, work, target):
                 error = run(work, work / "out" / profile / "probe", status=1)
                 assert "unhandled error" in error and "OutOfMemoryError" not in error, error
     view_checks(execute)
+    query_parameters(execute, cli, work, target)
 
     execute('class App { size(s: string): int { return s.length(); } '
             'run() { console.log(this.size("日")); return 0.0; } }', "1\n")

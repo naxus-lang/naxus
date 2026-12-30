@@ -1,4 +1,6 @@
-// Bounded transfers with no redirects. The caller supplies the allowed
+// Bounded transfers. Registry calls do not follow redirects. Only the
+// explicit unauthenticated HTTPS download can follow HTTPS redirects.
+// The caller supplies the allowed
 // origin for authenticated uploads and decides the maximum body size.
 #include "naxus_file_kind.h"
 #include <dlfcn.h>
@@ -17,12 +19,13 @@ static size_t receive_data(char *bytes, size_t size, size_t count, void *ctx) {
 }
 
 static int64_t transfer(const NaxusString *address, const NaxusString *filename, int64_t maximum,
-                        const NaxusString *expected, const NaxusString *bearer, int exclusive) {
+                        const NaxusString *expected, const NaxusString *bearer, int exclusive, int follow) {
     char url[PATH_MAX], path[PATH_MAX];
     if (!nx_copy_path(url, address) || !nx_copy_path(path, filename) || maximum <= 0) return 1;
     int put = expected != NULL;
     int local = !strncmp(url, "http://127.0.0.1:", 17);
     if (!local && strncmp(url, "https://", 8)) return 1;
+    if (follow && (put || local)) return 1;
     const char *host = url + (local ? 17 : 8);
     const char *end = strchr(host, '/');
     if (!end || end == host) return 1;
@@ -58,6 +61,15 @@ static int64_t transfer(const NaxusString *address, const NaxusString *filename,
     TRANSFER_SET(WRITEFUNCTION, receive_data);
     TRANSFER_SET(WRITEDATA, &sink);
     if (local) { TRANSFER_SET(NOPROXY, "*"); }
+    if (follow) {
+        TRANSFER_SET(FOLLOWLOCATION, 1L);
+        TRANSFER_SET(MAXREDIRS, 4L);
+#if LIBCURL_VERSION_NUM >= 0x075500
+        TRANSFER_SET(REDIR_PROTOCOLS_STR, "https");
+#else
+        TRANSFER_SET(REDIR_PROTOCOLS, (long)CURLPROTO_HTTPS);
+#endif
+    }
     if (put) {
         if (expected->len != (size_t)(end - url) || memcmp(expected->data, url, expected->len) ||
             !bearer->len || bearer->len > 2048) goto done;
@@ -95,10 +107,14 @@ done:
 }
 
 int64_t nx_sys_transfer_get(const NaxusString *url, const NaxusString *file, int64_t maximum) {
-    return transfer(url, file, maximum, NULL, NULL, 0);
+    return transfer(url, file, maximum, NULL, NULL, 0, 0);
+}
+
+int64_t nx_sys_transfer_https(const NaxusString *url, const NaxusString *file, int64_t maximum) {
+    return transfer(url, file, maximum, NULL, NULL, 0, 1);
 }
 
 int64_t nx_sys_transfer_put(const NaxusString *url, const NaxusString *file, int64_t maximum,
                             const NaxusString *origin, const NaxusString *token, int64_t exclusive) {
-    return transfer(url, file, maximum, origin, token, exclusive != 0);
+    return transfer(url, file, maximum, origin, token, exclusive != 0, 0);
 }

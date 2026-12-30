@@ -1,0 +1,141 @@
+import { Files } from '@naxus/io/files';
+import { FileInfo } from '@naxus/io/file-info';
+import { LineEnding } from '@naxus/io/line-ending';
+import { VerifiedFile } from '@naxus/io/verified-file';
+import { Sha256 } from '@naxus/io/sha256';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
+import { Jobs } from '@naxus/process/jobs';
+import { Path } from '@naxus/path/path';
+import { Manifest, TailwindTool, PackageGraph } from 'tooling';
+import { SourceGraph } from '../source/source-graph.nx';
+import { WebBundle } from './web-bundle.nx';
+import { PublicFiles } from './public-files.nx';
+import { SourceFingerprint } from './source-fingerprint.nx';
+
+// Feed the official CLI a snapshot of the checked browser closure. Never
+// search the workspace, previous bundles, vendor modules or a registry.
+class TailwindStyles {
+  constructor(private config: Manifest, private tool: TailwindTool, private graph: PackageGraph,
+              private files: Files, private info: FileInfo, private sha: Sha256, private verified: VerifiedFile,
+              private jobs: Jobs, private temp: TemporaryDirectory, private paths: Path, private lf: LineEnding,
+              private fingerprint: SourceFingerprint, private assets: PublicFiles) {}
+
+  pinned(root: string): boolean {
+    let lock = root + "/naxus.lock";
+    let pins = new List<string> {};
+    if (this.info.isFile(lock) == false) { return false; }
+    if (this.graph.pins(this.files.readText(lock), pins) == false) { return false; }
+    if (this.config.get(pins, this.tool.key(), "") != this.tool.pin()) { return false; }
+    return this.tool.ready(root);
+  }
+
+  // Accept only built-in imports. In particular do not allow @plugin,
+  // @config, @reference or arbitrary @source in a project stylesheet.
+  input(text: string): string {
+    let full = '@import "tailwindcss";';
+    let theme = '@import "tailwindcss/theme.css" layer(theme);';
+    let utilities = '@import "tailwindcss/utilities.css" layer(utilities);';
+    let rows = new List<string> {};
+    let imported = false;
+    let start = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 64) {
+        let tail = text.substring(i, text.length());
+        let item = "";
+        if (tail.startsWith(full)) { item = full; }
+        if (tail.startsWith(utilities)) { item = utilities; }
+        if (item != "") {
+          rows.add(text.substring(start, i + item.length() - 1));
+          rows.add(" source(none);");
+          start = i + item.length();
+          i = start - 1;
+          imported = true;
+        } else {
+          if (tail.startsWith(theme) == false) {
+            let end = i + 1;
+            for (let more = end < text.length(); more;) {
+              let ch = text.substring(end, end + 1);
+              more = false;
+              if ("abcdefghijklmnopqrstuvwxyz-".contains(ch)) { end = end + 1; more = end < text.length(); }
+            }
+            if (end == i + 1) { return ""; }
+            let name = text.substring(i, end);
+            if (" @layer @theme @apply @variant @custom-variant @utility @media @supports @container @scope @font-face @keyframes @property @page @starting-style ".contains(" " + name + " ") == false) { return ""; }
+          }
+        }
+      }
+    }
+    if (imported == false) { return ""; }
+    rows.add(text.substring(start, text.length()));
+    rows.add(this.lf.lf() + '@source "./scan.html";' + this.lf.lf());
+    return this.fingerprint.join(rows, 0, rows.length());
+  }
+
+  sources(g: SourceGraph, bundle: WebBundle, root: string, packages: string): string {
+    let rows = new List<string> {};
+    let sdk = this.paths.canonical(packages) + "/@naxus/";
+    let page = root + "/index.html";
+    if (g.screens()) { rows.add(this.files.readText(page)); }
+    for (let k = 0; k < bundle.count(); k = k + 1) {
+      if (bundle.path(k).endsWith(".html")) {
+        rows.add(this.lf.lf());
+        rows.add(this.files.readText(bundle.path(k)));
+      }
+    }
+    if (g.screens()) {
+      for (let j = 0; j < g.size() + g.componentCount(); j = j + 1) {
+        if (g.path(j).startsWith(sdk) == false) {
+          rows.add(this.lf.lf());
+          rows.add(g.source(j));
+        }
+      }
+    }
+    return this.fingerprint.join(rows, 0, rows.length());
+  }
+
+  generate(g: SourceGraph, bundle: WebBundle, options: List<string>, packages: string): boolean {
+    let root = this.config.get(options, "/root", "");
+    let store = this.config.storage(options);
+    if (this.config.get(options, "tools/tailwindcss", "") != this.tool.version()) {
+      console.log("unsupported Tailwind CSS version");
+      return false;
+    }
+    if (this.pinned(store) == false) { console.log("invalid Tailwind CSS lock or executable; run naxus install"); return false; }
+    if (this.info.isMissing(root + "/public/styles.css") == false) {
+      console.log("public/styles.css conflicts with generated /styles.css");
+      return false;
+    }
+    let file = root + "/styles.css";
+    let hash = this.verified.exact(file, 1);
+    if (hash == "") { console.log("missing or invalid styles.css", file); return false; }
+    let text = this.files.readText(file);
+    if (this.sha.text(text) != hash) { console.log("changed styles.css", file); return false; }
+    let input = this.input(text);
+    if (input == "") { console.log("unsupported directive or missing Tailwind CSS import", file); return false; }
+    // TMPDIR can include a trailing separator or alias. Resolve the
+    // freshly created directory once, then require exact single-link files.
+    let folder = this.temp.create("", ".naxus-stage-");
+    if (folder == "") { console.log("cannot stage Tailwind CSS"); return false; }
+    let stage = this.paths.canonical(folder);
+    if (stage == "") { console.log("invalid stage directory", folder); return false; }
+    this.files.writeText(stage + "/input.css", input);
+    this.files.writeText(stage + "/scan.html", this.sources(g, bundle, root, packages));
+    let args = new List<string> {};
+    args.add(this.tool.path(store));
+    args.add("-i");
+    args.add("input.css");
+    args.add("-o");
+    args.add("styles.css");
+    if (this.config.get(options, "/mode", "debug") == "release") { args.add("--minify"); }
+    let log = stage + "/tool.log";
+    let job = this.jobs.start(this.jobs.arguments(args), stage, "", log, 3);
+    if (job == 0) { console.log("cannot start Tailwind CSS"); return false; }
+    if (this.jobs.wait(job, -1) != 0) { console.log("Tailwind CSS failed", file, this.files.readText(log)); return false; }
+    if (this.verified.exact(stage + "/styles.css", 1) == "") {
+      console.log("invalid Tailwind CSS output", file, this.files.readText(log));
+      return false;
+    }
+    if (g.tracing()) { console.log("template", file, hash); }
+    return this.assets.add(g, bundle, stage, "/styles.css", "text/css; charset=utf-8");
+  }
+}

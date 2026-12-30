@@ -1,0 +1,104 @@
+import { Files } from '@naxus/io/files';
+import { FileInfo } from '@naxus/io/file-info';
+import { LineEnding } from '@naxus/io/line-ending';
+import { VerifiedFile } from '@naxus/io/verified-file';
+import { Sha256 } from '@naxus/io/sha256';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
+import { Jobs } from '@naxus/process/jobs';
+import { Installation } from '@naxus/process/installation';
+import { Manifest, TailwindTool } from 'tooling';
+import { PackageResolver } from '../resolve/package-resolver.nx';
+
+class ToolSetup {
+  constructor(private files: Files, private info: FileInfo, private verified: VerifiedFile, private sha: Sha256,
+              private config: Manifest, private tool: TailwindTool, private jobs: Jobs, private sdk: Installation,
+              private resolver: PackageResolver, private ending: LineEnding, private temp: TemporaryDirectory) {}
+
+  valid(path: string, text: string): boolean {
+    if (this.info.isMissing(path)) {
+      if (text == "") { return true; }
+      return false;
+    }
+    if (this.verified.exact(path, 1) == this.sha.text(text)) { return true; }
+    return false;
+  }
+
+  add(root: string): int {
+    let args = new List<string> {};
+    args.add(this.sdk.root("NAXUS_SDK") + "/bin/naxus-compiler");
+    args.add("check");
+    args.add("--check-web");
+    let stage = this.temp.create("", ".naxus-stage-");
+    if (stage == "") { return 1; }
+    let log = stage + "/entry";
+    let job = this.jobs.start(this.jobs.arguments(args), root, "", log, 3);
+    if (job == 0) { return 1; }
+    if (this.jobs.wait(job, -1) != 0) { console.log(this.files.readText(log)); return 1; }
+    let entry = this.files.readText(log);
+    let file = root + "/naxus.toml";
+    let css = root + "/styles.css";
+    let html = root + "/index.html";
+    if (entry.contains("entry public/index.html" + this.ending.lf())) { html = root + "/public/index.html"; }
+    else { if (entry.contains("entry index.html" + this.ending.lf()) == false) { return 1; } }
+    if (this.info.isMissing(root + "/public/styles.css") == false) {
+      console.log("public/styles.css conflicts with generated /styles.css");
+      return 1;
+    }
+    if (this.info.isFile(html) == false) { console.log("missing Web entry HTML", html); return 1; }
+    let manifest = this.files.readText(file);
+    let head = this.files.readText(html);
+    let input = "";
+    if (this.info.isMissing(css) == false) { input = this.files.readText(css); }
+    if (this.valid(file, manifest) == false) { return 1; }
+    if (this.valid(css, input) == false) { return 1; }
+    if (this.valid(html, head) == false) { return 1; }
+    let data = new List<string> {};
+    let span = new List<int> {};
+    if (this.config.parse(root, manifest, data, "table/tools", span) == false) { return 1; }
+    let after = manifest;
+    let lf = this.ending.lf();
+    if (this.config.get(data, "tools/tailwindcss", "") == "") {
+      let row = 'tailwindcss = "' + this.tool.version() + '"' + lf;
+      if (span.length() == 0) { after = manifest + lf + "[tools]" + lf + row; }
+      else {
+        let at = span[1];
+        if (at > manifest.length()) { after = manifest + lf + row; }
+        else { after = manifest.substring(0, at) + row + manifest.substring(at, manifest.length()); }
+      }
+    }
+    let styles = input;
+    if (input.contains('@import "tailwindcss') == false) {
+      let existing = false;
+      if (input != "") { existing = true; }
+      if (head.contains("<style")) { existing = true; }
+      if (head.contains("stylesheet")) { existing = true; }
+      if (this.info.isDirectory(root + "/public/css")) { existing = true; }
+      if (existing) {
+        styles = "@layer theme, base, components, utilities;" + lf
+          + '@import "tailwindcss/theme.css" layer(theme);' + lf
+          + '@import "tailwindcss/utilities.css" layer(utilities);' + lf + input;
+      } else { styles = '@import "tailwindcss";' + lf; }
+    }
+    let page = head;
+    let linked = head.contains('href="/styles.css"');
+    if (head.contains("href='/styles.css'")) { linked = true; }
+    if (linked == false) {
+      let index = head.indexOf("</head>");
+      if (index < 0) { index = head.indexOf("<body"); }
+      if (index < 0) { index = 0; }
+      page = head.substring(0, index) + '<link rel="stylesheet" href="/styles.css">' + lf + head.substring(index, head.length());
+    }
+    let checked = new List<string> {};
+    let unused = new List<int> {};
+    if (this.config.parse(root, after, checked, "", unused) == false) { return 1; }
+    if (this.resolver.resolve(root, checked, true, true, false) == false) { return 1; }
+    if (this.valid(file, manifest) == false) { return 1; }
+    if (this.valid(css, input) == false) { return 1; }
+    if (this.valid(html, head) == false) { return 1; }
+    if (styles != input) { this.files.replaceText(css, styles); }
+    if (page != head) { this.files.replaceText(html, page); }
+    if (after != manifest) { this.files.replaceText(file, after); }
+    console.log("Tailwind CSS", this.tool.version(), css);
+    return 0;
+  }
+}

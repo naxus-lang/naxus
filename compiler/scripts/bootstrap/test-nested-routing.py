@@ -237,7 +237,7 @@ def browser(work, url, module):
         search("京", 1)
         wait(lambda: held)
         script_id, = scripts
-        line = module.splitlines().index(b"    if (!pending.has(ticket)) return;")
+        line = module.splitlines().index(b"    if (!live() || delivering) return;")
         bp = command("Debugger.setBreakpoint", location={"scriptId": script_id, "lineNumber": line})
         command("Fetch.continueResponse", requestId=held.pop()["requestId"])
         wait(lambda: frames)
@@ -249,12 +249,12 @@ def browser(work, url, module):
             assert "exceptionDetails" not in result, result
             return result["result"]["value"]
 
-        assert inspect("[state.raw,owner.live,pending.has(ticket)]") == ["2", True, True]
+        assert inspect("[raw,owner.live,jobs.get(id)===job]") == ["2", True, True]
         # Capture existing SDK functions through Chrome without editing the module.
-        assert inspect("window.stopHost = nxUnmount; window.counts = () => [nxOutlets.size,nxPending.size,pending.size]; true")
+        assert inspect("window.stopHost = nxUnmount; window.counts = () => [nxOutlets.size,nxPending.size,jobs.size]; true")
         assert inspect("getEventListeners(menus[0].querySelectorAll('a')[1]).click[0].listener("
                        "new MouseEvent('click', {cancelable:true})); true")
-        assert inspect("[owner.live,owner.off.length,pending.has(ticket)]") == [False, 0, False]
+        assert inspect("[owner.live,owner.off.length,jobs.get(id)===job]") == [False, 0, False]
         command("Debugger.removeBreakpoint", breakpointId=bp["breakpointId"])
         command("Debugger.resume")
         go(0)

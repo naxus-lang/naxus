@@ -251,7 +251,9 @@ class JsViews {
                   else { nodes = nodes + parent + ".href=nxHref(" + route + ");" + lf; }
                 } else {
                   let model = this.expr(g, plan, values, live, plan.part(params));
-                  updates = updates + "nxAttribute(l," + this.id(p.index) + "," + parent + ",'href',nxHref(" + route + "," + model + ")," + owner + ");" + lf;
+                  // routerParams has its own slot in the current view or row.
+                  let snapshot = this.id(plan.part(params).index);
+                  updates = updates + "nxUpdateLink(l," + this.id(p.index) + "," + parent + "," + route + "," + model + "," + owner + "," + snapshot + ");" + lf;
                 }
                 special = true;
               }

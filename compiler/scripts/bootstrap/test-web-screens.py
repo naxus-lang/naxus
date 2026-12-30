@@ -475,3 +475,4 @@ if __name__ == "__main__":
             output = sample / "out/release"
             assert (output / "web-screens").is_file() and (output / "main.mjs").is_file()
             assert not (output / "main.mjs.map").exists()
+            subprocess.run(["node", HERE / "route-links.mjs", sdk], check=True, timeout=15)

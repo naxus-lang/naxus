@@ -123,7 +123,10 @@ class JsViewInputs {
           }
         }
         if (p.kind == "property") {
-          if (p.name == "routerParams") { links.need("nxAttribute", site); }
+          if (operation == "params") {
+            links.need("router/link", site);
+            links.need("nxAttribute", site);
+          }
           if (p.name == "storeForm") { links.need("store-forms/connect", site); }
           links.need("nxProperty", site);
         }

@@ -253,17 +253,37 @@ class PackageGraph {
     return this.visit("", options, dev, members, state, "#" + this.config.get(options, "/name", "") + "/", 0);
   }
 
+  // The application opts in. Acquisition and the lock belong to the
+  // workspace; a transitive dependency can never install a tool.
+  tools(data: List<string>, state: List<string>): boolean {
+    let version = this.config.get(data, "tools/tailwindcss", "");
+    if (version == "") { return true; }
+    let selected = this.config.get(state, "/tools/tailwindcss", "");
+    if (selected != "") {
+      if (selected == version) { return true; }
+      console.log("conflicting workspace Tailwind CSS versions", selected, version);
+      return false;
+    }
+    state.add("/tools/tailwindcss");
+    state.add(version);
+    return true;
+  }
+
   // All member roots participate in a single lock. Local edges never enter the lock.
   all(root: string, options: List<string>, state: List<string>): boolean {
     let members = new List<string> {};
     if (this.locate(root, options, members) == false) { return false; }
     if (this.config.get(options, "/workspace", "") == "") {
+      if (this.tools(options, state) == false) { return false; }
       let empty = new List<string> {};
       return this.visit("", options, true, empty, state, "", 0);
     }
     for (let i = 0; i < members.length(); i = i + 2) {
       let data = new List<string> {};
       if (this.config.read(members[i + 1], data) == false) { return false; }
+      if (members[i + 1] == root) {
+        if (this.tools(options, state) == false) { return false; }
+      } else { if (this.tools(data, state) == false) { return false; } }
       let branch = new List<string> {};
       if (this.visit("", data, true, members, branch, "#" + members[i] + "/", 0) == false) { return false; }
       for (let j = 0; j < branch.length(); j = j + 2) {

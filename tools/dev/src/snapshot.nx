@@ -2,6 +2,11 @@ import { HotText } from './hot-text.nx';
 
 object Snapshot {
   private html: string;
+  private sheet: string;
+  private styleInput: string;
+  styles(): string { return this.sheet; }
+  stylesheet(): string { return this.styleInput; }
+  setStyles(path: string, css: string): void { this.styleInput = path; this.sheet = css; }
   private js: string;
   private mapText: string;
   private prior: string;

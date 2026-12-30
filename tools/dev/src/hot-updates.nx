@@ -23,8 +23,8 @@ class HotUpdates {
 
   // Hash every segment outside eligible literal ranges separately. Includes
   // whitespace, event expressions, control flow, track, and all attributes.
-  shape(paths: List<string>, sites: List<LiteralSite>, values: List<HotText>): string {
-    if (sites.length() == 0) { return ""; }
+  shape(paths: List<string>, sites: List<LiteralSite>, values: List<HotText>, stylesheet: string): string {
+    if (sites.length() == 0) { if (stylesheet == "") { return ""; } }
     let key = this.sha.file("index.html") + "|" + this.sha.file("naxus.toml")
       + "|" + this.sha.file("naxus.lock") + "|" + this.sha.file("naxus.workspace.toml");
     for (let k = 0; k < sites.length(); k = k + 1) { values.add(new HotText { text: "" }); }
@@ -52,7 +52,11 @@ class HotUpdates {
           }
         }
         key = key + "|" + this.sha.text(text.substring(pos, text.length()));
-      } else { key = key + "|" + this.sha.file(path); }
+      } else {
+        // Only the separate global stylesheet can be replaced by the
+        // browser. Scoped styles and all program inputs retain their hash.
+        if (path != stylesheet) { key = key + "|" + this.sha.file(path); }
+      }
     }
     if (count != sites.length()) { return ""; }
     return this.sha.text(key);

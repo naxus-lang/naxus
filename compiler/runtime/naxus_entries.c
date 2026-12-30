@@ -49,15 +49,23 @@ int64_t nx_sys_entries_tree(const NaxusString *base, const NaxusString *relative
     return nx_copy_path(dir, base) && nx_copy_path(path, relative) && check_tree(dir, path, create != 0);
 }
 
-int64_t nx_sys_entries_protect(const NaxusString *path) {
+static int64_t protect_file(const NaxusString *path, int executable) {
     char name[PATH_MAX];
     if (!nx_copy_path(name, path)) return 1;
     int fd = open(name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return 1;
     struct stat st;
     int failed = fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
-                 fchmod(fd, st.st_mode & 0555);
+                 fchmod(fd, executable ? 0500 : (st.st_mode & 0555));
     return close(fd) || failed;
+}
+
+int64_t nx_sys_entries_protect(const NaxusString *path) {
+    return protect_file(path, 0);
+}
+
+int64_t nx_sys_entries_executable(const NaxusString *path) {
+    return protect_file(path, 1);
 }
 
 int64_t nx_sys_entries_move(const NaxusString *source, const NaxusString *dest, int64_t swap) {

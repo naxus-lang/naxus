@@ -1,3 +1,4 @@
+import { TailwindStyles } from './tailwind-styles.nx';
 import { WebBundle } from './web-bundle.nx';
 import { WebScreens } from './web-screens.nx';
 import { ScreenImports } from '../source/screen-imports.nx';
@@ -74,7 +75,7 @@ import { FrontResult } from './front-result.nx';
 // Resolution, overlays, import indices and diagnostics belong to this
 // invocation. Only a narrowed inspection can borrow prior public bounds.
 class FrontEnd {
-  constructor(private maps: SourceMap, private registration: ScreenImports, private screens: WebScreens, private timer: MonotonicClock, private numbers: Numbers, private publicFiles: PublicFiles, private input: AnalysisInput, private modules: ModuleCheck,
+  constructor(private maps: SourceMap, private registration: ScreenImports, private screens: WebScreens, private timer: MonotonicClock, private numbers: Numbers, private publicFiles: PublicFiles, private styles: TailwindStyles, private input: AnalysisInput, private modules: ModuleCheck,
               private jsChecks: JsChecks, private desktopChecks: DesktopChecks, private htmlChecks: HtmlChecks, private decorators: DecoratorWarnings,
               private desktop: DesktopEmitter, private platforms: RenderPlatform, private html: HtmlViews, private branches: ConstantBranches, private templates: Templates, private effects: CheckedEffects, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private sha: Sha256, private environment: Environment, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
 
@@ -230,6 +231,14 @@ class FrontEnd {
     }
     let plan = this.policy.plan(graph, options, command, stop);
     let web = this.registration.attribute(graph, packages);
+    if (plan.javascript == false) {
+      if (web < 0) {
+        if (this.config.get(options, "/require-web", this.config.get(options, "tools/tailwindcss", "")) != "") {
+          console.log("Tailwind CSS requires @WebApplication", entry);
+          return this.finished(1);
+        }
+      }
+    }
     if (plan.stop == AnalysisStop.Query) {
       // Even a narrowed graph has the entry bindings and the selected
       // receiver's injection path. Check them before returning a symbol.
@@ -304,6 +313,12 @@ class FrontEnd {
     let desktop = -1;
     if (plan.javascript == false) { desktop = this.desktopChecks.registration(graph, packages); }
     if (this.analysis.application(graph, packages) == false) { return this.finished(1); }
+    if (plan.javascript == false) {
+      if (this.config.get(options, "/require-web", "") != "") {
+        if (registered) { console.log("entry index.html"); }
+        else { console.log("entry public/index.html"); }
+      }
+    }
     if (registered) { web = -1; compiler = ""; }
     let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
     let key = "";
@@ -363,6 +378,13 @@ class FrontEnd {
     if (this.templates.check(graph, js, packages, options, views, web) == false) { this.renderer.render(graph); return this.finished(1); }
     if (graph.listener() >= 0) {
       if (this.publicFiles.check(graph, bundle, options) == false) { this.renderer.render(graph); return this.finished(1); }
+    }
+    if (registered == false) {
+      if (plan.stop == AnalysisStop.Generate) {
+        if (this.config.get(options, "tools/tailwindcss", "") != "") {
+          if (this.styles.generate(graph, bundle, options, packages) == false) { return this.finished(1); }
+        }
+      }
     }
     if (graph.screens()) {
       if (this.publicFiles.conflicts(graph, views, bundle) == false) { this.renderer.render(graph); return this.finished(1); }

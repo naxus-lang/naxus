@@ -1,0 +1,6 @@
+import { nx_sys_entries_executable } from './io-ffi.nx';
+
+// Set owner-only read/execute on a verified, single-link regular file.
+class FilePermissions {
+  ownerExecutable(path: string): int { return nx_sys_entries_executable(path); }
+}

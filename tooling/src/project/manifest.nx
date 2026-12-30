@@ -199,6 +199,7 @@ class Manifest {
   }
 
   section(name: string): boolean {
+    if (name == "tools") { return true; }
     if (name == "libraries") { return true; }
     if (name == "target.native") { return true; }
     if (name == "target.native.links") { return true; }
@@ -250,6 +251,9 @@ class Manifest {
       if (key == "entry") {
         if (("/" + data).endsWith("/main.nx")) { valid = this.relative(data); }
       }
+    }
+    if (section == "tools") {
+      if (key == "tailwindcss") { valid = this.versions.parts(data).length() == 3; }
     }
     if (section == "libraries") {
       if ("|default|macos|windows|linux|".contains("|" + key + "|") == false) { return false; }

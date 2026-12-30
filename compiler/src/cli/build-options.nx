@@ -52,6 +52,12 @@ class BuildOptions {
         i = args.length();
         found = true;
       }
+      if (flag == "--check-web") {
+        if (cmd != "check") { return this.error(2); }
+        options.add("/require-web");
+        options.add("true");
+        found = true;
+      }
       if (flag == "--ssr-source") {
         if (cmd != "check") { return this.error(2); }
         options.add("/ssr-source");

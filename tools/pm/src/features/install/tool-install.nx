@@ -1,0 +1,39 @@
+import { FileEntries } from '@naxus/io/file-entries';
+import { FilePermissions } from '@naxus/io/file-permissions';
+import { FileInfo } from '@naxus/io/file-info';
+import { FileTransfer } from '@naxus/io/file-transfer';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
+import { VerifiedFile } from '@naxus/io/verified-file';
+import { Manifest, TailwindTool } from 'tooling';
+
+class ToolInstall {
+  constructor(private tool: TailwindTool, private config: Manifest, private info: FileInfo,
+              private entries: FileEntries, private permissions: FilePermissions, private transfer: FileTransfer,
+              private temporary: TemporaryDirectory, private verified: VerifiedFile) {}
+
+  restore(root: string, state: List<string>, pins: List<string>): boolean {
+    let requested = this.config.get(state, this.tool.key(), "");
+    if (requested == "") { return true; }
+    if (requested != this.tool.version()) { console.log("unsupported Tailwind CSS version", requested); return false; }
+    let pin = this.config.get(pins, this.tool.key(), "");
+    if (pin != "") { if (pin != this.tool.pin()) { console.log("Tailwind CSS lock mismatch"); return false; } }
+    if (this.entries.createTree(root, this.tool.folder()) == false) { return false; }
+    let dest = this.tool.path(root);
+    if (this.info.isMissing(dest)) {
+      let stage = this.temporary.create(root + "/" + this.tool.folder(), ".naxus-stage-");
+      if (stage == "") { return false; }
+      let file = stage + "/" + this.tool.target();
+      if (this.transfer.downloadHttps(this.tool.url(), file, 84303218) != 0) {
+        console.log("cannot download", this.tool.url());
+        return false;
+      }
+      if (this.verified.exact(file, 1) != this.tool.hash()) { console.log("Tailwind CSS checksum mismatch"); return false; }
+      if (this.permissions.ownerExecutable(file) != 0) { return false; }
+      if (this.entries.move(file, dest) != 0) { return false; }
+    }
+    if (this.tool.ready(root) == false) { console.log("invalid Tailwind CSS executable", dest); return false; }
+    state.add("locked/" + this.tool.key());
+    state.add(this.tool.pin());
+    return true;
+  }
+}

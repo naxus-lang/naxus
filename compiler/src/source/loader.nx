@@ -166,12 +166,35 @@ class Loader {
     return true;
   }
 
+  // File overlays, diagnostics, suites and worker trees are scoped to one
+  // load request. A normal build has none of them. Avoid rescanning every
+  // package, tool and link option for every file in its import closure.
+  plainInputs(options: List<string>): boolean {
+    for (let j = 0; j < options.length(); j = j + 2) {
+      let key = options[j];
+      if (key == "/suite") { return false; }
+      if (key == "/diagnostics") { return false; }
+      if (key.startsWith("complete/")) { return false; }
+      if (key.startsWith("inspect/")) { return false; }
+      if (key.startsWith("buffer/")) { return false; }
+      if (key.startsWith("source/")) { return false; }
+      if (key.startsWith("tree/")) { return false; }
+    }
+    return true;
+  }
+
   load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, declarationOnly: boolean, origin: int, importOffset: int, masks: List<int>): int {
+    return this.read(graph, input, packages, depth, options, syntax, image, declarationOnly, origin, importOffset, masks, this.plainInputs(options));
+  }
+
+  read(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, declarationOnly: boolean, origin: int, importOffset: int, masks: List<int>, plain: boolean): int {
     let previous = graph.completedInput(input);
     if (previous >= 0) { return previous; }
     let path = this.paths.canonical(input);
+    let count = options.length();
+    if (plain) { count = 0; }
     let suite = false;
-    for (let k = 0; k < options.length(); k = k + 2) {
+    for (let k = 0; k < count; k = k + 2) {
       if (options[k] == "/suite") { if (options[k + 1] == path) { suite = true; } }
     }
     if (suite == false) { if (this.allowed(path) == false) { console.log("missing", input); return -1; } }
@@ -189,7 +212,7 @@ class Loader {
     let sourcePath = path;
     let cursor = 0;
     let inspect = -1;
-    for (let j = 0; j < options.length(); j = j + 2) {
+    for (let j = 0; j < count; j = j + 2) {
       if (this.parser.matches(options[j], "complete/", path)) {
         let offset = options[j + 1];
         for (let n = 0; n < offset.length(); n = n + 1) { cursor = cursor * 10 + offset.codePointAt(n) - 48; }
@@ -205,7 +228,7 @@ class Loader {
       if (this.parser.matches(options[j], "buffer/", path)) { sourcePath = options[j + 1]; }
     }
     let source = this.files.readText(sourcePath);
-    for (let k = 0; k < options.length(); k = k + 2) {
+    for (let k = 0; k < count; k = k + 2) {
       if (this.parser.matches(options[k], "source/", path)) { source = options[k + 1]; }
     }
     if (cursor > 0) { source = this.editor.complete(source, cursor); }
@@ -234,18 +257,23 @@ class Loader {
         if (savedTokens.length() == 0) { restored = image.restore(identity, source.length(), savedTokens, savedNodes); }
       }
       if (restored) {
-        return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, masks, savedTokens, savedNodes);
+        return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, masks, savedTokens, savedNodes, plain);
       }
     }
     let tokens = new List<Token> {};
     let nodes = new List<Node> {};
-    if (this.parser.parse(path, sourcePath, source, suite, options, syntax, tokens, nodes) == false) { return -1; }
+    if (plain) {
+      let empty = new List<string> {};
+      if (this.parser.parse(path, sourcePath, source, suite, empty, syntax, tokens, nodes) == false) { return -1; }
+    } else {
+      if (this.parser.parse(path, sourcePath, source, suite, options, syntax, tokens, nodes) == false) { return -1; }
+    }
     if (identity != "") { image.save(identity, tokens, nodes); }
-    return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, masks, tokens, nodes);
+    return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, masks, tokens, nodes, plain);
   }
 
   resolve(graph: SourceGraph, id: int, packages: string, depth: int, options: List<string>, syntax: SyntaxCache,
-          image: SyntaxImage, declarationOnly: boolean, suite: boolean, inspect: int, masks: List<int>, tokens: List<Token>, nodes: List<Node>): int {
+          image: SyntaxImage, declarationOnly: boolean, suite: boolean, inspect: int, masks: List<int>, tokens: List<Token>, nodes: List<Node>, plain: boolean): int {
     let path = graph.path(id);
     let source = graph.source(id);
     graph.remember(tokens, nodes);
@@ -409,7 +437,7 @@ class Loader {
                   if (childPath.startsWith("NX26")) {
                     return this.importError(graph, id, token.start, spec, packages, options, childPath);
                   }
-                  let child = this.load(graph, childPath, packages, depth + 1, options, syntax, image, false, id, token.start, masks);
+                  let child = this.read(graph, childPath, packages, depth + 1, options, syntax, image, false, id, token.start, masks, plain);
                   if (child < 0) { return -1; }
                   let allowed = masks[child];
                   if (allowed == 0) { allowed = 15; }
@@ -422,7 +450,7 @@ class Loader {
             if (i == selected) { if (published == false) { shallow = true; } }
             let target = -1;
             if (file.endsWith(".nxi") == false) {
-              target = this.load(graph, file, packages, depth + 1, options, syntax, image, shallow, id, token.start, masks);
+              target = this.read(graph, file, packages, depth + 1, options, syntax, image, shallow, id, token.start, masks, plain);
               if (target < 0) { return -1; }
             }
             let entry = target;

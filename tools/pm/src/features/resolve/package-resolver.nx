@@ -3,6 +3,7 @@ import { FileEntries } from '@naxus/io/file-entries';
 import { LineEnding } from '@naxus/io/line-ending';
 import { RemoteRegistry } from '../registry/remote-registry.nx';
 import { PackageGraph } from 'tooling';
+import { ToolInstall } from '../install/tool-install.nx';
 import { PackageImporter } from '../install/package-importer.nx';
 import { Files } from '@naxus/io/files';
 import { Manifest } from 'tooling';
@@ -13,7 +14,7 @@ import { ReleaseTrust } from '../release/release-trust.nx';
 import { ReleaseProof } from '../release/release-proof.nx';
 
 class PackageResolver {
-  constructor(private remote: RemoteRegistry, private graph: PackageGraph, private importer: PackageImporter, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private info: FileInfo, private entries: FileEntries, private ending: LineEnding,
+  constructor(private tools: ToolInstall, private remote: RemoteRegistry, private graph: PackageGraph, private importer: PackageImporter, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private info: FileInfo, private entries: FileEntries, private ending: LineEnding,
               private trust: ReleaseTrust, private metadata: ReleaseMetadata) {}
 
   // Branch state is private until every remaining edge has been satisfied.
@@ -209,6 +210,7 @@ class PackageResolver {
       return false;
     }
     if (write) {
+      if (this.tools.restore(root, state, pins) == false) { return false; }
       if (mirror != "") { if (this.importer.install(root, state) == false) { return false; } }
       let text = "naxus-lock-v1 .naxus/packages";
       if (registry != "") { text = text + " " + registry; }

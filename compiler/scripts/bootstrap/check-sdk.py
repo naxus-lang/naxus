@@ -30,6 +30,7 @@ def main():
     check("test-driver.py", args.destination)
     check("test-workspace.py", args.destination)
     check("test-web-assembly.py", args.destination)
+    check("test-web-styles.py", args.destination)
     check("test-public-modules.py", args.destination)
     check("test-native-values.py", args.destination)
     check("test-native-requirements.py", args.destination)

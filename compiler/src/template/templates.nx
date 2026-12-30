@@ -76,15 +76,19 @@ class Templates {
           selector = raw.substring(1, raw.length() - 1);
           if (this.valid(selector) == false) { return this.fail(g, f, n, "expected lowercase hyphenated selector"); }
         }
-        if (g.desktop()) {
-          if (name == "styleUrl") {
+        if (name == "styleUrl") {
+          let linked = g.desktop();
+          if (g.screens()) { linked = true; }
+          if (linked) {
             let css = raw.substring(1, raw.length() - 1);
             if (css.startsWith("/")) { return this.fail(g, f, n, "expected a relative .css file"); }
             if (css.endsWith(".css") == false) { return this.fail(g, f, n, "expected a relative .css file"); }
             let folder = this.paths.parent(g.path(f));
             let sheet = this.paths.canonical(folder + "/" + css);
-            if (sheet.startsWith(folder + "/") == false) { return this.fail(g, f, n, "missing or external desktop CSS " + css); }
-            if (this.info.pointsToFile(sheet) == false) { return this.fail(g, f, n, "missing desktop CSS " + css); }
+            let target = "desktop CSS ";
+            if (g.screens()) { target = "Web CSS "; }
+            if (sheet.startsWith(folder + "/") == false) { return this.fail(g, f, n, "missing or external " + target + css); }
+            if (this.info.pointsToFile(sheet) == false) { return this.fail(g, f, n, "missing " + target + css); }
             style = sheet;
           }
         }

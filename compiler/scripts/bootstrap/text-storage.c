@@ -121,6 +121,29 @@ static void boundaries(Cut cut) {
     NaxusString *ascii = cut(&source, 1, 4094);
     check(ascii, data + 1, 4093);
     text_release(NULL, ascii);
+    // Exercise every possible first non-ASCII byte inside a wide load.
+    // Check the complete range as well as both adjacent boundaries.
+    for (size_t i = 0; i < 128; ++i) {
+        char block[128];
+        memset(block, 'x', sizeof block);
+        block[i] = (char)0xff;
+        NaxusString bytes = {block, sizeof block};
+        char expanded[130];
+        memset(expanded, 'x', sizeof expanded);
+        memcpy(expanded + i, "�", 3);
+        NaxusString *all = cut(&bytes, 0, sizeof block);
+        check(all, expanded, sizeof expanded);
+        text_release(NULL, all);
+        NaxusString *before = cut(&bytes, 0, i);
+        check(before, block, i);
+        text_release(NULL, before);
+        NaxusString *replacement = cut(&bytes, i, i + 1);
+        check(replacement, "�", 3);
+        text_release(NULL, replacement);
+        NaxusString *after = cut(&bytes, i + 1, sizeof block);
+        check(after, block + i + 1, sizeof block - i - 1);
+        text_release(NULL, after);
+    }
     // A four-byte scalar before the slice separates the starting byte
     // from the starting scalar. Check both sides of each word group,
     // then require expansion of a malformed byte at that boundary.
@@ -144,6 +167,9 @@ static void boundaries(Cut cut) {
     assert(!cut(&source, INT64_MIN, INT64_MAX));
     assert(!cut(&source, INT64_MAX, INT64_MAX));
     NaxusString bad = {"x\xff\xfe" "日\0�\xc0z", 12};
+    NaxusString *literal = cut(&bad, 5, 6);
+    check(literal, "�", 3);
+    text_release(NULL, literal);
     NaxusString *replaced = cut(&bad, 1, 8);
     check(replaced, "��日\0��z", 17);
     text_release(NULL, replaced);

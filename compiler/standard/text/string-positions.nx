@@ -22,10 +22,12 @@ class StringPositions {
   }
 
   advance(text: string, pos: i64, remaining: i64): int {
-    let ascii = this.asciiWidth(text, pos, remaining);
-    if (ascii > 0) { return ascii; }
+    if (remaining >= 8) {
+      let ascii = this.asciiWidth(text, pos, remaining);
+      if (ascii > 0) { return ascii; }
+    }
     if (nx_text_byte_at(text, pos) < 128) { return 1; }
-    return this.scalar.read(text, pos) % 8;
+    return this.scalar.read(text, pos) & 7;
   }
 
   length(text: string): i64 {
@@ -80,12 +82,17 @@ class StringPositions {
     if (start < 0) { return -1; }
     if (end < start) { return -1; }
     if (end > nx_text_size(text)) { return -1; }
-    return this.sliceBytes(text, this.seek(text, start, false), end - start);
+    let plan = this.slicePlan(text, this.seek(text, start, false), end - start);
+    if (plan < -1) { return -1 - plan; }
+    return plan;
   }
 
   // The caller can reuse the checked starting byte when copying. There
   // must be at least one input byte for each remaining scalar.
-  sliceBytes(text: string, first: i64, scalars: i64): i64 {
+  // -1 rejects the interval. A valid run returns its byte count, or
+  // the complement of that count if malformed bytes need expansion.
+  // Such a run is never empty, so it cannot collide with the sentinel.
+  slicePlan(text: string, first: i64, scalars: i64): i64 {
     if (first < 0) { return -1; }
     if (scalars < 0) { return -1; }
     if (scalars > nx_text_size(text) - first) { return -1; }
@@ -101,7 +108,7 @@ class StringPositions {
       } else {
         let token = this.scalar.read(text, offset);
         if (token < 0) { return -1; }
-        let width = i64(token % 8);
+        let width = i64(token & 7);
         offset = offset + width;
         count = count + width;
         if (token == 65533 * 8 + 1) { count = count + 2; }
@@ -109,6 +116,7 @@ class StringPositions {
       }
       if (count < 0) { return -1; }
     }
+    if (offset - first != count) { return -1 - count; }
     return count;
   }
 }

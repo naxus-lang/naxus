@@ -12,25 +12,29 @@ class BorrowedSlice {
     if (view == u64(0)) { return u64(0); }
     if (start < 0) { return u64(0); }
     if (end < start) { return u64(0); }
-    let first = nx_view_seek(view, start);
-    let bytes = nx_view_measure(view, first, end - start);
-    if (bytes < 0) { return u64(0); }
-    let result = this.storage.create(u64(0), u64(bytes));
-    if (result == u64(0)) { return result; }
-    if (bytes == 0) { return result; }
-    let length = bytes;
-    // Only ASCII has one output byte per scalar. For any other text,
-    // compare input and output widths to detect required replacements.
-    if (bytes != end - start) { length = nx_view_seek(view, end) - first; }
+    if (u64(end) > this.view.length(view)) { return u64(0); }
     let src = this.view.data(view);
-    let dest = this.view.data(result);
-    if (length == bytes) {
-      nx_copy_bytes(dest, src + u64(first), u64(bytes));
-      return result;
+    let scalars = end - start;
+    // Every boundary in the ASCII prefix uses identical byte and scalar
+    // positions. Never inspect past end bytes until the range is measured.
+    let prefix = this.storage.asciiPrefix(src, u64(end));
+    if (prefix == u64(end)) {
+      return this.storage.copy(u64(0), src + u64(start), u64(scalars));
     }
-    let limit = first + length;
+    let first = start;
+    if (prefix < u64(start)) {
+      first = nx_view_seek(view, start);
+      if (first < 0) { return u64(0); }
+    }
+    let plan = nx_view_measure(view, first, scalars);
+    if (plan == -1) { return u64(0); }
+    if (plan >= 0) { return this.storage.copy(u64(0), src + u64(first), u64(plan)); }
+    let result = this.storage.create(u64(0), u64(-1 - plan));
+    if (result == u64(0)) { return result; }
+    let dest = this.view.data(result);
     let run = first;
-    for (let pos = first; pos < limit; ) {
+    let pos = first;
+    for (let index = start; index < end; index = index + 1) {
       let token = nx_view_scalar(view, pos);
       if (token == 65533 * 8 + 1) {
         if (run < pos) {
@@ -43,9 +47,9 @@ class BorrowedSlice {
         dest = dest + u64(3);
         run = pos + 1;
       }
-      pos = pos + i64(token % 8);
+      pos = pos + i64(token & 7);
     }
-    if (run < limit) { nx_copy_bytes(dest, src + u64(run), u64(limit - run)); }
+    if (run < pos) { nx_copy_bytes(dest, src + u64(run), u64(pos - run)); }
     return result;
   }
 }

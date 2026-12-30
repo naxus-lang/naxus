@@ -36,7 +36,7 @@ SLICE = """define ptr @text_cut(ptr %view, i64 %start, i64 %end) {
 """
 
 READERS = {
-    "nx_view_measure": ("StringPositions.sliceBytes$.string.i64.i64", "i64", 2, ""),
+    "nx_view_measure": ("StringPositions.slicePlan$.string.i64.i64", "i64", 2, ""),
     "nx_view_seek": ("StringPositions.seek$.string.i64.boolean", "i64", 1, ", i1 false"),
     "nx_view_scalar": ("StringScalar.read$.string.i64", "i32", 1, ""),
 }
@@ -126,6 +126,10 @@ def build(sdk, work, *, tracked=True):
         assert body.count("call ") == len(calls) and "invoke " not in body
         if name.startswith("BorrowedSlice."):
             assert set(READERS) <= set(calls) and "naxus_string_dup" not in calls
+            # Only seek to the beginning. Measuring the range determines
+            # whether a byte copy is safe, even for a literal U+FFFD.
+            assert calls.count("nx_view_seek") == calls.count("nx_view_measure") == 1
+            assert calls.count("StringStorage.asciiPrefix$.u64.u64") == 1
             graph[name] = {READERS[c][0] if c in READERS else c for c in calls} - allowed
         elif name.startswith("OwnedSlice."):
             assert calls.count("naxus_string_dup") == 1
@@ -143,7 +147,8 @@ def build(sdk, work, *, tracked=True):
         "StringStorage.bin", "StringStorage.reserve", "StringStorage.shortCopy", "StringStorage.retire",
         "StringStorage.bins", "StringStorage.small", "StringStorage.metadata", "StringStorage.ascii",
         "OwnedSlice.cut", "BorrowedSlice.cut", "StringPositions.advance", "StringPositions.sliceSize",
-        "StringPositions.seek", "StringPositions.asciiWidth", "StringPositions.sliceBytes", "StringScalar.read",
+        "StringPositions.seek", "StringPositions.asciiWidth", "StringPositions.slicePlan", "StringScalar.read",
+        "StringStorage.asciiPrefix", "StringStorage.asciiBlocks",
     }, graph
     while graph:
         leaves = {name for name, calls in graph.items() if not calls}

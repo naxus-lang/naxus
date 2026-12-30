@@ -2,7 +2,7 @@ import { StringView } from './string-view.nx';
 import { TextBuffer } from './text-buffer.nx';
 import { TextArena } from './text-arena.nx';
 import { nx_word_clz } from './word-ffi.nx';
-import { nx_alloc_bytes, nx_release_bytes, nx_load_word, nx_store_word,
+import { nx_alloc_bytes, nx_release_bytes, nx_load_word, nx_load_word_at, nx_store_word,
          nx_store_byte, nx_copy_bytes, nx_zero_bytes, nx_load_byte, nx_equal_bytes } from './memory-ffi.nx';
 
 // Only the isolated Native unit supplies addresses. A view is borrowed for
@@ -33,6 +33,41 @@ class StringStorage {
     return p - this.payload(arena) < u64(33554432);
   }
 
+  // Both the cache and a borrowed slice provide a checked byte limit.
+  // Never round a partial word up or read past that limit.
+  asciiBlocks(data: u64, length: u64): u64 {
+    let mask: i64 = -9187201950435737472;
+    let i = u64(0);
+    for (; length - i >= u64(64); i = i + u64(64)) {
+      let at = data + i;
+      let a = nx_load_word(at) | nx_load_word_at(at, u64(8));
+      let b = nx_load_word_at(at, u64(16)) | nx_load_word_at(at, u64(24));
+      let c = nx_load_word_at(at, u64(32)) | nx_load_word_at(at, u64(40));
+      let d = nx_load_word_at(at, u64(48)) | nx_load_word_at(at, u64(56));
+      if ((((a | b) | (c | d)) & u64(mask)) != u64(0)) { return i; }
+    }
+    return i;
+  }
+
+  asciiPrefix(data: u64, length: u64): u64 {
+    let i = this.asciiBlocks(data, length);
+    let mask: i64 = -9187201950435737472;
+    let words = true;
+    for (; words; ) {
+      words = false;
+      if (length - i >= u64(8)) {
+        if ((nx_load_word(data + i) & u64(mask)) == u64(0)) {
+          i = i + u64(8);
+          words = true;
+        }
+      }
+    }
+    for (; i < length; i = i + u64(1)) {
+      if (nx_load_byte(data + i) >= u64(128)) { return i; }
+    }
+    return i;
+  }
+
   // Only a live pooled item can be indexed. retire clears the identity
   // before putting the same address back into the free list.
   ascii(arena: u64, owner: u64, goal: u64): u64 {
@@ -43,28 +78,7 @@ class StringStorage {
     if (nx_load_word(indexed) != owner) {
       let data = this.view.data(owner);
       let length = this.view.length(owner);
-      let i = u64(0);
-      let mask: i64 = -9187201950435737472;
-      let words = true;
-      for (; words; ) {
-        words = false;
-        if (length - i >= u64(8)) {
-          if ((nx_load_word(data + i) & u64(mask)) == u64(0)) {
-            i = i + u64(8);
-            words = true;
-          }
-        }
-      }
-      let scanning = true;
-      for (; scanning; ) {
-        scanning = false;
-        if (i < length) {
-          if (nx_load_byte(data + i) < u64(128)) {
-            i = i + u64(1);
-            scanning = true;
-          }
-        }
-      }
+      let i = this.asciiPrefix(data, length);
       nx_store_word(indexed, owner);
       nx_store_word(cached, i);
     }

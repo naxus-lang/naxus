@@ -7,6 +7,7 @@ import runpy
 import shutil
 import signal
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 from instrument import instrument
@@ -56,6 +57,16 @@ def archive(supplied, work, from_package):
         fallback = shutil.copytree(supplied, work / "fallback")
     # Compare actual bytes. The C and Naxus members export the same ABI.
     linked = storage(sdk, work / "linked")
+    # The integer subscript has an inlined probe. Keep one private copy
+    # of each operation for the other typed entry points in both builds.
+    ir = linked.read_text()
+    for op, method in (("try_get", "locate"), ("set", "write"), ("take", "take")):
+        callee = f"MapStore.{method}$"
+        assert sum(line.startswith("define internal ") and callee in line
+                   for line in ir.splitlines()) == 1
+        for ty in ("int", "bool", "f64"):
+            body = ir.split(f"@naxus_map_{op}_{ty}(", 1)[1].split("\n}", 1)[0]
+            assert callee in body
     tracked_ir = storage(sdk, work / "tracked", tracked=True)
     for mode, opt, suffix in MODES:
         obj = work / mode / "map.o"
@@ -105,7 +116,7 @@ def contract(sdk, work):
             assert tracked(exe).stdout == "ok\n"
             failures(exe, ["fail"], "")
             failures(exe, ["growth-failure"], "")
-            assert ("_MapStore.locate$" in run("nm", exe)) == (label == "module")
+            assert any("_MapStore.locate$" in symbol for symbol in symbols(exe)) == (label == "module")
 
 
 def example(sdk, work, label):
@@ -184,8 +195,8 @@ def language(sdk, work, label):
         print(mode, label, "Map API, missing-key traps, unused linkage passed")
 
 
-def diagnostics(sdk, work):
-    for target in ("native", "js"):
+def diagnostics(native, comparison, work):
+    for target, sdk in (("native", native), ("js", comparison)):
         app = project(work, "bad-" + target, target)
         main = app / "main.nx"
         for body, error in [('m.get(1);', "expected string key"),
@@ -232,6 +243,8 @@ if __name__ == "__main__":
         raise SystemExit("Enable assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sdk", type=Path)
+    parser.add_argument("comparison", type=Path, nargs="?",
+                        help="Prebuilt comparison SDK for standalone JS diagnostics only")
     parser.add_argument("--from-package", action="store_true",
                         help="Verify a packaged C control and assemble the development SDK separately")
     args = parser.parse_args()
@@ -243,5 +256,11 @@ if __name__ == "__main__":
         language(sdk, work, "regular")
         language(fallback, work, "fallback")
         language(trial, work, "trial")
-        diagnostics(sdk, work)
+        if args.comparison:
+            comparison = args.comparison.resolve()
+        else:
+            comparison = work / "comparison"
+            builder = Path(__file__).with_name("build-comparison.py")
+            subprocess.run([sys.executable, "-B", builder, args.sdk.resolve(), comparison], check=True)
+        diagnostics(sdk, comparison, work)
         ownership(sdk, work)

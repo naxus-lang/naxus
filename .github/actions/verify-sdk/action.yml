@@ -82,7 +82,7 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-integer-literals.py "$comparison"
         python3 -B compiler/scripts/bootstrap/test-layout-structure.py
         mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-abi.py "$sdk"
-        mise exec -- python3 -B compiler/scripts/bootstrap/test-map.py "$comparison" --from-package
+        mise exec -- python3 -B compiler/scripts/bootstrap/test-map.py "$sdk" "$comparison" --from-package
         mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-cli.py "$sdk"
         mise exec -- python3 -B compiler/scripts/bootstrap/test-list-storage.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-array-results.py "$sdk"

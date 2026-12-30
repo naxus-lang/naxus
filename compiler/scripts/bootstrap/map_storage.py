@@ -79,13 +79,34 @@ def compile_storage(source, compiler, work):
     return ir + "\n" + "\n".join(aliases) + "\n"
 
 
-def map_lowering(public):
-    flags = lowering(public)
+def map_lowering(public, limit):
+    flags = [flag for flag in lowering(public) if not flag.startswith("-inline-threshold=")]
+    flags.append(f"-inline-threshold={limit}")
     # The aliases become direct calls after globalopt. Expose the constant
     # type tags and empty error slots to the inliner at this point too.
     flags[0] += (",cgscc(function-attrs,inline),function(sroa,early-cse,lower-constant-intrinsics,"
                  "instcombine,jump-threading,simplifycfg,gvn,dse,instcombine,simplifycfg),globaldce,verify")
     return flags
+
+
+def lower_member(linked, output):
+    # Keep the direct integer read free of call overhead. Inlining the
+    # probe into every typed ABI entry duplicates it throughout Debug
+    # executables. Optimize disjoint exports, then emit one archive member.
+    direct = {"naxus_map_get_int"}
+    parts = []
+    for name, exports, limit in (("direct", direct, 1200), ("shared", PUBLIC - direct, 180)):
+        flags = map_lowering(exports, limit)
+        part = output.with_suffix(f".{name}.bc")
+        subprocess.run(["opt", *flags, linked, "-o", part], check=True)
+        parts.append(part)
+    combined = output.with_suffix(".combined.bc")
+    subprocess.run(["llvm-link", *parts, "-o", combined], check=True)
+    # Propagate the zero failure flag through shared calls. Reject any
+    # residual state, including copies renamed when linking the parts.
+    fold = ("ipsccp,globalopt,deadargelim,function(sroa,instcombine,simplifycfg,dse),"
+            "globaldce,globalopt,function(instcombine,simplifycfg),globaldce,verify")
+    subprocess.run(["opt", "-passes=" + fold, "-S", combined, "-o", output], check=True)
 
 
 def storage(sdk, work, compiler=None, standard=ROOT / "standard", tracked=False):
@@ -105,8 +126,10 @@ def storage(sdk, work, compiler=None, standard=ROOT / "standard", tracked=False)
     subprocess.run(["llvm-link", abi, module, "-o", linked], check=True)
     # Inline primitive reads and writes before selecting the final -O0/-O2.
     # Use the same module boundary and verifier as the other standard types.
-    subprocess.run(["opt", *map_lowering(PUBLIC), "-S", linked, "-o", output], check=True)
+    lower_member(linked, output)
     ir = output.read_text()
+    if "@initial_state" in ir or re.search(r"^@\S+ = .*\bglobal\b", ir, re.M):
+        raise RuntimeError("Map storage must not retain global state")
     assert "@main(" not in ir and not re.search(r"\bcall\b[^\n]*@naxus_(map|list)_", ir)
     assert set(re.findall(r"define [^@]*@(naxus_map_\w+)\(", ir)) == PUBLIC
     imports = set(re.findall(r"declare [^@]+@([^ (]+)\(", ir))

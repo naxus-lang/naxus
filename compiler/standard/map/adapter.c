@@ -13,10 +13,14 @@ _Static_assert(sizeof(Payload) == sizeof(NaxusString) && sizeof(Pair) == 16, "pa
 #define BIND(ret, name, types, ...) \
     extern ret impl_##name(void *, __VA_ARGS__, Failure *) \
         __asm__("_" NX_MAP_PREFIX "MapStore." #name "$" types)
+#define CALL(name, ...) impl_##name(NULL, __VA_ARGS__, &(Failure){0})
 #else
 #define BIND(ret, name, types, ...) extern ret impl_##name(void *, __VA_ARGS__, Failure *)
+// Storage reports failure in its results. Only the linked build can
+// prove this zero input is never modified and erase it before emission.
+static Failure initial_state;
+#define CALL(name, ...) impl_##name(NULL, __VA_ARGS__, &initial_state)
 #endif
-#define CALL(name, ...) impl_##name(NULL, __VA_ARGS__, &(Failure){0})
 BIND(Word, create, ".i64.i64", Word, Word);
 BIND(Word, size, ".i64", Word);
 BIND(Word, locate, ".i64.i64.i64.int", Word, Word, Word, int32_t);

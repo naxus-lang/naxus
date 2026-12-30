@@ -85,6 +85,17 @@ class ListStorage {
   reserveRows(p: u64, count: u64, width: u64, align: u64): int {
     if (count > u64(-1) / width) { return -1; }
     let region = nx_load_word_at(p, u64(offsetOf<ListBuffer>("region")));
+    // Region storage lives until the region closes. Copy the live prefix
+    // in one operation, leaving the old buffer with its original owner.
+    if (region != u64(0)) {
+      let next = nx_alloc_bytes(region, count * width, align);
+      if (next == u64(0)) { return 0; }
+      let old = nx_load_word_at(p, u64(offsetOf<ListBuffer>("data")));
+      let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
+      if (n != u64(0)) { nx_copy_bytes(next, old, n * width); }
+      this.publish(p, next, count, width, align);
+      return 1;
+    }
     let old = nx_load_word_at(p, u64(offsetOf<ListBuffer>("data")));
     let next = nx_alloc_bytes(region, count * width, align);
     if (next == u64(0)) { return 0; }

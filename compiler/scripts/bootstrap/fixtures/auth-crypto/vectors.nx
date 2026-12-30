@@ -21,6 +21,11 @@ class App {
     if (auth.verifyHmacSha256(key.slice(0, 20), "Hi There", mac + "0")) { return 16; }
     key[0] = u8(0);
     if (auth.verifyHmacSha256(key.slice(0, 20), "Hi There", mac)) { return 17; }
+    // CBytes must cover the complete input, including bytes beyond a NUL.
+    let prefix = "A" + this.streams.ascii(0);
+    if (auth.sha256(prefix + "B") == auth.sha256(prefix + "C")) { return 18; }
+    let tag = auth.hmacSha256(key.slice(0, 20), prefix + "B");
+    if (auth.verifyHmacSha256(key.slice(0, 20), prefix + "C", tag)) { return 19; }
     return 0;
   }
 
@@ -68,6 +73,7 @@ class App {
     if (nul.byteLength() != 3) { return 35; }
     let invalid = codec.decode(nul);
     if (invalid.valid) { return 36; }
+    if (codec.encodeText("A" + this.streams.ascii(0) + "B") != "QQBC") { return 37; }
     return 0;
   }
 
@@ -103,9 +109,9 @@ class App {
   }
 
   pem(): int {
-    let first = fixture_pair(CInt(2048));
+    let first = fixture_pair(CInt(2048), CInt(0));
     if (first == null) { return 50; }
-    let second = fixture_pair(CInt(2048));
+    let second = fixture_pair(CInt(2048), CInt(1));
     if (second == null) { return 51; }
     let secret = cCopy(fixture_private(first));
     let pub = cCopy(fixture_public(first));
@@ -132,6 +138,15 @@ class App {
     if (rsa.verifyPem(bare, sig) == false) { return 65; }
     let crlf = this.streams.ascii(13) + lf;
     if (rsa.verifyPem(bare + crlf, sig) == false) { return 66; }
+    let traditional = cCopy(fixture_private(second));
+    if (secret.startsWith("-----BEGIN PRIVATE KEY-----") == false) { return 67; }
+    if (traditional.startsWith("-----BEGIN RSA PRIVATE KEY-----") == false) { return 68; }
+    let prefix = text + this.streams.ascii(0);
+    let binary = new Rs256 { text: prefix + "a" };
+    let different = new Rs256 { text: prefix + "b" };
+    let signed = binary.sign(traditional);
+    if (binary.verifyPem(other, signed) == false) { return 69; }
+    if (different.verifyPem(other, signed)) { return 70; }
     return 0;
   }
 
@@ -150,7 +165,7 @@ class App {
       return 7.0;
     }
     if (which == 6) {
-      let weak = fixture_pair(CInt(1024));
+      let weak = fixture_pair(CInt(1024), CInt(0));
       if (weak == null) { return 8.0; }
       let ignored = rsa.sign(cCopy(fixture_private(weak)));
       return 9.0;

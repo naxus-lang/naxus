@@ -4,7 +4,7 @@ import { NativeResource } from '@naxus/io/native-resource';
 extern type TestPair;
 
 extern "C" function fixture_start(): CInt;
-extern "C" function fixture_pair(bits: CInt): NativeHandle<TestPair>?;
+extern "C" function fixture_pair(bits: CInt, traditional: CInt): NativeHandle<TestPair>?;
 extern "C" function fixture_release(pair: NativeHandle<TestPair>): void;
 @BorrowedFrom("pair")
 extern "C" function fixture_private(pair: NativeHandle<TestPair>): CStr;

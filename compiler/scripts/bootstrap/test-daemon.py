@@ -114,6 +114,29 @@ exec "$dir/real" "$@"
     assert len((binary / "starts").read_text().splitlines()) >= 2
 
 
+def diagnostic_cache(sdk, root):
+    main = root / "main.nx"
+    source = "class App { run() { return missing; } }"
+    main.write_text(source)
+    worker = Session(sdk, "--reuse", "--cli", cwd=root)
+    try:
+        request = ("editor", main, "diagnostics", 0)
+        expected = once(sdk, *request)
+        assert expected[0] == 1 and b"missing" in expected[1], expected
+        for hits in (0, 1):
+            assert worker.run(*request) == expected
+            assert (int(worker.hits), int(worker.misses)) == (hits, 1 - hits)
+        main.write_text("class App {")
+        failed = once(sdk, *request)
+        assert failed[0] == 1 and worker.run(*request) == failed
+        assert (int(worker.hits), int(worker.misses)) == (0, 0)
+        main.write_text(source)
+        assert worker.run(*request) == expected
+        assert (int(worker.hits), int(worker.misses)) == (0, 1)
+    finally:
+        worker.close()
+
+
 def generation(sdk, root):
     main = root / "main.nx"
     main.write_text('class App { run() { return "ok"; } }')
@@ -172,6 +195,7 @@ def check(sdk):
         result = subprocess.run([sdk / "bin/naxus-daemon"], input=invalid, capture_output=True, timeout=5)
         assert result.returncode == 2 and b"\0NX1" not in result.stdout, result
     with TemporaryDirectory() as tmp:
+        diagnostic_cache(sdk, Path(tmp).resolve())
         generation(sdk, Path(tmp).resolve())
         recovery(sdk, Path(tmp).resolve())
     print("daemon parity, isolation, recovery, CLI outputs, framing and EOF passed")

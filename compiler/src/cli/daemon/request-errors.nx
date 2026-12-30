@@ -2,19 +2,19 @@ import { IoError } from '@naxus/io/io-error';
 import { Interceptor } from '@naxus/di/interceptor';
 import { SyntaxError } from 'tooling';
 
-// Keep the request status in its original integer type. The entry method
-// returns the process exit code only when the transport closes.
+// Only a thrown error interrupts the generation. Negate its NX1 status
+// internally to distinguish it from a completed diagnostic response.
 @Interceptor()
 class RequestErrors {
   error(e: IoError): int {
     console.log(e.operation);
     console.log(e.path);
-    return 2;
+    return -2;
   }
 
   error(e: SyntaxError): int {
     console.log(e.phase);
     console.log(e.offset);
-    return 1;
+    return -1;
   }
 }

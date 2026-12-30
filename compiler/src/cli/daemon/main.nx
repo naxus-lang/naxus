@@ -49,9 +49,12 @@ class App {
       if (read < 0) { return 2; }
       syntax.resetCounts();
       let status = this.requests.handle(args, syntax, queries);
+      if (status < 0) {
+        // An interrupted request has no complete counts or reusable generation.
+        if (this.reply(frame, 0 - status, 0, 0) == false) { return 1; }
+        return 3;
+      }
       if (this.reply(frame, status, syntax.reused(), syntax.parsed()) == false) { return 1; }
-      // A request error must discard all partially populated state.
-      if (status != 0) { return 3; }
       if (syntax.full()) { return 3; }
     }
     return 3;

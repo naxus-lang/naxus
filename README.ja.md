@@ -325,7 +325,9 @@ Rust の外部仕様テストは各パッケージの `tests/**/*.spec.rs` を `
 
 `check-compiler-current` は直近の配布候補か `NAXUS_VERIFY_SDK` で指定した開発 SDK を使い、旧コンパイラを起動しません。依存解決、生成 IR、実行結果を旧版とも照合する場合は `mise run check-bootstrap` を使います。
 
-Developer Preview の push とプルリクエストでは、[検証手順](.github/actions/verify-sdk/action.yml)に列挙した自己ホスト側のソース・試験だけを変更した場合、旧版単独の Cargo 試験、`check-frontend`、`check-build-id` を省きます。旧版のビルド、両世代の比較、SDK と LSP の検証は続けます。共通パッケージ、ランタイム、LLVM、サンプル、CI 設定を含む変更、比較元が不明な場合、手動実行、リリースでは全項目を実行します。
+[Developer Preview](.github/workflows/preview.yml) は、作業ブランチへの push でその先端を、プルリクエストで統合予定の内容を検査します。どちらも Linux でパッケージ解決とコンパイラの構造に関する軽量な回帰試験を行います。プルリクエストを作る前に、変更箇所に応じた試験を手元でも実行します。
+
+`main` への push と手動実行では、macOS で [SDK 全体の検証](.github/actions/verify-sdk/action.yml)を行います。列挙した自己ホスト側のパスだけを変更した push では、旧版単独の Cargo 試験、`check-frontend`、`check-build-id` だけを省きます。旧版のビルド、両世代の比較、SDK と LSP の検証は続けます。それ以外の変更、比較元が不明な場合、手動実行、リリースでは旧版単独の試験も実行します。
 
 `compile --emit-units` の出力先は入力ごとに分けます。分割数を減らすと、前回の `.naxus-units` の記録と内容が一致する余分な IR だけが削除されます。変更済みのファイルや、記録のない旧版の IR がある場合は、空の出力先を指定してください。
 

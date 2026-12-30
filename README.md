@@ -331,11 +331,17 @@ candidate or set `NAXUS_VERIFY_SDK` to a self-hosted development SDK. This runs
 unit and spec tests, loader checks, array and numeric cases and allocation failure tests without the Rust compiler.
 Build the local SDK before running `mise run check-examples`.
 
-On pushes and pull requests confined to the self-hosted paths in the
-[verification action](.github/actions/verify-sdk/action.yml), Developer Preview
-skips the standalone Rust workspace tests, `check-frontend` and `check-build-id`.
-It still builds the reference compiler and checks both generations, the SDK and LSP.
-Other changes, missing history, manual runs and releases run all checks.
+[Developer Preview](.github/workflows/preview.yml) runs package resolution and
+compiler structure regressions on Linux for pushes to work branches and for
+pull requests. The push checks the branch head. The pull request checks the
+proposed merge. Run the relevant local tests before opening a pull request.
+
+Pushes to `main` and manual runs use the full macOS
+[SDK verification pipeline](.github/actions/verify-sdk/action.yml).
+For a push limited to the listed self-hosted paths, it skips only the standalone
+Rust workspace tests, `check-frontend` and `check-build-id`. Both compiler generations,
+the SDK and LSP are still checked. Other changes, missing history, manual runs
+and releases include the standalone Rust tests.
 Run the Rust suite locally with `mise exec -- cargo test --manifest-path compiler/Cargo.toml --workspace --locked`.
 Use `mise run check-architecture` to check dependencies and test discovery,
 `mise run check-build-id` to test cache invalidation after an LLVM change, and

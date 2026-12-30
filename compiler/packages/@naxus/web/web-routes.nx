@@ -1,6 +1,6 @@
 import { HttpText } from './http-text.nx';
 import { LineEnding } from '@naxus/io/line-ending';
-import { nx_sys_web_store, nx_sys_web_text } from './delivery-ffi.nx';
+import { nx_sys_web_store, nx_sys_web_text } from '@naxus/io/web-delivery-ffi';
 
 class WebRoutes {
   constructor(private text: HttpText, private lines: LineEnding) {}

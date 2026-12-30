@@ -6,8 +6,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from llvm_object import native_ir
-from list_member import CC, READ, UNITS, ROOT, member, prepare
+from list_member import CC, READ, UNITS, ROOT, prepare, tracked_sources
 
 MODES = (("debug", "-O0", ()), ("release", "-O2", ("--release",)))
 ROWS = """read(x: int): int {
@@ -71,6 +70,8 @@ def read_unit(work, archive, mode):
     assert all(names.count(name) == 1 for name in objects)
     run(work, "/usr/bin/ar", "x", archive, *objects, "list.o")
     remaining = run(work, "nm", "-gUj", "list.o").stdout.splitlines()
+    expected = ["_naxus_list_" + kind + "_remove" for kind in ("bool", "f64", "int")]
+    assert sorted(remaining) == expected
     for key, symbol in UNITS.items():
         assert run(work, "nm", "-gUj", key + ".o").stdout.splitlines() == ["_" + symbol]
         imports = set(run(work, "nm", "-uj", key + ".o").stdout.splitlines())
@@ -78,6 +79,9 @@ def read_unit(work, archive, mode):
             assert imports <= {"_malloc", "_aligned_alloc", "_free", "_memcpy", "_memmove"}
         elif key in ("list-append", "list-try-append", "list-int-push", "list-f64-push", "list-bool-push"):
             assert "_realloc" in imports and imports <= {"_realloc", "_memcpy", "_memmove"}
+        elif key == "list-ptr-reserve":
+            required = {"_malloc", "_aligned_alloc", "_free"}
+            assert required <= imports <= required | {"_memcpy", "_memmove"}
         elif key.endswith("-reserve"):
             assert {"_malloc", "_free"} <= imports <= {"_malloc", "_free", "_memcpy", "_memmove"}
         elif key.endswith("-new"):
@@ -137,6 +141,8 @@ def read_unit(work, archive, mode):
                            ("list-int-clone", "void *{}(void *, void *(*)(void *))"),
                            ("list-bool-clone", "void *{}(void *, void *(*)(void *))"),
                            ("list-f64-clone", "void *{}(void *, void *(*)(void *))"),
+                           ("list-ptr-reserve", "int {}(void *, size_t, size_t, size_t)"),
+                           ("list-boxed-reserve", "int {}(void *, size_t)"),
                            ("list-string-view", "int {}(void *, long long, void *)"),
                            ("list-string-push", "int {}(void *, const void *)"),
                            ("list-string-set", "int {}(void *, long long, const void *)"),
@@ -146,8 +152,12 @@ def read_unit(work, archive, mode):
         arity = {"list-value-push": 4, "list-string-view": 3, "list-string-set": 3}.get(key, 2)
         args = ", ".join(["0"] * arity)
         source = work / (key + ".c")
+        body = f"{symbol}({args}); return 0;"
+        if key in ("list-ptr-reserve", "list-boxed-reserve"):
+            extra = ", 0, 0" if key == "list-ptr-reserve" else ""
+            body = f"size_t p[7] = {{0}}; return {symbol}(p, 0{extra}) != 1;"
         source.write_text(f"#include <stddef.h>\nextern {signature.format(symbol)};\n"
-                          f"int main(void) {{ {symbol}({args}); return 0; }}\n")
+                          f"int main(void) {{ {body} }}\n")
         binary = mode + "-" + key
         run(work, CC, source, archive, "-o", binary)
         run(work, work / binary)
@@ -158,19 +168,7 @@ def read_unit(work, archive, mode):
 def boundary(sdk, work, implementation):
     work.mkdir()
     runtime = sdk / "runtime"
-    sources = [runtime / "naxus_list.c"]
-    if implementation != "C":
-        selection = set(UNITS.values()) if implementation == "development" else None
-        source = member(sdk, work / "tracked", tracked=True, public=selection)
-        # As in test-allocators.py, ask clang to instrument IR loads as well.
-        ir = re.sub(r"^(define [^\n]*?) \{$", r"\1 sanitize_address {", source.read_text(), flags=re.M)
-        assert "sanitize_address" in ir
-        source.write_text(ir)
-        source = native_ir(source)
-        if selection:
-            sources.extend(["-DNAXUS_STANDARD_LIST_ROWS", source])
-        else:
-            sources = [source]
+    sources = tracked_sources(sdk, work, implementation)
     profiles = []
     for mode, opt, _ in MODES:
         exe = work / mode

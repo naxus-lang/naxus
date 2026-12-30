@@ -65,7 +65,15 @@ object FieldAccess {
       let injection = table.member(members, "injected", text);
       if (injection >= 0) {
         let ty = members[injection].typeName;
-        if (table.member(members, "scope", ty) >= 0) { return ops.emit(out, ty, "self", -1, -1); }
+        if (table.member(members, "scope", ty) >= 0) {
+          let parent = table.member(members, "factory:child", current);
+          if (parent >= 0) {
+            let child = ops.emit(out, current, "self", -1, -1);
+            let slot = ops.emit(out, ty, "object address", child, members[parent].position);
+            return ops.emit(out, ty, "load", slot, -1);
+          }
+          return ops.emit(out, ty, "self", -1, -1);
+        }
         return ops.emit(out, ty, "service", -1, -1);
       }
       if (current == "") {

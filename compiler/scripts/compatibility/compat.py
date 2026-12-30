@@ -375,6 +375,11 @@ WORKSPACE = {
     "examples/text-editor/main.nx": "extern 専用ファイル名",
     # Rust expects a class body at the first implements clause.
     "fixtures/class-parameters": "$DIR/editor.nx\n2\n14\n{",
+    # The legacy parser requires ')' at the first constructor type argument.
+    "fixtures/expression-scope": {
+        "accepted": False,
+        "diagnostics": ["$DIR/pg.nx", "10", "37", ")"],
+    },
     "fixtures/graph": "class SourceGraph.locatePublication(): 引数への代入はできません",
     # The Rust compiler supports scalar returns but requires MutRef for field writes.
     "fixtures/js-structs": "$DIR/main.nx\n22\n5\nclass App.change(): 書き込みには MutRef が必要です",

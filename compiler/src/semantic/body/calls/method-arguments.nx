@@ -89,6 +89,11 @@ object MethodArguments {
     return request.done(syntax.fail(nodes, index, "expected method"));
   }
 
+  expected(table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): string {
+    let invocation = new MethodInvocation { index: this.index, method: this.method };
+    return invocation.expected(this.count, this.args.position(), this.chain, table, members, operators, out);
+  }
+
   arguments(): int { return this.chain; }
 
   push(value: int, operators: BodyOperators, out: List<CheckedValue>): void {

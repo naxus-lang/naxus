@@ -20,8 +20,14 @@ object MethodBoundary {
     let info = contract.signature(table, members, index);
     if (info < 0) { return syntax.fail(nodes, index, contract.message()); }
     let expected = members[info].typeName;
-    if (contract.validate(table, members, nodes, nodes[index], expected) < 0) {
-      return syntax.fail(nodes, index, contract.message());
+    let fresh = -1;
+    if (expected.startsWith("Object:")) {
+      fresh = table.member(members, "factory:return", members[info].owner + members[info].name);
+    }
+    if (fresh < 0) {
+      if (contract.validate(table, members, nodes, nodes[index], expected) < 0) {
+        return syntax.fail(nodes, index, contract.message());
+      }
     }
     let name = owner + "." + syntax.word(nodes, index);
     this.signature = info;
@@ -31,6 +37,11 @@ object MethodBoundary {
     }
     if (contract.parameters(table, members, info, scope, ops, out) < 0) {
       return syntax.fail(nodes, index, contract.message());
+    }
+    if (fresh >= 0) {
+      // Hidden borrowed storage. It is not a source parameter or part of overload resolution.
+      let child = ops.emit(out, expected, "parameter", -1, -1);
+      scope.bind("$factory", child);
     }
     return info;
   }

@@ -21,6 +21,13 @@ object LocalInitializer {
 
   finish(value: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
       members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (value >= 0) {
+      if (out[value].typeName.startsWith("Object:")) {
+        if (table.member(members, "factory:child", out[value].typeName) >= 0) {
+          return syntax.fail(nodes, this.index, "expression-scoped child cannot be stored");
+        }
+      }
+    }
     if (this.sharedType != "") {
       let allocation = new SharedLocal { index: this.index, kind: this.sharedType };
       let slot = allocation.allocate(value, nodes, syntax, table, members, operators, out);

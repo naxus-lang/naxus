@@ -1,0 +1,25 @@
+import { AppScope } from '@naxus/di/app-scope';
+import { Transaction } from './transaction.nx';
+import { Reader } from './reader.nx';
+import { Events } from './events.nx';
+import { UserRow } from './user-row.nx';
+
+class App {
+  constructor(private scopes: AppScope, private events: Events) {}
+
+  run() {
+    this.scopes.withScope<Transaction>(outer => {
+      let first = outer.resolve<Reader>().read();
+      this.scopes.withScope<Transaction>(inner => {
+        let next = inner.resolve<Reader>().read();
+        console.log(next[0].id);
+      });
+      let last = outer.resolve<Reader>().read();
+      console.log(first[0].id);
+      console.log(first[0].name);
+      console.log(last[0].id);
+    });
+    this.events.send(92);
+    return 0.0;
+  }
+}

@@ -108,6 +108,7 @@ class ObjectMethods {
     let requested = new List<int> {};
     for (let j = 0; j < graph.size(); j = j + 1) { requested.add(0); }
     for (let m = 0; m < members.length(); m = m + 1) {
+      if (members[m].owner == "factory") { requested[members[m].position] = 1; }
       if (members[m].owner == "injected") { requested[members[m].position] = 1; }
     }
     for (let i = graph.firstImport(file); i >= 0; i = graph.nextImport(i)) {
@@ -269,10 +270,38 @@ class ObjectMethods {
     for (let k = 0; k < members.length(); k = k + 1) {
       if (members[k].typeName == owner) {
         if (members[k].owner == "service:field") { return true; }
+        if (members[k].owner == "factory") { return true; }
         if (members[k].owner == "injected") { return true; }
       }
     }
     return false;
+  }
+
+  creation(graph: SourceGraph, file: int, nodes: List<Node>, item: Node, fields: List<Member>, child: string): int {
+    let body = nodes[item.right].left;
+    if (body < 0) { return -1; }
+    if (nodes[body].left >= 0) { return -1; }
+    let ending = nodes[nodes[body].right];
+    if (ending.kind != NodeKind.Return) { return -1; }
+    for (let call = ending.left; call >= 0; call = nodes[call].left) {
+      if (nodes[call].kind != NodeKind.Invoke) { return -1; }
+      let receiver = nodes[call].left;
+      if (nodes[receiver].kind == NodeKind.Field) {
+        if (graph.wordAt(file, call) != "create") { return -1; }
+        if (nodes[call].right >= 0) { return -1; }
+        if (nodes[nodes[receiver].left].kind != NodeKind.Atom) { return -1; }
+        if (graph.wordAt(file, nodes[receiver].left) != "this") { return -1; }
+        for (let i = 0; i < fields.length(); i = i + 1) {
+          if (fields[i].owner == "factory") {
+            if (fields[i].name == graph.wordAt(file, receiver)) {
+              if (fields[i].typeName == child) { return call; }
+            }
+          }
+        }
+        return -1;
+      }
+    }
+    return -1;
   }
 
   // Negative means a diagnostic was emitted. A signature that reads
@@ -305,6 +334,25 @@ class ObjectMethods {
       if (ending.kind != NodeKind.Return) { this.reject(graph, id, key.start, "expected receiver return"); return -1; }
       if (this.bindings.word(source, tokens, nodes[ending.left]) != "this") { this.reject(graph, id, key.start, "expected receiver return"); return -1; }
       result = owner;
+    }
+    let fresh = -1;
+    // Only a direct create followed by receiver-preserving calls may
+    // forward a fresh child. Its caller supplies the storage.
+    if (graph.hasFactory()) {
+      let candidate = "Object:" + result;
+      for (let k = 0; k < fields.length(); k = k + 1) {
+        if (fields[k].owner == "factory") {
+          if (fields[k].typeName == candidate) {
+            let creation = this.creation(graph, id, nodes, item, fields, candidate);
+            if (creation < 0) {
+              this.reject(graph, id, key.start, "expected return this.factory.create() or a chain on the new child");
+              return -1;
+            }
+            result = candidate;
+            fresh = creation;
+          }
+        }
+      }
     }
     // Resolve an imported result in its declaring file. Callers also
     // need the returned object's signatures for inferred locals.
@@ -340,6 +388,13 @@ class ObjectMethods {
       let param = nodes[params[j]];
       let token = tokens[param.token];
       let ty = graph.symbol(id, this.bindings.typeName(source, tokens, nodes, param.left));
+      if (ty == "") {
+        let args = nodes[param.left].left;
+        if (args >= 0) {
+          let descriptor = graph.wordAt(id, param.left) + "$string$" + graph.wordAt(id, nodes[args].right);
+          if (this.hasOwner(fields, descriptor)) { ty = descriptor; }
+        }
+      }
       if (ty.startsWith("handle:")) {
         if (item.kind != NodeKind.Method) { this.reject(graph, id, token.start, "expected synchronous handle borrow"); return -1; }
         ty = this.bindings.handle(graph, id, ty);
@@ -384,6 +439,9 @@ class ObjectMethods {
       suffix = suffix + "." + ty;
       let entry = new Member { owner: scope, name: source.substring(token.start, token.end), typeName: ty, position: params.length() - 1 - j };
       members.add(entry);
+    }
+    if (fresh >= 0) {
+      fields.add(new Member { owner: "factory:return", name: scope + suffix, typeName: result, position: fresh });
     }
     // Resolve each parameter once. The caller walks backwards from the
     // signature, so declarations discovered above must precede all slots.
@@ -548,6 +606,7 @@ class ObjectMethods {
         // Preserve the declaration's defaults and nullable source fields
         // for contextual literals. Only method signatures can select these
         // qualified layouts, even if the caller has no import for the row.
+        if (field.owner.startsWith("descriptor:")) { inferred.add(field); }
         if (field.owner == "layout:optional") {
           inferred.add(new Member { owner: field.owner, name: "inferred:" + field.name, typeName: "", position: 0 });
         }
@@ -568,6 +627,23 @@ class ObjectMethods {
     }
     signatures.appendFields(members, inferred, 0, inferred.length());
     let signatureStart = members.length();
+    if (graph.factoryParent(id) >= 0) {
+      requestScope = "$expression:" + owner;
+      // Reserve one pointer-sized field for the producing service's scope.
+      let key = "scoped:" + owner + ".$parent";
+      let offset = 0;
+      let found = false;
+      for (let k = 0; k < values.length(); k = k + 1) {
+        if (values[k].op == key) { found = true; }
+        if (found == false) { if (values[k].op.startsWith("scoped:")) { offset = offset + 1; } }
+      }
+      if (found == false) {
+        values.add(new CheckedValue { binary: BinaryOp.None, typeName: owner, op: key, left: -1, right: offset });
+      }
+      let marker = new Member { owner: "factory:child", name: owner, typeName: requestScope, position: offset };
+      members.add(marker);
+      fields.add(marker);
+    }
     let position = 0;
     let dependencies = new List<int> {};
     // The parser links the top-level members in reverse source order.
@@ -578,12 +654,24 @@ class ObjectMethods {
       declarations.add(member);
       if (nodes[member].kind == NodeKind.Decorated) { declarations.add(nodes[member].right); }
     }
+    // Resolve factory bindings before return annotations, including when
+    // the source places the constructor after its forwarding method.
+    if (graph.hasFactory()) {
+      for (let j = 0; j < declarations.length(); j = j + 1) {
+        let ctor = nodes[declarations[j]];
+        if (ctor.kind == NodeKind.Constructor) {
+          if (this.properties.injections(graph, id, source, tokens, nodes, ctor, fields, dependencies) == false) { return false; }
+        }
+      }
+    }
     for (let ordinal = declarations.length() - 1; ordinal >= 0; ordinal = ordinal - 1) {
       let i = declarations[ordinal];
       let item = nodes[i];
       let kind = "";
       if (item.kind == NodeKind.Constructor) {
-        if (this.properties.injections(graph, id, source, tokens, nodes, item, fields, dependencies) == false) { return false; }
+        if (graph.hasFactory() == false) {
+          if (this.properties.injections(graph, id, source, tokens, nodes, item, fields, dependencies) == false) { return false; }
+        }
       }
       if (item.kind == NodeKind.Property) {
         kind = this.properties.property(graph, id, owner, source, tokens, nodes, item, fields, members, dependencies, service, requestScope, values, signatures);
@@ -715,6 +803,25 @@ class ObjectMethods {
       members.add(size);
       fields.add(size);
     }
+    // Forwarded children need their full signatures in each caller, even
+    // when the producing service's method bodies were emitted earlier.
+    for (let k = 0; k < dependencies.length(); k = k + 1) {
+      let dependency = fields[dependencies[k]];
+      if (dependency.owner == "factory") {
+        if (this.hasOwner(fields, dependency.typeName) == false) {
+          let firstChild = fields.length();
+          if (this.read(graph, signatures, cache, dependency.position, dependency.typeName, fields, values) == false) { return false; }
+          if (this.hasOwner(members, dependency.typeName) == false) {
+            let firstMethod = fields.length();
+            for (let m = firstChild; m < fields.length(); m = m + 1) {
+              if (fields[m].owner == "factory:child") { firstMethod = m; }
+            }
+            signatures.appendFields(members, fields, firstChild, firstMethod);
+            for (let m = firstMethod; m < fields.length(); m = m + 1) { members.add(fields[m]); }
+          }
+        }
+      }
+    }
     // A context-sensitive signature must be reconstructed above, but its
     // methods have already been checked and emitted for this receiver.
     if (signatures.emitted(id, owner)) { return this.publish(owner, members, signatureStart, values); }
@@ -764,6 +871,25 @@ class ObjectMethods {
         let dependency = fields[key];
         if (this.hasOwner(fields, dependency.typeName) == false) {
           if (this.read(graph, signatures, cache, dependency.position, dependency.typeName, fields, values) == false) { return false; }
+        }
+      }
+    }
+    // A generated child is initialized by its caller, which may itself
+    // be a method. Supply the same private object layouts as at entry.
+    for (let k = 0; k < signatures.ownedCount(); k = k + 1) {
+      let item = signatures.ownedAt(k);
+      if (item.scope.startsWith("$expression:")) {
+        let visible = false;
+        for (let j = 0; j < fields.length(); j = j + 1) {
+          if (fields[j].owner == "factory:child") {
+            if (fields[j].typeName == item.scope) { visible = true; }
+          }
+        }
+        if (visible) {
+          let childType = values[item.slot].typeName;
+          if (this.hasOwner(fields, childType) == false) {
+            if (this.read(graph, signatures, cache, item.target, childType, fields, values) == false) { return false; }
+          }
         }
       }
     }

@@ -50,6 +50,7 @@ def main():
         check("test-native-links.py", comparison)
         check("test-list-fields.py", args.destination, comparison)
         check("test-struct-init.py", args.destination, comparison)
+    check("test-expression-scope.py", args.destination)
     check("test-record-fields.py", args.destination)
     check("test-schema.py", args.destination)
     check("test-c-abi.py", args.destination)

@@ -74,6 +74,10 @@ class BorrowedSlice {
         // scalar. Copy that run directly without decoding it again.
         let remaining = end - index - 1;
         if (u64(length) - (dest - output) == u64(remaining)) {
+          if (remaining == 1) {
+            nx_store_byte(dest, nx_load_byte(src + u64(run)));
+            return result;
+          }
           if (remaining != 0) { nx_copy_bytes(dest, src + u64(run), u64(remaining)); }
           return result;
         }

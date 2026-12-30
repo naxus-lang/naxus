@@ -181,6 +181,17 @@ static void boundaries(Cut cut) {
     NaxusString *inside = cut(&mixed, 1, 9);
     check(inside, "ab�日�\0yz", 14);
     text_release(NULL, inside);
+    // One byte remains inside the selected range, including a possible
+    // NUL. The multibyte scalar after the end is outside that range.
+    NaxusString tail_zero = {"a\xff\0日", 6};
+    NaxusString *zero = cut(&tail_zero, 1, 3);
+    check(zero, "�\0", 4);
+    text_release(NULL, zero);
+    // One remaining scalar need not fit in a single byte.
+    NaxusString tail_pair = {"a\xff𐐀", 6};
+    NaxusString *pair = cut(&tail_pair, 1, 3);
+    check(pair, "�𐐀", 7);
+    text_release(NULL, pair);
     NaxusString bad = {"x\xff\xfe" "日\0�\xc0z", 12};
     NaxusString *literal = cut(&bad, 5, 6);
     check(literal, "�", 3);

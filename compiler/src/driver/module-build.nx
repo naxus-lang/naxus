@@ -36,18 +36,7 @@ class ModuleBuild {
     if (publication != "") {
       if (this.config.get(options, "/public-package", "") != "") {
         let standard = this.paths.canonical(packages) + "/@naxus/";
-        for (let j = 0; j < values.length(); j = j + 1) {
-          let op = values[j].op;
-          if (values[j].typeName == "void") {
-            if (op.startsWith("link-source:")) {
-              let file = op.substring(12, op.length());
-              if (file.startsWith(standard) == false) {
-                console.log("public package cannot contain external calls", file);
-                return 1;
-              }
-            }
-          }
-        }
+        if (this.nativeModule.publicCalls(values, standard) == false) { return 1; }
       }
     }
     let root = publication;

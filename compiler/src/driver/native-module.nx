@@ -1,6 +1,7 @@
 import { FileInfo } from '@naxus/io/file-info';
 import { LineEnding } from '@naxus/io/line-ending';
 import { NativeFeature } from '../native/linker/native-feature.nx';
+import { NativeInput } from '../native/linker/native-input.nx';
 import { NativeUsage } from '../native/linker/native-usage.nx';
 import { NativeNeed } from '../native/linker/native-need.nx';
 import { NativeSelection } from '../native/linker/native-selection.nx';
@@ -16,11 +17,15 @@ class NativeModule {
               private files: Files, private info: FileInfo, private ending: LineEnding, private store: PackageStore,
               private selection: NativeSelection, private reachability: NativeReachability) {}
 
+  publicCalls(values: List<CheckedValue>, standard: string): boolean {
+    return this.selection.publicCalls(values, standard);
+  }
+
   inputs(source: string, options: List<string>, values: List<CheckedValue>, mode: string): string {
     let dependencies = new List<ResolvedDependency> {};
     let edges = new List<ResolvedEdge> {};
     if (this.store.snapshot(options, dependencies, edges) == false) { return ""; }
-    let usage = new NativeUsage { features: new List<NativeNeed> {}, packages: new List<string> {}, libraries: new List<string> {} };
+    let usage = new NativeUsage { features: new List<NativeNeed> {}, packages: new List<string> {}, libraries: new List<NativeInput> {} };
     if (this.selection.collect(values, options, dependencies, usage) == false) { return ""; }
     return this.store.buildInputs(source, options, mode, usage.has(NativeFeature.Lists), usage.has(NativeFeature.Maps),
       usage.has(NativeFeature.Json), dependencies, edges, usage.links());

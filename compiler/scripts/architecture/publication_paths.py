@@ -152,8 +152,10 @@ def routes(files):
             "if (this.allowed(entry.name))", "this.load(graph, childPath,")
     require(GRAPH, "directInputs", "== NodeKind.Import", "if (this.readNode(j).left < 0) { return false; }")
     require(DIRECT, "save", "if (graph.directInputs() == false) { return false; }")
-    require(CHECK, "check", "this.imports.localSources(graph, options)", "this.package(graph, options, local,")
-    require(CHECK, "package", "if (local[f] == 1)", "output.input(graph.path(f), digest)")
+    require(CHECK, "check", "this.imports.localSources(graph, options)", "this.package(graph, options, packages, local,")
+    require(CHECK, "package", 'if (this.config.get(options, "/public-package", "") != "")',
+            'standard = this.paths.canonical(packages) + "/@naxus/"', 'this.signatures.distribution(graph, local, edges, standard)',
+            "if (local[f] == 1)", "output.input(graph.path(f), digest)")
     require(MODULE, "write", 'let root = publication', 'let dir = "build"', 'if (publication == "")',
             'let content = checked.digest(i)', 'if (publication == "") { let inventory = path + ".sources"',
             "this.store.compiledRecord(project, path, hash)")
@@ -275,6 +277,7 @@ def check_publication_paths(root, sources):
         (LOADER, "this.allowed(entry.name)", "true"),
         (GRAPH, "this.readNode(j).left < 0", "false"),
         (DIRECT, "graph.directInputs()", "true"),
+        (CHECK, 'this.paths.canonical(packages) + "/@naxus/"', 'this.paths.canonical(packages)'),
         (CHECK, "output.input(graph.path(f), digest)", "output.input(graph.path(0), digest)"),
         (MODULE, "let root = publication", "let root = project"),
         (REGISTRY, "this.packages.copyTree(result,", "this.packages.copyTree(root,"),

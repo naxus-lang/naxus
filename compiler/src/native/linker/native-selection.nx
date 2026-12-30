@@ -3,6 +3,7 @@ import { Manifest, PackageStore, ResolvedDependency, ResolvedEdge } from 'toolin
 import { TextCodecs } from '../../ir/text-codecs.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { CallTarget } from '../../ir/call-target.nx';
+import { NativeInputKind } from './native-input-kind.nx';
 import { NativeFeature } from './native-feature.nx';
 import { ModuleLibraries } from './module-libraries.nx';
 import { NativeUsage } from './native-usage.nx';
@@ -26,6 +27,28 @@ class NativeSelection {
     return false;
   }
 
+  foreignSource(op: string): string {
+    if (op.startsWith("link-source:")) { return op.substring(12, op.length()); }
+    return "";
+  }
+
+  // Public packages check every implementation before pruning. Unused
+  // imports produce no instruction. A direct FFI call always does.
+  publicCalls(values: List<CheckedValue>, standard: string): boolean {
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].typeName == "void") {
+        let file = this.foreignSource(values[i].op);
+        if (file != "") {
+          if (file.startsWith(standard) == false) {
+            console.log("public package cannot contain external calls", file);
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
   // Both the module author and the application hand off the stream
   // actually emitted. Calls checked only for publication are absent.
   collect(values: List<CheckedValue>, options: List<string>, dependencies: List<ResolvedDependency>, usage: NativeUsage): boolean {
@@ -42,16 +65,16 @@ class NativeSelection {
           if (this.external(symbol, dependencies, usage) == false) { return false; }
         }
       }
-      if (op.startsWith("link-source:")) {
+      let file = this.foreignSource(op);
+      if (file != "") {
         if (values[i].typeName == "void") {
-          let file = op.substring(12, op.length());
           if (requested != "") {
             if (this.modules.select(file, options, dependencies, selected, usage) == false) { return false; }
           }
           let name = this.manifest.get(options, "/native-library/" + file, "");
           if (name != "") {
             if (this.manifest.libraryName(name) == false) { return false; }
-            usage.library(name);
+            usage.library(NativeInputKind.Library, name);
           }
         }
       }

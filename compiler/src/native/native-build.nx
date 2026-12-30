@@ -42,21 +42,17 @@ class NativeBuild {
     let edges = new List<ResolvedEdge> {};
     if (this.store.snapshot(options, dependencies, edges) == false) { return ""; }
     if (this.store.compatibleSdk(dependencies, root, level, options) == false) { return ""; }
-    let usage = new NativeUsage { features: new List<NativeNeed> {}, packages: new List<string> {}, libraries: new List<string> {} };
+    let usage = new NativeUsage { features: new List<NativeNeed> {}, packages: new List<string> {}, libraries: new List<NativeInput> {} };
     if (this.selection.collect(values, options, dependencies, usage) == false) { return ""; }
     let objects = new List<string> {};
     if (this.selection.objects(usage, dependencies, edges, objects) == false) { return ""; }
     if (this.runtime.select(root, level, usage, plan) == false) { return ""; }
     for (let i = 0; i < objects.length(); i = i + 1) { plan.add(NativeInputKind.Object, objects[i]); }
     for (let j = 0; j < usage.count(); j = j + 1) {
-      let name = usage.name(j);
-      if (name.startsWith("/")) {
-        if (this.external.add(name, plan) == false) { return ""; }
-      }
-      else {
-        if (name.startsWith("-l")) { plan.add(NativeInputKind.ExternalLibrary, name.substring(2, name.length())); }
-        else { plan.add(NativeInputKind.Library, name); }
-      }
+      let input = usage.input(j);
+      if (input.kind == NativeInputKind.ExternalFile) {
+        if (this.external.add(input.value, plan) == false) { return ""; }
+      } else { plan.add(input.kind, input.value); }
     }
     if (desktop) { this.runtime.desktop(root, level, plan); }
     for (let k = 0; k < plan.count(); k = k + 1) {

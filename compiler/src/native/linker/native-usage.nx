@@ -1,3 +1,5 @@
+import { NativeInput } from './native-input.nx';
+import { NativeInputKind } from './native-input-kind.nx';
 import { NativeFeature } from './native-feature.nx';
 import { NativeNeed } from './native-need.nx';
 
@@ -6,7 +8,7 @@ import { NativeNeed } from './native-need.nx';
 object NativeUsage {
   private features: List<NativeNeed>;
   private packages: List<string>;
-  private libraries: List<string>;
+  private libraries: List<NativeInput>;
 
   has(feature: NativeFeature): boolean {
     for (let i = 0; i < this.features.length(); i = i + 1) {
@@ -35,7 +37,9 @@ object NativeUsage {
     return names;
   }
 
-  library(name: string): void { this.libraries.add(name); }
+  library(kind: NativeInputKind, name: string): void {
+    this.libraries.add(new NativeInput { kind: kind, value: name, search: "" });
+  }
   count(): int { return this.libraries.length(); }
-  name(i: int): string { return this.libraries[i]; }
+  input(i: int): NativeInput { return this.libraries[i]; }
 }

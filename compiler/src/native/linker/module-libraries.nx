@@ -1,3 +1,4 @@
+import { NativeInputKind } from './native-input-kind.nx';
 import { LibraryFile } from './library-file.nx';
 import { Manifest, ResolvedDependency } from 'tooling';
 import { NativeUsage } from './native-usage.nx';
@@ -29,11 +30,11 @@ class ModuleLibraries {
     if (this.config.libraries(options, prefix, "macos", inputs) == false) { return false; }
     for (let j = 0; j < inputs.length(); j = j + 1) {
       let item = inputs[j];
-      if (item.startsWith("-l")) { usage.library(item); }
+      if (item.startsWith("-l")) { usage.library(NativeInputKind.ExternalLibrary, item.substring(2, item.length())); }
       else {
         let file = this.files.resolve(root, item);
         if (file == "") { return false; }
-        usage.library(file);
+        usage.library(NativeInputKind.ExternalFile, file);
       }
     }
     return true;

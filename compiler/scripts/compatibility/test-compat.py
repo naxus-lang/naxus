@@ -208,6 +208,13 @@ class Compatibility(unittest.TestCase):
                     compat.main()
                 error.assert_called_once_with("missing integer probe: " + missing)
 
+    def test_outbound_requires_generated_ir_and_exact_rust_rejection(self):
+        name = "fixtures/outbound"
+        entry = compat.ROOT / "scripts/bootstrap" / name / "main.nx"
+        self.assert_checked_example(name, entry, [
+            "$DIR/probe.nx", "45", "31", "struct リテラルには少なくとも 1 フィールドが必要です",
+        ])
+
     def test_pg_queries_requires_generated_ir_and_exact_rust_rejection(self):
         name = "fixtures/pg-queries"
         entry = compat.ROOT / "scripts/bootstrap" / name / "main.nx"

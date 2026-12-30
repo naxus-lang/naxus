@@ -4,6 +4,16 @@ import re
 import shutil
 
 
+def prepare_text_readers(app):
+    """Keep the private byte readers out of installed packages."""
+    bootstrap = Path(__file__).resolve().parent
+    fixture = bootstrap / "fixtures/text-readers"
+    package = app / "packages/@naxus/text"
+    shutil.copytree(bootstrap.parents[1] / "standard/text", package)
+    shutil.copyfile(fixture / "chunk-checks.nx", package / "chunk-checks.nx")
+    shutil.copyfile(fixture / "main.nx", app / "main.nx")
+
+
 def prepare_nested_routing(app):
     fixtures = Path(__file__).resolve().parent / "fixtures"
     shutil.copytree(fixtures / "nested-routing", app)

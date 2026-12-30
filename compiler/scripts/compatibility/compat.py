@@ -15,7 +15,9 @@ from tempfile import TemporaryDirectory
 from scripts.bootstrap.channel_close import DRAIN
 from scripts.bootstrap.instrument import instrument
 from scripts.bootstrap.seed import ALPHA, snapshot
-from scripts.bootstrap.fixtures_support import copy_diagnostic, copy_graph, prepare_nested_routing
+from scripts.bootstrap.fixtures_support import (
+    copy_diagnostic, copy_graph, prepare_nested_routing, prepare_text_readers,
+)
 from scripts.self_hosting.fixture import example_target
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -133,6 +135,8 @@ def cases(tmp):
         folder = tmp / "fixtures" / name
         if name == "nested-routing":
             prepare_nested_routing(folder)
+        elif name == "text-readers":
+            prepare_text_readers(folder)
         else:
             shutil.copytree(entry.parent, folder)
         if name == "http-response":
@@ -303,7 +307,12 @@ def measure(entry, profile, folder, stages=None):
     ir = folder / "program.ll"
     rust = profile == "rust"
     binary = compiler(profile, stages)
-    p = run([binary, "compile", entry, "-o" if rust else ROOT / "packages", ir])
+    # Rust finds the private fixture package by walking up from the
+    # entry. The self-hosted compiler takes its package root explicitly.
+    packages = ROOT / "packages"
+    if entry.parent.parts[-2:] == ("fixtures", "text-readers"):
+        packages = entry.parent / "packages"
+    p = run([binary, "compile", entry, "-o" if rust else packages, ir])
     diag = diagnostics(p.stdout + p.stderr, entry)
     if p.returncode not in (0, 1) or ir.exists() != (p.returncode == 0):
         return {"error": "compiler", "exit": p.returncode, "detail": diag}

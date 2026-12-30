@@ -10,6 +10,27 @@ from scripts.compatibility.compat import compare, diagnostics, measure, regressi
 
 
 class Compatibility(unittest.TestCase):
+    def test_text_readers_use_the_same_private_package(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "fixtures/text-readers"
+            compat.prepare_text_readers(app)
+            package = app / "packages/@naxus/text"
+            fixture = compat.ROOT / "scripts/bootstrap/fixtures/text-readers"
+            self.assertEqual((app / "main.nx").read_bytes(), (fixture / "main.nx").read_bytes())
+            self.assertEqual((package / "chunk-checks.nx").read_bytes(), (fixture / "chunk-checks.nx").read_bytes())
+            for name in ("string-search.nx", "string-positions.nx", "string-scalar.nx", "text-ffi.nx"):
+                self.assertEqual((package / name).read_bytes(), (compat.ROOT / "standard/text" / name).read_bytes())
+            for profile in ("rust", "stage1", "debug", "release"):
+                with patch.object(compat, "run", return_value=CompletedProcess([], 1, b"", b"bad source")) as run:
+                    measure(app / "main.nx", profile, root / profile, root / "stages")
+                    command = run.call_args.args[0]
+                    self.assertEqual(command[2], app / "main.nx")
+                    self.assertEqual(command[3], "-o" if profile == "rust" else app / "packages")
+            self.assertTrue(regression("fixtures/text-readers", "reject-match"))
+            self.assertTrue(regression("fixtures/text-readers", "diagnostic-diff"))
+            self.assertTrue(regression("fixtures/text-readers", "invalid-ir"))
+
     def test_direction_and_status(self):
         accepted = {"accepted": True}
         rejected = {"accepted": False, "diagnostics": ["bad type"]}

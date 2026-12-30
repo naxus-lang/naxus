@@ -1,20 +1,16 @@
 """Validate standard UTF-8 readers before replacing any public entry point."""
 import os
 import re
-import shutil
 
+from fixtures_support import prepare_text_readers
 from instrument import instrument
 from prefix import MODES, ROOT, run
 
 
 def check(sdk, work):
-    work.mkdir()
+    prepare_text_readers(work)
     packages = work / "packages"
-    shutil.copytree(ROOT / "standard/text", packages / "@naxus/text")
     source = work / "main.nx"
-    fixture = ROOT / "scripts/bootstrap/fixtures/text-readers"
-    shutil.copyfile(fixture / "main.nx", source)
-    shutil.copyfile(fixture / "chunk-checks.nx", packages / "@naxus/text/chunk-checks.nx")
     compiler = sdk / "bin/naxus-compiler"
     probe = work / "readers.ll"
     run(work, compiler, "compile", source, packages, probe)

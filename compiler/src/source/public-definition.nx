@@ -102,7 +102,9 @@ class PublicDefinition {
     if (this.visible(g, file, member) == false) { return "-"; }
     let key = g.wordAt(file, member);
     let path = route + "." + key;
-    if (node.kind == NodeKind.Property) {
+    let property = node.kind == NodeKind.Property;
+    if (node.kind == NodeKind.Optional) { key = key + "?"; property = true; }
+    if (property) {
       let field = this.typeText(g, file, node.left, path, edges, options, uses);
       if (field == "") { return ""; }
       return key + ": " + field;

@@ -102,6 +102,40 @@ def library(lib, version, folder):
     write(lib / "src/internal/helper.nx", "class Helper { value(): int { return 42; } }")
 
 
+def optional_fields(ws):
+    write(ws / "naxus.workspace.toml", '[packages]\nrecords="lib"\nconsumer="consumer"')
+    write(ws / "lib/naxus.toml", 'name="records"\nversion="1.0.0"')
+    write(ws / "lib/src/main.nx", """import { Module } from '@naxus/app';
+import { Options } from './options.nx';
+@Module({ exports: [Options] }) class Records {}""")
+    record = ws / "lib/src/options.nx"
+    write(record, "struct Options { name: string; width?: int; active?: boolean; note?: string; }")
+    write(ws / "consumer/naxus.toml", 'name="consumer"\nversion="1"\n[dependencies]\nrecords="workspace:records"')
+    write(ws / "consumer/main.nx", """import { Options } from 'records';
+class App {
+  run() {
+    let options: Options = { name: "test", active: false, note: "" };
+    if (options.width != null) { return 1.0; }
+    if (options.active == null) { return 2.0; }
+    if (options.active) { return 3.0; }
+    if (options.note == null) { return 4.0; }
+    console.log(options.name);
+    return 0.0;
+  }
+}""")
+    run(ws, "--package", "records", "check")
+    for flags, profile in (([], "debug"), (["--release"], "release")):
+        run(ws, "--package", "records", "build", *flags)
+        definition = ws / f".naxus/out/records/{profile}/records.nxi"
+        api = definition.read_text()
+        for line in ("name: string;", "width?: int;", "active?: boolean;", "note?: string;"):
+            assert api.count(line) == 1, api
+        assert run(ws, "--package", "consumer", "run", *flags) == "test"
+    write(record, record.read_text().replace("width?:", "width:"))
+    run(ws, "--package", "consumer", "check", error="missing")
+    print("optional public fields, source workspace and stale signature rejection passed")
+
+
 def object_parameter(lib):
     write(lib / "naxus.toml", 'name="coordinates"\nversion="1.0.0"')
     write(lib / "src/main.nx", """import { Module } from '@naxus/app';
@@ -521,6 +555,7 @@ class ConsumerTest {
 
 
 def exercise():
+    optional_fields(root / "optional")
     object_parameter(root / "coordinates")
     development_rejections(root / "development")
     reexports(root / "reexports")

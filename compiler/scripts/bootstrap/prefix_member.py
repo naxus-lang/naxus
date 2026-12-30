@@ -1,5 +1,6 @@
 """Build an alternative core archive member using the normal checked standard library."""
 import re
+import shutil
 import subprocess
 
 IMPL = "StringPrefix.matches$.string.string"
@@ -60,10 +61,44 @@ def candidate(compiler, work, packages):
     return member
 
 
+def development_prefix(compiler, work, standard):
+    packages = work / "isolated"
+    text = packages / "@naxus/text"
+    text.mkdir(parents=True)
+    for name in ("naxus.toml", "text-ffi.nx", "string-prefix.nx"):
+        shutil.copy2(standard / "text" / name, text)
+    checked = candidate(compiler, work, packages)
+    result = work / (ABI + ".ll")
+    # Drop the type-checking driver first. Inline only the marked calls,
+    # then drop their private copies, even for an unoptimized object.
+    subprocess.run(["opt", "-passes=globaldce,always-inline,globaldce,verify",
+                    "-S", checked, "-o", result], check=True)
+    code = result.read_text()
+    assert code.count("define ") == 1 and code.count("@naxus_") == 1
+    assert "define i64 @" + ABI + "(" in code
+    assert "@main(" not in code and "invoke " not in code
+    calls = re.findall(r"call [^ ]+ @([^ (]+)\(", code)
+    # Inlining can add lifetime markers for local integer slots.
+    assert code.count("call ") == len(calls)
+    assert set(calls) <= {"llvm.trap", "llvm.lifetime.start.p0", "llvm.lifetime.end.p0"}
+    assert calls.count("llvm.lifetime.start.p0") == calls.count("llvm.lifetime.end.p0")
+
+
+def installed(sdk):
+    selected = []
+    for suffix in ("_debug", ""):
+        archive = sdk / "lib" / ("libnaxus_core" + suffix + ".a")
+        table = subprocess.check_output(["/usr/bin/ar", "t", archive], text=True).splitlines()
+        assert table.count(ABI + ".o") + table.count("legacy_prefix.o") == 1
+        selected.append(ABI + ".o" in table)
+    assert selected[0] == selected[1]
+    return selected[0]
+
+
 def replace(sdk, work, member):
+    obj = work / (ABI + ".o" if installed(sdk) else "legacy_prefix.o")
     for suffix, opt in (("_debug", "-O0"), ("", "-O2")):
         archive = sdk / "lib" / ("libnaxus_core" + suffix + ".a")
-        obj = work / "legacy_prefix.o"
         subprocess.run(["/usr/bin/clang", "-Wno-override-module", opt, "-c", member, "-o", obj], check=True)
         subprocess.run(["/usr/bin/ar", "rcs", archive, obj], check=True)
         table = subprocess.check_output(["nm", "-g", archive], text=True)

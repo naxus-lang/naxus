@@ -1,3 +1,4 @@
+import { StringView } from './string-view.nx';
 import { StringPositions } from './string-positions.nx';
 import { StringScalar } from './string-scalar.nx';
 import { StringStorage } from './string-storage.nx';
@@ -7,7 +8,7 @@ import { nx_store_byte } from './memory-ffi.nx';
 // The ABI accepts scalar positions. No address of a caller-owned value
 // escapes. Everything after create is a byte read or a bounded write.
 class OwnedSlice {
-  constructor(private positions: StringPositions, private scalar: StringScalar, private storage: StringStorage) {}
+  constructor(private view: StringView, private positions: StringPositions, private scalar: StringScalar, private storage: StringStorage) {}
 
   cut(text: string, start: i64, end: i64): u64 {
     let bytes = this.positions.sliceSize(text, start, end);
@@ -15,7 +16,7 @@ class OwnedSlice {
     let pos = this.positions.seek(text, start, false);
     let result = this.storage.create(u64(0), u64(bytes));
     if (result == u64(0)) { return result; }
-    let next = this.storage.data(result);
+    let next = this.view.data(result);
     for (let i = start; i < end; i = i + 1) {
       let token = this.scalar.read(text, pos);
       let width = token % 8;

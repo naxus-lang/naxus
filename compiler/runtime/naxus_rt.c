@@ -285,7 +285,7 @@ int naxus_valid_utf8(const char *data, size_t len) {
     return 1;
 }
 
-#ifndef NX_SPLIT_TEXT
+#if !defined(NX_SPLIT_TEXT) && !defined(NX_STANDARD_BYTES)
 long long naxus_string_bytes(const NaxusString *s) {
     return s ? (long long)s->len : 0;
 }

@@ -121,6 +121,28 @@ static void boundaries(Cut cut) {
     NaxusString *ascii = cut(&source, 1, 4094);
     check(ascii, data + 1, 4093);
     text_release(NULL, ascii);
+    // A four-byte scalar before the slice separates the starting byte
+    // from the starting scalar. Check both sides of each word group,
+    // then require expansion of a malformed byte at that boundary.
+    char raw[72] = "𐐀";
+    char expected[70];
+    for (int n = 7; n <= 65; ++n) {
+        memset(raw + 4, 'x', n);
+        raw[4 + n] = (char)0xff;
+        raw[5 + n] = 'z';
+        NaxusString view = {raw, (size_t)n + 6};
+        NaxusString *prefix = cut(&view, 1, 1 + n);
+        check(prefix, raw + 4, n);
+        text_release(NULL, prefix);
+        memset(expected, 'x', n);
+        memcpy(expected + n, "�z", 4);
+        NaxusString *tail = cut(&view, 1, 3 + n);
+        check(tail, expected, n + 4);
+        text_release(NULL, tail);
+        assert(!cut(&view, 1, 4 + n));
+    }
+    assert(!cut(&source, INT64_MIN, INT64_MAX));
+    assert(!cut(&source, INT64_MAX, INT64_MAX));
     NaxusString bad = {"x\xff\xfe" "日\0�\xc0z", 12};
     NaxusString *replaced = cut(&bad, 1, 8);
     check(replaced, "��日\0��z", 17);

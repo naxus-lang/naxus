@@ -1,0 +1,29 @@
+import { TextBuffer } from './text-buffer.nx';
+import { nx_load_word_at, nx_equal_bytes } from './memory-ffi.nx';
+
+// Borrowed for the duration of one operation. Never exposes an address
+// to the public package, allocates storage or inspects ownership metadata.
+class StringView {
+  data(p: u64): u64 { return nx_load_word_at(p, u64(offsetOf<TextBuffer>("data"))); }
+
+  length(p: u64): u64 {
+    if (p == u64(0)) { return u64(0); }
+    return nx_load_word_at(p, u64(offsetOf<TextBuffer>("bytes")));
+  }
+
+  // The legacy equality ABI returns a numeric predicate. Missing views
+  // are distinct from empty ones, even when both addresses are null.
+  equal(left: u64, right: u64): double {
+    if (left == u64(0)) { return 0.0; }
+    if (right == u64(0)) { return 0.0; }
+    let count = this.length(left);
+    if (count != this.length(right)) { return 0.0; }
+    if (count == u64(0)) { return 1.0; }
+    let a = this.data(left);
+    let b = this.data(right);
+    if (a == u64(0)) { return 0.0; }
+    if (b == u64(0)) { return 0.0; }
+    if (nx_equal_bytes(a, b, count) != 0) { return 1.0; }
+    return 0.0;
+  }
+}

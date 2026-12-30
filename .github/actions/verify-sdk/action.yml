@@ -73,7 +73,7 @@ runs:
         mise run survey-compat -- "$(mktemp -d)/compat.json"
         python3 -B compiler/scripts/bootstrap/test-analysis-structure.py
         python3 -B compiler/scripts/bootstrap/test-generation.py "$sdk"
-        mise exec -- python3 -B compiler/scripts/bootstrap/test-text-storage.py "$sdk"
+        mise exec -- python3 -B compiler/scripts/bootstrap/test-text-storage.py "$sdk" --development
         comparison="$RUNNER_TEMP/comparison"
         python3 -B compiler/scripts/bootstrap/build-comparison.py "$sdk" "$comparison"
         python3 -B compiler/scripts/bootstrap/test-strings.py "$comparison"

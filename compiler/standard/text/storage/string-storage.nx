@@ -1,3 +1,4 @@
+import { StringView } from './string-view.nx';
 import { TextBuffer } from './text-buffer.nx';
 import { TextArena } from './text-arena.nx';
 import { nx_word_clz } from './word-ffi.nx';
@@ -7,6 +8,8 @@ import { nx_alloc_bytes, nx_release_bytes, nx_load_word, nx_store_word,
 // Only the isolated Native unit supplies addresses. A view is borrowed for
 // one call. A nonzero result of create, duplicate, join or take is owned.
 class StringStorage {
+  constructor(private view: StringView) {}
+
   open(): u64 {
     return nx_zero_bytes(u64(0), this.payload(u64(0)) + u64(33554432));
   }
@@ -38,8 +41,8 @@ class StringStorage {
     let indexed = meta + u64(offsetOf<TextArena>("indexed"));
     let cached = meta + u64(offsetOf<TextArena>("ascii"));
     if (nx_load_word(indexed) != owner) {
-      let data = this.data(owner);
-      let length = this.length(owner);
+      let data = this.view.data(owner);
+      let length = this.view.length(owner);
       let i = u64(0);
       let mask: i64 = -9187201950435737472;
       let words = true;
@@ -93,29 +96,6 @@ class StringStorage {
     return count == u64(0);
   }
 
-  data(p: u64): u64 { return nx_load_word(p + u64(offsetOf<TextBuffer>("data"))); }
-
-  length(p: u64): u64 {
-    if (p == u64(0)) { return u64(0); }
-    return nx_load_word(p + u64(offsetOf<TextBuffer>("bytes")));
-  }
-
-  // The legacy equality ABI returns a numeric predicate. Missing views
-  // are distinct from empty ones, even when both addresses are null.
-  equal(left: u64, right: u64): double {
-    if (left == u64(0)) { return 0.0; }
-    if (right == u64(0)) { return 0.0; }
-    let count = this.length(left);
-    if (count != this.length(right)) { return 0.0; }
-    if (count == u64(0)) { return 1.0; }
-    let a = this.data(left);
-    let b = this.data(right);
-    if (a == u64(0)) { return 0.0; }
-    if (b == u64(0)) { return 0.0; }
-    if (nx_equal_bytes(a, b, count) != 0) { return 1.0; }
-    return 0.0;
-  }
-
   // A free slot stores the next item in its data word. Each live item
   // has one reference word immediately before its normal view header.
   bin(bytes: u64): int {
@@ -132,7 +112,7 @@ class StringStorage {
     let slot = this.bins(arena) + word * u64(index);
     let item = nx_load_word(slot);
     if (item != u64(0)) {
-      nx_store_word(slot, this.data(item + word));
+      nx_store_word(slot, this.view.data(item + word));
     } else {
       let capacity = u64(1) << index;
       let cursor = this.metadata(arena) + u64(offsetOf<TextArena>("used"));
@@ -173,7 +153,7 @@ class StringStorage {
   copy(arena: u64, bytes: u64, count: u64): u64 {
     let owner = this.create(arena, count);
     if (owner != u64(0)) {
-      if (count != u64(0)) { nx_copy_bytes(this.data(owner), bytes, count); }
+      if (count != u64(0)) { nx_copy_bytes(this.view.data(owner), bytes, count); }
     }
     return owner;
   }
@@ -187,8 +167,8 @@ class StringStorage {
     let slot = this.small(arena) + (key & u64(255)) * word;
     let hit = nx_load_word(slot);
     if (hit != u64(0)) {
-      if (this.length(hit) == count) {
-        if (nx_equal_bytes(this.data(hit), data, count) != 0) {
+      if (this.view.length(hit) == count) {
+        if (nx_equal_bytes(this.view.data(hit), data, count) != 0) {
           if (this.retain(hit - word)) { return hit; }
         }
       }
@@ -204,9 +184,9 @@ class StringStorage {
 
   duplicate(arena: u64, view: u64): u64 {
     if (view == u64(0)) { return u64(0); }
-    let data = this.data(view);
+    let data = this.view.data(view);
     if (data == u64(0)) { return this.create(arena, u64(0)); }
-    let count = this.length(view);
+    let count = this.view.length(view);
     if (arena != u64(0)) {
       if (this.shared(arena, view)) {
         if (this.retain(view - u64(sizeOf<u64>()))) { return view; }
@@ -224,14 +204,14 @@ class StringStorage {
   }
 
   join(arena: u64, left: u64, right: u64): u64 {
-    let n = this.length(left);
-    let m = this.length(right);
+    let n = this.view.length(left);
+    let m = this.view.length(right);
     if (n > u64(-1) - m) { return u64(0); }
     let owner = this.create(arena, n + m);
     if (owner == u64(0)) { return owner; }
-    let target = this.data(owner);
-    if (n != u64(0)) { nx_copy_bytes(target, this.data(left), n); }
-    if (m != u64(0)) { nx_copy_bytes(target + n, this.data(right), m); }
+    let target = this.view.data(owner);
+    if (n != u64(0)) { nx_copy_bytes(target, this.view.data(left), n); }
+    if (m != u64(0)) { nx_copy_bytes(target + n, this.view.data(right), m); }
     return owner;
   }
 
@@ -252,14 +232,14 @@ class StringStorage {
         if (this.decrement(item)) {
           let indexed = this.metadata(arena) + u64(offsetOf<TextArena>("indexed"));
           if (nx_load_word(indexed) == owner) { nx_store_word(indexed, u64(0)); }
-          let index = this.bin(this.length(owner));
+          let index = this.bin(this.view.length(owner));
           let bin = this.bins(arena) + word * u64(index);
           nx_store_word(owner + u64(offsetOf<TextBuffer>("data")), nx_load_word(bin));
           nx_store_word(bin, item);
         }
         return false;
       }
-      if (this.length(owner) >= u64(262144)) {
+      if (this.view.length(owner) >= u64(262144)) {
         let slot = this.largeSlot(arena, owner);
         if (slot != u64(0)) {
           if (this.decrement(slot + word) == false) { return false; }

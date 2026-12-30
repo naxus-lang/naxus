@@ -51,10 +51,15 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
               "sha256": ("sha256.c",),
               "tasks": ("tasks.c", "switch.S", "reactive.c", "observers.c")}
     with TemporaryDirectory(prefix="naxus-archives-") as d:
+        text_units = ()
         list_units = {}
         # The development SDK supplies a checked compiler. The standalone
         # runtime and release assembly keep their single-source link.
         if compiler is not None:
+            text_units = ("naxus_string_bytes.ll", "naxus_string_starts_with.ll")
+            builder = Path(__file__).with_name("text_member.py").resolve()
+            subprocess.run([sys.executable, "-B", builder, sdk, Path(d) / "text", compiler, standard], check=True)
+            groups["core"] = tuple(unit for unit in groups["core"] if unit != "legacy_prefix.c") + text_units
             storage = runpy.run_path(str(Path(__file__).with_name("list_member.py")))
             list_units = storage["development_units"](sdk, Path(d) / "list", compiler=compiler,
                                                      source=standard / "list")
@@ -80,6 +85,11 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
                         flags.append("-DNX_JSON_DECIMAL_ONLY")
                     if compiler is not None and unit == "list.c":
                         flags.append("-DNAXUS_STANDARD_LIST_ROWS")
+                    if text_units and unit == "rt_native.c":
+                        flags.append("-DNX_STANDARD_BYTES")
+                    if unit in text_units:
+                        source = Path(d) / "text" / unit
+                        flags.append("-Wno-override-module")
                     if unit in list_units:
                         source = list_units[unit]
                         flags.append("-Wno-override-module")

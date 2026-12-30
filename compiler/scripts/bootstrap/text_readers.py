@@ -19,7 +19,7 @@ def check(sdk, work):
     assert {method.split("$")[0] for method, _ in methods} == {
         "StringScalar.read", "StringScalar.previous", "StringSearch.equal", "StringSearch.ends",
         "StringSearch.matches", "StringSearch.index", "StringPositions.advance", "StringPositions.length", "StringPositions.seek",
-        "StringPositions.point", "StringPositions.sliceSize",
+        "StringPositions.point", "StringPositions.asciiWidth", "StringPositions.sliceSize", "StringPositions.sliceBytes",
     }
     names = {name for name, _ in methods}
     calls = {}

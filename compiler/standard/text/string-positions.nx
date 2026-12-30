@@ -6,7 +6,7 @@ class StringPositions {
 
   // The high bit of each byte is independent of the machine byte order.
   // A short tail returns all ones, so it cannot pass the ASCII test.
-  advance(text: string, pos: i64, remaining: i64): int {
+  asciiWidth(text: string, pos: i64, remaining: i64): int {
     if (remaining >= 8) {
       let mask: i64 = -9187201950435737472;
       let first = nx_text_word(text, pos);
@@ -18,6 +18,12 @@ class StringPositions {
         return 8;
       }
     }
+    return 0;
+  }
+
+  advance(text: string, pos: i64, remaining: i64): int {
+    let ascii = this.asciiWidth(text, pos, remaining);
+    if (ascii > 0) { return ascii; }
     if (nx_text_byte_at(text, pos) < 128) { return 1; }
     return this.scalar.read(text, pos) % 8;
   }
@@ -74,17 +80,24 @@ class StringPositions {
     if (start < 0) { return -1; }
     if (end < start) { return -1; }
     if (end > nx_text_size(text)) { return -1; }
-    let offset = this.seek(text, start, false);
-    if (offset < 0) { return -1; }
+    return this.sliceBytes(text, this.seek(text, start, false), end - start);
+  }
+
+  // The caller can reuse the checked starting byte when copying. There
+  // must be at least one input byte for each remaining scalar.
+  sliceBytes(text: string, first: i64, scalars: i64): i64 {
+    if (first < 0) { return -1; }
+    if (scalars < 0) { return -1; }
+    if (scalars > nx_text_size(text) - first) { return -1; }
+    let offset = first;
     let count: i64 = 0;
-    let mask: i64 = -9187201950435737472;
-    for (let i = start; i < end; ) {
-      let ascii = false;
-      if (end - i >= 8) { ascii = (nx_text_word(text, offset) & mask) == 0; }
-      if (ascii) {
-        offset = offset + 8;
-        count = count + 8;
-        i = i + 8;
+    let i: i64 = 0;
+    for (; i < scalars; ) {
+      let ascii = this.asciiWidth(text, offset, scalars - i);
+      if (ascii > 0) {
+        offset = offset + i64(ascii);
+        count = count + i64(ascii);
+        i = i + i64(ascii);
       } else {
         let token = this.scalar.read(text, offset);
         if (token < 0) { return -1; }

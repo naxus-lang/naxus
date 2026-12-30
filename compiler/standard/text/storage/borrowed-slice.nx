@@ -1,3 +1,4 @@
+import { StringView } from './string-view.nx';
 import { StringStorage } from './string-storage.nx';
 import { nx_copy_bytes, nx_store_byte } from './memory-ffi.nx';
 import { nx_view_seek, nx_view_measure, nx_view_scalar } from './borrowed-ffi.nx';
@@ -5,22 +6,24 @@ import { nx_view_seek, nx_view_measure, nx_view_scalar } from './borrowed-ffi.nx
 // The view belongs to the caller for the complete operation. The checked
 // Naxus readers determine scalar positions before the raw bytes are copied.
 class BorrowedSlice {
-  constructor(private storage: StringStorage) {}
+  constructor(private view: StringView, private storage: StringStorage) {}
 
   cut(view: u64, start: i64, end: i64): u64 {
     if (view == u64(0)) { return u64(0); }
-    let bytes = nx_view_measure(view, start, end);
+    if (start < 0) { return u64(0); }
+    if (end < start) { return u64(0); }
+    let first = nx_view_seek(view, start);
+    let bytes = nx_view_measure(view, first, end - start);
     if (bytes < 0) { return u64(0); }
     let result = this.storage.create(u64(0), u64(bytes));
     if (result == u64(0)) { return result; }
     if (bytes == 0) { return result; }
-    let first = nx_view_seek(view, start);
     let length = bytes;
     // Only ASCII has one output byte per scalar. For any other text,
     // compare input and output widths to detect required replacements.
     if (bytes != end - start) { length = nx_view_seek(view, end) - first; }
-    let src = this.storage.data(view);
-    let dest = this.storage.data(result);
+    let src = this.view.data(view);
+    let dest = this.view.data(result);
     if (length == bytes) {
       nx_copy_bytes(dest, src + u64(first), u64(bytes));
       return result;

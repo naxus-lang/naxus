@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from instrument import instrument
-from prefix_member import ABI, IMPL, candidate, replace
+from prefix_member import ABI, IMPL, candidate, installed, replace
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES = [
@@ -54,9 +54,9 @@ def literals():
     return "class App { run() {\n" + expressions + "return 0.0; } }"
 
 
-def exercise(sdk, work, member=None, legacy=False):
+def exercise(sdk, work, member=None, legacy=False, development=False):
     work.mkdir()
-    print("Naxus" if member else "C", "prefix implementation")
+    print("development" if development else "Naxus" if member else "C", "prefix implementation")
     profiles = []
     compiler = sdk / "bin/naxus-compiler"
     main = work / "main.nx"
@@ -88,7 +88,15 @@ def exercise(sdk, work, member=None, legacy=False):
         assert ir.count("declare i64 @" + ABI + "(ptr, ptr)") == 1
         symbols = run(work, "nm", exe).splitlines()
         assert sum(line.endswith(" _" + ABI) for line in symbols) == 1
-        if member is None:
+        if development:
+            assert IMPL not in ir and not any(IMPL in line for line in symbols)
+            suffix = "_debug" if mode == "debug" else ""
+            archive = sdk / "lib" / f"libnaxus_core{suffix}.a"
+            run(work, "/usr/bin/ar", "x", archive, ABI + ".o")
+            member = work / (ABI + ".o")
+            assert run(work, "nm", "-gUj", member).splitlines() == ["_" + ABI]
+            assert not run(work, "nm", "-uj", member)
+        elif member is None:
             assert IMPL not in ir and not any(IMPL in line for line in symbols)
             assert sum(line.endswith(" _nx_text_matches_at") for line in symbols) <= 1
         elif mode == "debug":
@@ -217,7 +225,16 @@ def generations(sdk, trial, work, label, required=()):
 
 
 def test(sdk, work, legacy=False):
-    profiles = exercise(sdk, work / "reference", legacy=legacy)
+    # Retain all checks against the independent C reference and the raw
+    # Naxus candidate. Also exercise the exact installed archive member.
+    development = not legacy and installed(sdk)
+    reference = sdk
+    if development:
+        reference = shutil.copytree(sdk, work / "reference-sdk")
+        replace(reference, work, sdk / "runtime/naxus_legacy_prefix.c")
+    profiles = exercise(reference, work / "reference", legacy=legacy)
+    if development:
+        assert exercise(sdk, work / "installed", development=True) == profiles
     if not legacy:
         source_sdk(sdk, work)
         trial, member = prepare(sdk, work)

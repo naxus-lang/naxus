@@ -8,10 +8,10 @@ import sys
 from tempfile import TemporaryDirectory
 
 from list_member import CC, ROOT, SOURCE as MEMORY, bridge, lowering
+from text_member import VIEWS
 
 EXPORTS = {
-    "naxus_string_eq": ("dpp", "equal"),
-    "naxus_string_bytes": ("wp", "length"),
+    **VIEWS,
     "text_open": ("p", "open"),
     "text_close": ("vp", "close"),
     "text_create": ("ppw", "create"),
@@ -36,7 +36,7 @@ SLICE = """define ptr @text_cut(ptr %view, i64 %start, i64 %end) {
 """
 
 READERS = {
-    "nx_view_measure": ("StringPositions.sliceSize$.string.i64.i64", "i64", 2, ""),
+    "nx_view_measure": ("StringPositions.sliceBytes$.string.i64.i64", "i64", 2, ""),
     "nx_view_seek": ("StringPositions.seek$.string.i64.boolean", "i64", 1, ", i1 false"),
     "nx_view_scalar": ("StringScalar.read$.string.i64", "i32", 1, ""),
 }
@@ -99,23 +99,25 @@ def build(sdk, work, *, tracked=True):
     wrappers = []
     for name, (signature, method) in EXPORTS.items():
         count = len(signature) - 1
-        calls.append(f"this.storage.{method}({', '.join(['u64(0)'] * count)});")
-        wrappers.append(bridge(name, signature, method, count, owner="StringStorage"))
+        owner, field = ("StringView", "view") if name in VIEWS else ("StringStorage", "storage")
+        calls.append(f"this.{field}.{method}({', '.join(['u64(0)'] * count)});")
+        wrappers.append(bridge(name, signature, method, count, owner=owner))
     wrappers.append(bridge("text_borrowed_cut", "ppww", "cut", 3, owner="BorrowedSlice")
                     .replace("cut$.u64.u64.u64", "cut$.u64.i64.i64"))
-    entry.write_text("import { StringStorage } from '@naxus/text/string-storage';\n"
+    entry.write_text("import { StringView } from '@naxus/text/string-view';\n"
+                     "import { StringStorage } from '@naxus/text/string-storage';\n"
                      "import { OwnedSlice } from '@naxus/text/owned-slice';\n"
                      "import { BorrowedSlice } from '@naxus/text/borrowed-slice';\n"
                      "class App { constructor(private storage: StringStorage, private slices: OwnedSlice,"
-                     " private borrowed: BorrowedSlice) {} run() {\n"
+                     " private borrowed: BorrowedSlice, private view: StringView) {} run() {\n"
                      'this.slices.cut("日", 0, 1);\n'
                      'this.borrowed.cut(u64(0), 0, 1);\n'
                      + "\n".join(calls) + "\nreturn 0.0; } }\n")
     checked = work / "checked.ll"
     subprocess.run([sdk / "bin/naxus-compiler", "compile", entry, packages, checked], cwd=work, check=True)
     ir = checked.read_text()
-    methods = re.findall(r"define internal \w+ @((?:BorrowedSlice|OwnedSlice|StringStorage|StringScalar|StringPositions)\.[^(]+)\((.*?)(?=define |$)", ir, re.S)
-    allowed = {"nx_load_word", "nx_store_word", "nx_store_byte", "nx_alloc_bytes",
+    methods = re.findall(r"define internal \w+ @((?:BorrowedSlice|OwnedSlice|StringStorage|StringView|StringScalar|StringPositions)\.[^(]+)\((.*?)(?=define |$)", ir, re.S)
+    allowed = {"nx_load_word", "nx_load_word_at", "nx_store_word", "nx_store_byte", "nx_alloc_bytes",
                "nx_release_bytes", "nx_copy_bytes", "nx_zero_bytes", "nx_equal_bytes",
                "nx_load_byte", "nx_text_byte", "nx_text_size", "nx_text_word", "nx_word_clz", "llvm.trap"}
     graph = {}
@@ -134,14 +136,14 @@ def build(sdk, work, *, tracked=True):
         else:
             graph[name] = set(calls) - allowed
     assert {name.split("$")[0] for name in graph} == {
-        "StringStorage.data", "StringStorage.length", "StringStorage.equal", "StringStorage.create", "StringStorage.copy",
+        "StringView.data", "StringView.length", "StringView.equal", "StringStorage.create", "StringStorage.copy",
         "StringStorage.duplicate", "StringStorage.join", "StringStorage.take", "StringStorage.release",
         "StringStorage.open", "StringStorage.close", "StringStorage.payload", "StringStorage.shared",
         "StringStorage.largeSlot", "StringStorage.retain", "StringStorage.decrement",
         "StringStorage.bin", "StringStorage.reserve", "StringStorage.shortCopy", "StringStorage.retire",
         "StringStorage.bins", "StringStorage.small", "StringStorage.metadata", "StringStorage.ascii",
         "OwnedSlice.cut", "BorrowedSlice.cut", "StringPositions.advance", "StringPositions.sliceSize",
-        "StringPositions.seek", "StringScalar.read",
+        "StringPositions.seek", "StringPositions.asciiWidth", "StringPositions.sliceBytes", "StringScalar.read",
     }, graph
     while graph:
         leaves = {name for name, calls in graph.items() if not calls}
@@ -179,7 +181,74 @@ def build(sdk, work, *, tracked=True):
     return result
 
 
+def checked_views(sdk, work):
+    """Verify archive selection, empty programs and operation-specific callers."""
+    from prefix import DYNAMIC, MODES, run
+    from prefix_member import ABI, installed
+
+    def symbols(obj, flags="-gUj"):
+        return run(work, "nm", flags, obj).splitlines()
+
+    calls = {
+        "bytes": ("args[0].byteLength() == 7", "naxus_string_bytes"),
+        "same": ("args[0] == args[1]", "naxus_string_eq"),
+        "different": ("args[0] != args[1]", "naxus_string_eq"),
+    }
+    dead = {
+        "unused": "",
+        "unused-bytes": "size(s: string): int { return s.byteLength(); }",
+        "unused-same": "same(s: string, t: string): boolean { if (s == t) { return true; } return false; }",
+        "unused-different": "diff(s: string, t: string): boolean { if (s != t) { return true; } return false; }"
+    }
+    compiler = sdk / "bin/naxus-compiler"
+    selected_names = {"naxus_string_bytes"}
+    if "--development" in sys.argv:
+        assert installed(sdk)
+        selected_names.add(ABI)
+    for mode, _, flags in MODES:
+        suffix = "_debug" if mode == "debug" else ""
+        archive = sdk / "lib" / f"libnaxus_core{suffix}.a"
+        table = run(work, "/usr/bin/ar", "t", archive).splitlines()
+        if not any(name + ".o" in table for name in selected_names):
+            assert "--development" not in sys.argv
+            continue
+        assert table.count("rt_native.o") == 1
+        assert all(table.count(name + ".o") == 1 for name in selected_names)
+        run(work, "/usr/bin/ar", "x", archive, "rt_native.o", *(name + ".o" for name in selected_names))
+        for name in selected_names:
+            assert "_" + name not in symbols("rt_native.o")
+            assert symbols(archive).count("_" + name) == 1
+            assert symbols(name + ".o") == ["_" + name]
+            assert not symbols(name + ".o", "-uj")
+
+        def client(label, source, selected):
+            main = work / "main.nx"
+            main.write_text(source)
+            dest = work / (mode + "-" + label)
+            run(work, compiler, "build", main, sdk, dest, *flags)
+            exe = dest / "naxus"
+            ir = (dest / "main.ll").read_text()
+            names = symbols(exe)
+            assert "_" + ABI not in names
+            for name in VIEWS:
+                assert ("@" + name + "(" in ir) == (name == selected), (label, name)
+                if name in selected_names or selected == name or selected is None:
+                    assert names.count("_" + name) == int(name == selected), (label, name)
+            return exe
+
+        for label, method in dead.items():
+            exe = client(label, "class App { " + method + " run() { return 0.0; } }", None)
+            assert not run(work, exe)
+        for label, (expression, symbol) in calls.items():
+            exe = client(label, DYNAMIC.replace("args[0].startsWith(args[1])", expression), symbol)
+            for a, b in (("", ""), ("日𐐀", "日𐐀"), ("日𐐀", "日𐐁"), ("é", "é")):
+                expected = {"bytes": len(a.encode()) == 7, "same": a == b, "different": a != b}
+                assert not run(work, exe, a, b, status=int(not expected[label]))
+        print(mode, "independent byte length, four unused and three dynamic callers passed")
+
+
 def check(sdk, work):
+    checked_views(sdk, work)
     unit = build(sdk, work)
     for opt in ("-O0", "-O2"):
         exe = work / ("ownership" + opt)
@@ -235,6 +304,13 @@ def storage_sdk(sdk, work):
         archive = trial / "lib" / f"libnaxus_core{suffix}.a"
         table = subprocess.check_output(["/usr/bin/ar", "t", archive], text=True).splitlines()
         assert table.count("rt_native.o") == 1 and "text-storage.o" not in table
+        # The trial supplies both view definitions with the checked storage
+        # unit, even if the input is an older self-contained C archive.
+        for symbol in VIEWS:
+            member = symbol + ".o"
+            if member in table:
+                assert table.count(member) == 1
+                subprocess.run(["/usr/bin/ar", "d", archive, member], check=True)
         flags = ["-DNX_SPLIT_DECIMAL"] if "decimal.o" in table else []
         runtime = work / "rt_native.o"
         storage = work / "text-storage.o"

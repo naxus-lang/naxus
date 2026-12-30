@@ -5,11 +5,10 @@ class StringPrefix {
     if (nx_text_size(prefix) == 0) { return 1; }
     if (nx_text_size(text) == 0) { return 0; }
     let first = nx_text_byte_at(prefix, 0);
-    // Load both independent leading bytes before branching. Only a
-    // non-ASCII prefix can match a different leading byte via U+FFFD.
-    if (nx_text_byte_at(text, 0) != first) {
-      if (first < 128) { return 0; }
-    }
+    // Both strings are nonempty, so first is in 0..255. The mask
+    // is -1 for ASCII and 0 otherwise. Different leading bytes can
+    // still match a non-ASCII key via U+FFFD, so decode those below.
+    if (((nx_text_byte_at(text, 0) ^ first) & ((first >> 7) - 1)) != 0) { return 0; }
 
     // The mismatching case needs neither a loop offset nor a mutable byte.
     let i: i64 = 0;

@@ -57,6 +57,11 @@ def snapshot(work):
     for name in ("naxus.toml", "list-storage.nx", "memory-ffi.nx", "raw-memory.c"):
         shutil.copyfile(ROOT / "standard/list" / name, work / "standard/list" / name)
     shutil.copytree(ROOT / "standard/map", work / "standard/map")
+    # Keep only the borrowed operations and the view layout in the snapshot.
+    (work / "standard/text/storage").mkdir(parents=True)
+    for name in ("naxus.toml", "text-ffi.nx", "string-prefix.nx",
+                 "storage/string-view.nx", "storage/text-buffer.nx"):
+        shutil.copyfile(ROOT / "standard/text" / name, work / "standard/text" / name)
     return sdk
 
 

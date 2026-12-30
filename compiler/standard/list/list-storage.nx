@@ -85,20 +85,32 @@ class ListStorage {
   reserveRows(p: u64, count: u64, width: u64, align: u64): int {
     if (count > u64(-1) / width) { return -1; }
     let region = nx_load_word_at(p, u64(offsetOf<ListBuffer>("region")));
-    // Region storage lives until the region closes. Copy the live prefix
-    // in one operation, leaving the old buffer with its original owner.
+    // Region buffers stay alive until the region closes. Two 16-byte
+    // copies cover 16..32 live bytes without touching spare capacity.
     if (region != u64(0)) {
       let next = nx_alloc_bytes(region, count * width, align);
       if (next == u64(0)) { return 0; }
-      let old = nx_load_word_at(p, u64(offsetOf<ListBuffer>("data")));
       let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
-      if (n != u64(0)) { nx_copy_bytes(next, old, n * width); }
+      let old = nx_load_word_at(p, u64(offsetOf<ListBuffer>("data")));
+      let bytes = n * width;
+      if (bytes - u64(16) <= u64(16)) {
+        nx_copy_bytes(next, old, u64(16));
+        nx_copy_bytes(next + (bytes - u64(16)), old + (bytes - u64(16)), u64(16));
+      } else {
+        if (bytes != u64(0)) { nx_copy_bytes(next, old, bytes); }
+      }
       this.publish(p, next, count, width, align);
       return 1;
     }
-    let old = nx_load_word_at(p, u64(offsetOf<ListBuffer>("data")));
     let next = nx_alloc_bytes(region, count * width, align);
     if (next == u64(0)) { return 0; }
+    let old = nx_load_word_at(p, u64(offsetOf<ListBuffer>("data")));
+    // Only the first allocation establishes a layout. Once rows have a
+    // buffer, ptrReserve has already checked its stride and alignment.
+    if (old == u64(0)) {
+      this.publish(p, next, count, width, align);
+      return 1;
+    }
     let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
     // Both ranges cover the complete live prefix. Give small copies
     // constant sizes without ever reading or writing the spare capacity.
@@ -116,8 +128,9 @@ class ListStorage {
         }
       }
     }
+    nx_store_word_at(p, u64(offsetOf<ListBuffer>("data")), next);
+    nx_store_word_at(p, u64(offsetOf<ListBuffer>("capacity")), count);
     nx_release_bytes(region, old);
-    this.publish(p, next, count, width, align);
     return 1;
   }
 

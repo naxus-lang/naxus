@@ -92,6 +92,10 @@ VIEWS = (
     ("é", "é", 1, 2, 1, -1, "́", -1, False, False),
     ("é", "é", 1, 1, 2, -1, "", -1, False, False),
     ("�a", "�", 0, 2, 0, -1, "�a", 0, True, False),
+    # Four failed candidates can have equal first and last words.
+    # A later match after a supplementary scalar starts at byte 24, scalar 21.
+    ("𐐀" + "a" * 28 + "baaaaaaaa", "aaaaaaaabaaaaaaaa", 21, 38, 24, 22, "aaaaaaaabaaaaaaaa", 21, False, True),
+    ("a" * 28, "aaaaaaaabaaaaaaaa", 0, 17, 0, 1, "a" * 17, -1, False, False),
 )
 
 
@@ -122,10 +126,10 @@ def view_checks(execute):
 """
     calls = []
     expected = []
-    for text, key, start, end, offset, invalid, part, index, prefix, suffix in VIEWS:
+    for text, key, start, end, offset, next_index, part, index, prefix, suffix in VIEWS:
         between = offset + 1
         calls.append(f'console.log(this.read("{text}", "{key}", {start}, {end}, {between}));')
-        expected.extend([offset, start, invalid, index, int(index >= 0), int(prefix), int(suffix),
+        expected.extend([offset, start, next_index, index, int(index >= 0), int(prefix), int(suffix),
                          int(text == key), int(text != key), int(part == key), part, part])
     # String equality returns numeric predicates (ADR 0018). An ordinary
     # condition can use the result to return a boolean to its caller.

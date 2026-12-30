@@ -58,6 +58,14 @@ __attribute__((constructor)) static void check_views(void) {
     assert(!verify_views(VIEW("𐐀abcdefgh"), VIEW("zabcdefgh")));
     assert(!verify_views(VIEW("àxàyàzàqà!"), VIEW("à!")));
     assert(!verify_views(VIEW("\xff" "1\xff" "2\xff" "3\xff" "4\xff" "5"), VIEW("�5")));
+    // Equal leading and trailing words hide a mismatch at byte 8.
+    // After repeated failed hits the search must still find a later
+    // match in scalar coordinates, including after a malformed byte.
+    assert(!verify_views(VIEW("aaaaaaaaaaaaaaaaaaaaaaaaaaaa"), VIEW("aaaaaaaabaaaaaaaa")));
+    assert(!verify_views(VIEW("𐐀\xff" "aaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaaa"), VIEW("aaaaaaaabaaaaaaaa")));
+    assert(!verify_views(VIEW("aaaaaaaa\0aaaaaaaa"), VIEW("aaaaaaaa\0aaaaaaaa")));
+    assert(!verify_views(VIEW("aaaaaaaa日aaaaaaaa"), VIEW("aaaaaaaaaaaaaaaa")));
+    assert(!verify_views(VIEW("𐐀" "aaaaaaaaaaaaaaaaaaaaaaaaaaaa"), VIEW("aaaaaaaaaaaaaaaaa")));
     char sequence[] = "A𐐀z";
     for (int i = 1; i <= 4; ++i) {
         for (int byte = 0; byte < 256; ++byte) {

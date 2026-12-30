@@ -29,40 +29,47 @@ python3 -B compiler/scripts/bootstrap/test-public-modules.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-native-values.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-native-requirements.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-retired-requires-structure.py
-python3 -B compiler/scripts/bootstrap/test-retired-requires.py "$DEST"
+PROBES="$(mktemp -d)/sdk"
+python3 -B compiler/scripts/bootstrap/build-comparison.py "$DEST" "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-web-screens.py "$DEST" --comparison "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-retired-requires.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-standalone.py "$DEST"  # LLVM と QEMU があれば --qemu を追加
-python3 -B compiler/scripts/bootstrap/test-resolved-dependencies.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-resolved-dependencies.py "$PROBES"
 python3 -B compiler/scripts/architecture/test-package-resolution.py
 python3 -B compiler/scripts/bootstrap/test-registry.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-package-definitions.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-driver.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-analysis-structure.py
-python3 -B compiler/scripts/bootstrap/test-analysis.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-analysis.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-generation.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-desktop-structure.py
 python3 -B compiler/scripts/bootstrap/test-desktop-native.py "$DEST"  # macOS 開発 SDK
-python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-js-plan.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-templates.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-js.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-js-plan.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-templates.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-browser.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-static-web.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-routing.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-platform.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-hydration.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-site.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-hmr.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-component-debug.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-component-instances.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-state-debug.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-browser-debug.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-routing.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-platform.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-hydration.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-site.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-hmr.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-dev.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-debug.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-component-debug.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-component-instances.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-state-debug.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-browser-debug.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 ```
 
-[SSR の試作](compiler/scripts/bootstrap/fixtures/hydration)は、上記の `test-hydration.py` がルーティング例の一時コピーで実行します。検査済みの外部 HTML から Native の描画用ソースを生成し、要求スコープと Chrome の初回操作・離脱を確認します。`python3 -B compiler/scripts/bootstrap/measure-hydration.py "$DEST" /tmp/naxus-hydration.json` で比較用の生データを保存できます。いずれも Chrome が必要です。
+[Web 画面の例](compiler/examples/web-screens/)で `naxus debug` を実行し、片方のカウンターを操作してから「About」に移動します。同じ経路表を使う二つの画面で、状態が独立していることを確認できます。固定文言を編集して保存すると表示が更新されます。
 
-[JavaScript のサンプル](compiler/examples/js/README.md)では、アプリの `naxus.toml` で `target = "js"` を指定し、文字列の連結と出力を含む ES Module を生成します。
+Native の入口で `@WebApplication({ root: Shell, routes: AppRoutes })` のように登録します。画面を登録すると、同じ `naxus build` で実行ファイルと `main.mjs` が生成されます。Debug では `main.mjs.map` も出力します。画面の経路情報は引数の有無にかかわらず `private route: ActivatedRoute` で受け取り、パス引数の型は登録したページの `params` から決まります。
+
+アプリの `target`、`[web]`、手動マウント、`naxus dev` は受け付けません。旧設定を含む[計算の例](compiler/examples/js-calculation/)やブラウザ用の比較試験は、上で作成した[試験専用の SDK](compiler/scripts/bootstrap/build-comparison.py)（`PROBES`）を使います。
+
+[SSR の試作](compiler/scripts/bootstrap/fixtures/hydration)は、上記の `test-hydration.py` がルーティング例の一時コピーで実行します。検査済みの外部 HTML から Native の描画用ソースを生成し、要求スコープと Chrome の初回操作・離脱を確認します。`python3 -B compiler/scripts/bootstrap/measure-hydration.py "$PROBES" /tmp/naxus-hydration.json` で比較用の生データを保存できます。いずれも Chrome が必要です。
 
 [外部テンプレートの検索例](compiler/examples/templates/)では、`@Component` の `templateUrl` で HTML を指定します。`check` と `build` がテキスト・属性・プロパティ・イベントを検査し、HTML の行と列を報告します。埋め込みは使用できません。この例では型検査までを行います。
 
@@ -74,13 +81,7 @@ python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 
 [静的 Web の例](compiler/examples/static-web/) はパッケージ直下の `public/` に置いた HTML と CSS を配信します。開発 SDK で例のディレクトリから `naxus build --release` を実行し、`./out/release/static-web --port 8081` で起動します。`http://127.0.0.1:8081/` を開き、Ctrl+C で停止できます。ファイルを変更したときは再ビルドしてください。実行時にソース一式、JS 実行環境、API、DB は不要です。
 
-[ルーティングの例](compiler/examples/browser-routing/)では、機能ごとのルート型を `@Routes` で画面に結び付けます。`naxus dev` で `/articles/123?from=home` を直接開き、履歴移動、再読み込み、画面の再生成を確認できます。
-
-[統合例](compiler/examples/site/)は検索、表示設定、コード例の選択を機能別に実装しています。「Store 一覧」で検索し、配色とコード例を変更して紹介ページから戻ると、検索だけが初期化されます。
-
-[統合例](compiler/examples/site/)で `naxus dev` を起動し、`features/home/home.html` の見出しを編集すると、検索語や選択を維持したまま固定文言を更新します。対象外の変更はページ全体を再読み込みします。[HMR の適用範囲](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#ブラウザ開発サーバー)
-
-[ブラウザのサンプル](compiler/examples/browser/README.md)では単一の `main.mjs` を HTML から直接読み込みます。サンプルのディレクトリで `"$DEST/bin/naxus" dev` を実行すると、Node.js なしで変更の監視、再ビルド、自動再読み込みができます。`"$DEST/bin/naxus" debug --stdio` で専用の Chrome を起動し、JSON Lines でデバッグ操作を送れます。`test-browser.py`、`test-dev.py`、`test-debug.py` は Chrome または Chromium をヘッドレスで実行します。必要に応じて環境変数 `CHROME` に実行ファイルを指定してください。`test-js.py` では同じ検索処理を Native と JS（照合用 Node.js）で確認します。
+比較試験では、[ルーティングの例](compiler/examples/browser-routing/)で履歴移動と画面の再生成を、[統合例](compiler/examples/site/)で検索語や選択を維持したまま固定文言を更新する動作を確認します。[ブラウザの例](compiler/examples/browser/)を使う `test-browser.py`、`test-dev.py`、`test-debug.py` は Chrome または Chromium をヘッドレスで実行します。必要に応じて環境変数 `CHROME` に実行ファイルを指定してください。開発 SDK で登録した画面を実ブラウザで検証するには `python3 -B compiler/scripts/bootstrap/test-web-screens.py "$DEST" --chrome "$CHROME"` を使います。
 
 `naxus debug` または `naxus debug --headless` で、[ブラウザ操作と通信](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#ブラウザ操作と通信)の確認、状態と描画の観測ができます。
 

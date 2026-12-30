@@ -63,7 +63,7 @@ def check_channels(sdk):
         def project(name, body):
             path = root / name
             path.mkdir()
-            (path / "naxus.toml").write_text('name="app"\nversion="1"\nentry="main.nx"\ntarget="native"\n')
+            (path / "naxus.toml").write_text('name="app"\nversion="1"\nentry="main.nx"\n')
             (path / "main.nx").write_text("class App { run() {\n" + body + "\nreturn 0.0; } }\n")
             return path
 

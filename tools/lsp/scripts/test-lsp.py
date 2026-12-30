@@ -34,6 +34,16 @@ class GreetingServiceTest {
 """
 
 
+def web_project(root, component, path, selector):
+    (root / "naxus.toml").write_text('name="page"\nversion="1"\nentry="main.nx"\n')
+    (root / "index.html").write_text(f"<body><{selector}></{selector}></body>")
+    (root / "main.nx").write_text(
+        "import { WebApplication } from '@naxus/app';\n"
+        f"import {{ {component} }} from '{path}';\n"
+        f"@WebApplication({{ root: {component} }})\n"
+        "class App { run() { return 0.0; } }\n")
+
+
 def exercise(server, root, packages):
     wire = Client(server)
     diagnostics = wire.diagnostics
@@ -209,8 +219,8 @@ def exercise(server, root, packages):
         # against the overlay from this revision, then clear it on correction.
         page = root / "browser"
         page.mkdir()
-        (page / "naxus.toml").write_text('name="page"\nversion="1"\ntarget="js"\nentry="main.nx"\n')
-        entry = page / "main.nx"
+        web_project(page, "Search", "./search.nx", "app-search")
+        entry = page / "search.nx"
         html = page / "search.html"
         saved = "<p>{{ query }}</p>"
         html.write_text(saved)
@@ -219,7 +229,7 @@ def exercise(server, root, packages):
             'class SearchField { @Input({required:true}) value: string; }')
         (page / "field.html").write_text('<p>{{ value }}</p>')
         source = ("import { SearchField } from './search-field.nx';\n"
-                  '@Component({templateUrl:"./search.html"}) class App { query: string = ""; run(){return 0.0;} }')
+                  '@Component({selector:"app-search", templateUrl:"./search.html"}) class Search { query: string = ""; }')
         issues = opened(entry, source)
         assert not issues, issues
         text = "<p>京</p>\r\n<p>京𠮷 {{ query }} / {{ qurey }}</p>"
@@ -251,6 +261,7 @@ def exercise(server, root, packages):
         example = Path(__file__).resolve().parents[3] / "compiler/examples/store"
         feature = root / "store"
         shutil.copytree(example, feature, ignore=shutil.ignore_patterns("out", ".naxus"))
+        web_project(feature, "SearchComponent", "./features/search/search-component.nx", "app-search")
         component = feature / "features/search/search-component.nx"
         source = component.read_text()
         assert not opened(component, source)
@@ -269,12 +280,12 @@ def exercise(server, root, packages):
         assert not wait(component) and component.read_text() == source
         print("Store selector UTF-16 overlay and recovery passed")
     if (packages / "@naxus/router/router.nx").is_file():
-        example = Path(__file__).resolve().parents[3] / "compiler/examples/browser-routing"
+        example = Path(__file__).resolve().parents[3] / "compiler/examples/web-screens"
         feature = root / "routing"
         shutil.copytree(example, feature, ignore=shutil.ignore_patterns("out", ".naxus"))
-        component = feature / "app/app-component.nx"
+        component = feature / "src/shell.nx"
         assert not opened(component, component.read_text())
-        html = feature / "app/app.html"
+        html = feature / "src/shell.html"
         saved = html.read_text()
         text = '<p>𠮷</p><a [routerLink]="Unknown">link</a><router-outlet></router-outlet>'
         send("textDocument/didOpen", dict(textDocument=dict(

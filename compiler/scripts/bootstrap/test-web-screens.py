@@ -448,6 +448,7 @@ if __name__ == "__main__":
     parser.add_argument("--chrome", type=Path)
     parser.add_argument("--comparison", type=Path)
     args = parser.parse_args()
+    os.environ.pop("NAXUS_SDK", None)
     sdk = args.sdk.resolve()
     with TemporaryDirectory() as folder:
         root = Path(folder).resolve()

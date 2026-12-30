@@ -1,4 +1,5 @@
 """Build the private Native/JS comparison driver outside the packaged SDK."""
+import os
 from pathlib import Path
 import runpy
 import shutil
@@ -47,4 +48,5 @@ def build(seed, destination):
 
 
 if __name__ == "__main__":
+    os.environ.pop("NAXUS_SDK", None)
     build(*(Path(arg).resolve() for arg in sys.argv[1:]))

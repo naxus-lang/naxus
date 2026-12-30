@@ -27,13 +27,15 @@ Use `--port 0` for an available loopback port.
   Generated-only helpers have no source entry.
 - [Routes](src/routes.nx) serves the [published snapshot](src/snapshot.nx)
   through [Loopback](src/loopback.nx). Only the HTML response loads the
-  polling script. Source maps include original source text and stay in memory.
-  The application module is served byte for byte. The previous map remains
-  available across one further publication.
+  polling script. A Debug build writes a map beside the module. For a live
+  request, the server replaces the trailing map reference with a versioned
+  `SourceMap` response header and serves the corresponding map from memory.
+  Removing the last screen withdraws both the script and its maps.
 
-Run `python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"` from the
-repository root with Chrome installed. The test edits a temporary project,
-keeps the same tab open and independently decodes the served map.
+Run `python3 -B compiler/scripts/bootstrap/test-web-screens.py "$DEST" --chrome "$CHROME"`
+from the repository root with the development SDK and the Chrome executable.
+The test checks both hosts, edits a temporary project and verifies source positions.
+The historical `test-dev.py` uses the [comparison SDK](../../README.md#self-hosted-development-workspace).
 
 ## Debug symbols
 
@@ -56,8 +58,9 @@ for this one build. Runtime instance IDs belong to the debugger session.
 ## Hot Module Replacement
 
 `naxus debug` automatically updates isolated text in fixed elements in the
-[site example](../../compiler/examples/site/). Keep the standard module tag
-with `src="/out/debug/main.mjs"` or `src="./out/debug/main.mjs"`. Unsupported
+[Web screens example](../../compiler/examples/web-screens/). The server
+adds the module tag when it is absent. An existing standard module tag can
+use `src="/out/debug/main.mjs"` or `src="./out/debug/main.mjs"`. Unsupported
 entry markup and applications with server routes use the reload script.
 The debugger launches the private server in reload mode to rebind breakpoints.
 
@@ -76,10 +79,10 @@ The debugger launches the private server in reload mode to rebind breakpoints.
   Updating the definition also affects future mounts. A failed update
   rolls back writes and reloads the page.
 
-Run the live Chrome tests and the alternating comparison from the repository
-root. Supply the previous SDK as `SEED` and the new SDK as `DEST`.
+The historical HMR fixtures use comparison SDKs. From the repository root,
+supply the previous comparison SDK as `SEED` and the new one as `PROBES`.
 
 ```sh
-python3 -B compiler/scripts/bootstrap/test-hmr.py "$DEST"
-python3 -B compiler/scripts/bootstrap/measure-hmr.py "$SEED" /tmp/naxus-hmr.json --candidate "$DEST"
+python3 -B compiler/scripts/bootstrap/test-hmr.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/measure-hmr.py "$SEED" /tmp/naxus-hmr.json --candidate "$PROBES"
 ```

@@ -141,7 +141,7 @@ def check_capture(sdk):
         for name, text, output in cases():
             path = root / name
             path.mkdir()
-            (path / "naxus.toml").write_text('name="app"\nversion="1"\nentry="main.nx"\ntarget="native"\n')
+            (path / "naxus.toml").write_text('name="app"\nversion="1"\nentry="main.nx"\n')
             (path / "main.nx").write_text(text)
             invoke(cli, "check", "main.nx")
             invoke(cli, "compile", "main.nx", "-o", "scalar.ll")
@@ -160,7 +160,7 @@ def check_capture(sdk):
         for i, (body, error) in enumerate(invalid()):
             path = root / f"bad-{i}"
             path.mkdir()
-            (path / "naxus.toml").write_text('name="app"\nversion="1"\nentry="main.nx"\ntarget="native"\n')
+            (path / "naxus.toml").write_text('name="app"\nversion="1"\nentry="main.nx"\n')
             (path / "main.nx").write_text(source(body))
             for args in (["check", "main.nx"], ["compile", "main.nx", "-o", "bad.ll"], ["build"], ["build", "--release"]):
                 diagnostic = "".join(invoke(cli, *args, status=1))

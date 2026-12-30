@@ -456,17 +456,19 @@ static void scalars(void) {
     naxus_list_f64_free(f); naxus_list_f64_free(fc);
 }
 
-// Allocate exactly n slots so that reading a whole group past a short
-// tail is visible to ASan. A second match distinguishes first from last.
 // Exercise the last partial copy, an exact multiple and its successor.
 // A source allocation ends at the logical end, so ASan catches overreads.
+// Include 64 full 4 KiB blocks (32,768 machine words) and both neighbors
+// with raw inputs and with lists created through the public ABI.
+enum { MAX_CLONE_BYTES = 256 * 1024 };
+
 static void clone_boundaries(void) {
     void *(*copy[])(void *, Clone) = {
         naxus_list_int_clone, naxus_list_f64_clone, naxus_list_bool_clone};
     void (*drop[])(void *) = {naxus_list_int_free, naxus_list_f64_free, naxus_list_bool_free};
     const size_t widths[] = {sizeof(Wide), sizeof(double), sizeof(char)};
     for (size_t k = 0; k < 3; ++k) {
-        for (size_t bytes = 64; bytes <= 65536; bytes *= 2) {
+        for (size_t bytes = 64; bytes <= MAX_CLONE_BYTES; bytes *= 2) {
             const size_t middle = bytes / widths[k];
             for (size_t n = middle - 1; n <= middle + 1; ++n) {
                 const size_t size = n * widths[k];
@@ -501,7 +503,7 @@ static void clone_live_prefixes(void) {
     void (*drop[])(void *) = {naxus_list_int_free, naxus_list_f64_free, naxus_list_bool_free};
     const size_t widths[] = {sizeof(Wide), sizeof(double), sizeof(char)};
     for (size_t k = 0; k < 3; ++k) {
-        for (size_t bytes = 64; bytes <= 65536; bytes *= 2) {
+        for (size_t bytes = 64; bytes <= MAX_CLONE_BYTES; bytes *= 2) {
             const size_t middle = bytes / widths[k];
             for (size_t n = middle - 1; n <= middle + 1; ++n) {
                 void *list = create[k](NULL, n, 0, 0);
@@ -653,6 +655,8 @@ static void byte_strings(int use_region) {
     naxus_string_free(out);
 }
 
+// Allocate exactly n slots so that reading a whole group past a short
+// tail is visible to ASan. A second match distinguishes first from last.
 static void scan(void) {
     const Wide needle = LLONG_MIN + 7;
     for (int n = 0; n <= 17; ++n) {

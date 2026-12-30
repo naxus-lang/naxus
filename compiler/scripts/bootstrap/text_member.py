@@ -8,13 +8,14 @@ import sys
 from list_member import bridge, lowering
 from prefix_member import development_prefix
 
+EQUAL = "naxus_string_eq"
 VIEWS = {
     "naxus_string_bytes": ("wp", "length"),
-    "naxus_string_eq": ("dpp", "equal"),
+    EQUAL: ("dpp", "equal"),
 }
 
 
-def read_only(sdk, work, compiler, standard, *, selected=("naxus_string_bytes",)):
+def read_only(sdk, work, compiler, standard, *, selected=tuple(VIEWS)):
     work.mkdir()
     packages = work / "packages"
     source = packages / "@naxus/text"
@@ -55,22 +56,39 @@ def read_only(sdk, work, compiler, standard, *, selected=("naxus_string_bytes",)
                     "-o", raw], check=True)
     target = [line for line in raw.read_text().splitlines() if line.startswith("target ")]
     assert len(target) == 2 and "target datalayout" not in ir and "target triple" not in ir
-    wrappers = [bridge(name, signature, method, len(signature) - 1, owner="StringView")
-                for name, (signature, method) in VIEWS.items()]
+    wrappers = []
+    for name, (signature, method) in VIEWS.items():
+        wrapper = bridge(name, signature, method, len(signature) - 1, owner="StringView")
+        if name == EQUAL:
+            # Match the platform C non-leaf frame across the byte comparison.
+            assert wrapper.count(") {") == 1
+            wrapper = wrapper.replace(") {", ') "frame-pointer"="non-leaf" {', 1)
+        wrappers.append(wrapper)
     module = work / "views.ll"
     module.write_text("\n".join([*target, ir, *wrappers]))
     linked = work / "views.bc"
     subprocess.run(["llvm-link", raw, module, "-o", linked], check=True)
     for name in selected:
         result = work / (name + ".ll")
-        subprocess.run(["opt", *lowering([name]), "-S", linked, "-o", result], check=True)
+        args = lowering([name])
+        if name == EQUAL:
+            args[0] += (",function(early-cse,instcombine,gvn,simplifycfg,slp-vectorizer,"
+                        "instcombine,break-crit-edges),strip-dead-prototypes,verify")
+        subprocess.run(["opt", *args, "-S", linked, "-o", result], check=True)
         code = result.read_text()
         assert code.count("define ") == 1 and code.count("@naxus_") == 1
         assert re.search(r"^define [^@]*@" + name + r"\(", code, re.M)
         assert not re.search(r"\b(invoke|store|atomicrmw|cmpxchg)\b", code)
-        allowed = {"memcmp", "bcmp"} if name == "naxus_string_eq" else set()
+        allowed = {"memcmp", "bcmp"} if name == EQUAL else set()
         assert set(re.findall(r"@([^ (]+)\(", code)) <= {name} | allowed
-        assert "call " not in code or bool(allowed)
+        if name == EQUAL:
+            # An indirect call or a live error slot would bypass the check
+            # for dependencies on the runtime by name.
+            assert not re.search(r"\balloca\b", code)
+            assert code.count("call ") == 1
+            assert re.search(r"\bcall i32 @(?:memcmp|bcmp)\(", code)
+        else:
+            assert "call " not in code
 
 
 if __name__ == "__main__":

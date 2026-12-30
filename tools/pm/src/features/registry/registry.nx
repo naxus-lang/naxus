@@ -5,7 +5,7 @@ import { ChildProcess } from '@naxus/process/child-process';
 import { LineEnding } from '@naxus/io/line-ending';
 import { CommitTree } from './commit-tree.nx';
 import { ReleaseTrial } from '../release/release-trial.nx';
-import { PackageFiles, Publication } from 'tooling';
+import { PackageFiles, Publication, NativeAttachment } from 'tooling';
 import { RemoteRegistry } from './remote-registry.nx';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
@@ -20,7 +20,7 @@ import { PackageImporter } from '../install/package-importer.nx';
 class Registry {
   constructor(private remote: RemoteRegistry, private config: Manifest, private info: FileInfo, private sha: Sha256, private entries: FileEntries, private child: ChildProcess, private ending: LineEnding, private location: Installation, private temporary: TemporaryDirectory, private files: Files, private paths: Path,
               private versions: Versions, private importer: PackageImporter, private store: PackageStore, private graph: PackageGraph,
-              private commits: CommitTree, private publication: Publication, private packages: PackageFiles, private trial: ReleaseTrial) {}
+              private commits: CommitTree, private attachment: NativeAttachment, private publication: Publication, private packages: PackageFiles, private trial: ReleaseTrial) {}
 
   open(root: string, url: string): string {
     return this.remote.open(root, url);
@@ -45,7 +45,7 @@ class Registry {
     return this.importer.install(project, installed);
   }
 
-  verify(dir: string, options: List<string>, request: string, proof: string): string {
+  verify(dir: string, extra: string, options: List<string>, request: string, proof: string): string {
     let name = this.config.get(options, "/name", "");
     let api = dir + "/" + name + ".nxi";
     let reason = this.store.verifyPair(dir, api);
@@ -60,6 +60,14 @@ class Registry {
     if (this.publication.accepts(options, kind) == false) { return "missing requested implementation"; }
     if (proof == "") { return "missing publication evidence"; }
     if (proof != this.publication.evidence(request, dir, name, kind)) { return "wrong or incomplete publication"; }
+    let origin = this.config.get(options, "/attachment-origin", "");
+    if (origin != "") {
+      if (kind != "native") { return "expected native package"; }
+      let problem = this.attachment.verify(dir, extra, options, origin);
+      if (problem != "") { return problem; }
+      let expected = this.config.get(options, "/attachment-proof", "");
+      if (this.sha.text(proof + this.sha.file(extra + "/receipt")) != expected) { return "unbound native attachment"; }
+    }
     return "";
   }
 
@@ -134,11 +142,27 @@ class Registry {
     build.add(args[4]);
     build.add(args[6]);
     if (release) { build.add("public"); }
+    else {
+      let inputs = new List<string> {};
+      if (this.config.libraries(data, "", "macos", inputs) == false) { return 1; }
+      if (inputs.length() > 0) {
+        if (args[2].contains("://")) { console.log("native attachments require a local registry"); return 1; }
+        data.add("/attachment-origin");
+        data.add(args[4] + " " + args[6]);
+        build.add("local");
+        build.add(root);
+      }
+    }
     if (this.child.command(build, "") != 0) { return 1; }
     if (this.info.isFile(stage + "/proof") == false) { return 1; }
     let proof = this.files.readText(stage + "/proof");
+    if (this.config.get(data, "/attachment-origin", "") != "") {
+      if (this.info.isFile(stage + "/attachment-proof") == false) { return 1; }
+      data.add("/attachment-proof");
+      data.add(this.files.readText(stage + "/attachment-proof"));
+    }
     let result = stage + "/result";
-    let reason = this.verify(result, data, request, proof);
+    let reason = this.verify(result, stage + "/naxus-native", data, request, proof);
     if (reason != "") { console.log(this.store.mismatch(name + " " + version, reason)); return 1; }
     if (release) {
       let record = this.trial.decide(stage, args, data, sdk);
@@ -173,8 +197,18 @@ class Registry {
     let temp = this.importer.staging(dir);
     if (temp == "") { return 1; }
     if (this.packages.copyTree(result, temp, 0, false) == false) { return 1; }
-    let reason = this.verify(temp, data, request, proof);
+    let extra = this.paths.parent(result) + "/naxus-native";
+    let reason = this.verify(temp, extra, data, request, proof);
     if (reason != "") { console.log(this.store.mismatch(name + " " + version, reason)); return 1; }
+    let origin = this.config.get(data, "/attachment-origin", "");
+    if (origin != "") {
+      if (network) { return 1; }
+      let target = temp + "/naxus-native";
+      this.files.createDirectory(target);
+      if (this.packages.copyTree(extra, target, 0, false) == false) { return 1; }
+      if (this.attachment.verify(temp, target, data, origin) != "") { return 1; }
+      if (this.sha.text(proof + this.sha.file(target + "/receipt")) != this.config.get(data, "/attachment-proof", "")) { return 1; }
+    }
     let metadata = this.config.get(data, "/release-metadata", "");
     if (metadata != "") {
       let file = temp + "/naxus-package.json";

@@ -9,4 +9,5 @@ enum NativeInputKind {
   ExternalFile;
   CoffStatic;
   CoffImport;
+  AttachedLibrary;
 }

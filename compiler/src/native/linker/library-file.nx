@@ -34,6 +34,10 @@ class LibraryFile {
   }
 
   resolve(base: string, name: string): string {
+    return this.find(base, name, true);
+  }
+
+  find(base: string, name: string, required: boolean): string {
     let file = base + "/" + name;
     if (name.contains("/") == false) {
       let matches = new List<string> {};
@@ -47,6 +51,9 @@ class LibraryFile {
     }
     if (this.info.pointsToFile(file)) {
       if (this.paths.canonical(file) == file) { return file; }
+    }
+    if (required == false) {
+      if (this.info.isMissing(file)) { return "-"; }
     }
     console.log("missing or invalid library", file);
     return "";

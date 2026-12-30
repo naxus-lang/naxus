@@ -1,0 +1,90 @@
+import { LibrarySymbols } from './library-symbols.nx';
+import { LineEnding } from '@naxus/io/line-ending';
+import { LibraryFile } from './library-file.nx';
+import { NativeInputKind } from './native-input-kind.nx';
+import { NativeUsage } from './native-usage.nx';
+
+// A source package can declare independent implementations in one array.
+// Match complete Mach-O symbol names, never filename or function substrings.
+class LibraryProviders {
+  constructor(private names: LibrarySymbols, private files: LibraryFile, private ending: LineEnding) {}
+
+  choose(root: string, inputs: List<string>, needed: List<string>, usage: NativeUsage): boolean {
+    let count = 0;
+    for (let i = 0; i < inputs.length(); i = i + 1) {
+      if (inputs[i].startsWith("-l") == false) { count = count + 1; }
+    }
+    let all = false;
+    if (count < 2) { all = true; }
+    let exports = new List<string> {};
+    let selected = new List<int> {};
+    let missing = "";
+    for (let i = 0; i < inputs.length(); i = i + 1) {
+      let item = inputs[i];
+      let names = "";
+      if (item.startsWith("-l") == false) {
+        let file = this.files.find(root, item, all);
+        if (file == "") { return false; }
+        if (file == "-") { missing = root + "/" + item; }
+        else {
+          if (all == false) {
+            names = this.names.symbols(file, "-gUj");
+            // Never omit an opaque, unsupported or oversized symbol table.
+            if (names == "") { all = true; }
+          }
+        }
+        inputs[i] = file;
+      }
+      exports.add(names);
+      selected.add(0);
+    }
+    let direct = needed.length();
+    let search = all;
+    if (all == false) {
+      let lf = this.ending.lf();
+      for (let k = 0; k < needed.length(); k = k + 1) {
+        let symbol = lf + "_" + needed[k] + lf;
+        let owner = -1;
+        for (let i = 0; i < inputs.length(); i = i + 1) {
+          if (exports[i].contains(symbol)) {
+            if (owner >= 0) {
+              if (inputs[owner] != inputs[i]) {
+                console.log("ambiguous library symbol", needed[k], inputs[owner], inputs[i]);
+                return false;
+              }
+            }
+            owner = i;
+          }
+        }
+        if (owner < 0) {
+          if (k < direct) {
+            if (missing != "") { console.log("missing or invalid library", missing, "required by", needed[k]); return false; }
+          }
+          search = true;
+        } else {
+          if (selected[owner] == 0) {
+            selected[owner] = 1;
+            if (inputs[owner].endsWith(".a")) {
+              // Static members can require another archive or a system
+              // input. Shared dependencies are already in LC_LOAD_DYLIB.
+              this.names.imports(this.names.symbols(inputs[owner], "-uj"), needed);
+              search = true;
+            }
+          }
+        }
+      }
+    }
+    if (all) { if (missing != "") { console.log("missing or invalid library", missing); return false; } }
+    for (let i = 0; i < inputs.length(); i = i + 1) {
+      let file = inputs[i];
+      if (file.startsWith("-l")) {
+        if (search) { usage.library(NativeInputKind.ExternalLibrary, file.substring(2, file.length())); }
+      } else {
+        let keep = all;
+        if (selected[i] == 1) { keep = true; }
+        if (keep) { usage.library(NativeInputKind.ExternalFile, file); }
+      }
+    }
+    return true;
+  }
+}

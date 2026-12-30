@@ -69,7 +69,20 @@ class NativeSelection {
       if (file != "") {
         if (values[i].typeName == "void") {
           if (requested != "") {
-            if (this.modules.select(file, options, dependencies, selected, usage) == false) { return false; }
+            // ForeignCall emits the declaration, argument descriptor and
+            // checked invocation together. Include the cleanup callback.
+            if (i + 2 >= values.length()) { return false; }
+            let call = values[i + 2].op;
+            if (call.startsWith("c:call:") == false) { return false; }
+            selected.add(file);
+            selected.add(call.substring(7, call.length()));
+            if (i > 0) {
+              let drop = values[i - 1].op;
+              if (drop.startsWith("c:drop:")) {
+                selected.add(file);
+                selected.add(drop.substring(7, drop.length()));
+              }
+            }
           }
           let name = this.manifest.get(options, "/native-library/" + file, "");
           if (name != "") {
@@ -159,12 +172,13 @@ class NativeSelection {
         if (values[i].typeName.startsWith("Map:")) { usage.require(NativeFeature.Maps); }
       }
     }
+    if (selected.length() > 0) { return this.modules.select(selected, options, dependencies, usage); }
     return true;
   }
 
   // Only recorded implementation edges extend this queue. Visit each
   // qualified owner once and include each distinct unit exactly once.
-  objects(usage: NativeUsage, dependencies: List<ResolvedDependency>, edges: List<ResolvedEdge>, paths: List<string>): boolean {
+  objects(usage: NativeUsage, dependencies: List<ResolvedDependency>, edges: List<ResolvedEdge>, paths: List<string>, attached: List<string>): boolean {
     let names = usage.links();
     let units = new List<string> {};
     for (let i = 0; i < names.length(); i = i + 1) {
@@ -184,6 +198,7 @@ class NativeSelection {
         if (path.startsWith("/") == false) { return false; }
         if (path.contains("|")) { return false; }
         if (this.info.isFile(path) == false) { console.log("missing native object", item.name); return false; }
+        if (this.modules.installed(item, attached, usage) == false) { return false; }
         paths.add(path);
         units.add(item.unit);
         if (item.needsList) { usage.require(NativeFeature.Lists); }

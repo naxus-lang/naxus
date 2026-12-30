@@ -13,6 +13,7 @@ RESOLVER = "tools/pm/src/features/resolve/package-resolver.nx"
 WORKFLOW = ".github/workflows/package.yml"
 STORE = "tooling/src/project/package-store.nx"
 PROOF = "tooling/src/project/publication.nx"
+ATTACHMENT = "tooling/src/project/native-attachment.nx"
 BUILD = "compiler/src/cli/package-build.nx"
 DISPATCH = "cli/src/features/dispatch/dispatch.nx"
 LOADER = "compiler/src/source/loader.nx"
@@ -30,6 +31,7 @@ LISTINGS = {
     REMOTE: (("collect", "file"), ("publish", "root")),
     STORE: (("digest", "dir"), ("candidates", "dir")),
     PROOF: (("evidence", "dir"),),
+    ATTACHMENT: (("render", "folder"), ("verify", "core"), ("verify", "dir")),
     METADATA: (("verify", "dir"),),
     "tooling/src/project/package-files.nx": (("copyTree", "source"),),
     "cli/src/features/workspace/package-plan.nx": (("tests", "path"),),
@@ -110,7 +112,7 @@ def routes(files):
             'build.add(sdk + "/bin/naxus-compiler")', 'build.add("package-build")',
             "build.add(stage)", "build.add(args[4])", "build.add(args[6])",
             'if (this.child.command(build, "") != 0) { return 1; }', 'let result = stage + "/result"',
-            "this.verify(result, data, request, proof)", 'if (reason != "")', 'return 1;',
+            'this.verify(result, stage + "/naxus-native", data, request, proof)', 'if (reason != "")', 'return 1;',
             "this.trial.decide(stage, args, data, sdk)", 'if (record == "")',
             'if (args[9] == "--plan") { return 0; }', 'if (args[9] == "--verify")', 'return 0;',
             'if (args[9] != "--approve") { return 1; }', 'this.trial.current(depot, stage, args, data)',
@@ -159,9 +161,27 @@ def routes(files):
     require(MODULE, "write", 'let root = publication', 'let dir = "build"', 'if (publication == "")',
             'let content = checked.digest(i)', 'if (publication == "") { let inventory = path + ".sources"',
             "this.store.compiledRecord(project, path, hash)")
-    require(REGISTRY, "verify", "this.store.verifyPair(dir, api)", "this.store.resolved(", "this.publication.evidence(")
+    require(PROOF, "evidence", 'if (entries.length() != 4) { return ""; }', "this.store.digest(dir, 0)")
+    require(BUILD, "run", 'this.publication.evidence(', 'this.attach(stage, args[5]',
+            'this.files.writeText(stage + "/attachment-proof", this.sha.text(evidence + hash))')
+    require(BUILD, "attach", 'let root = stage + "/project"', 'let dir = stage + "/naxus-native"',
+            "this.darwin.search(stage, input)", "this.links.resolve(root, input)",
+            "this.darwin.visit(root, origin, path, folder, seen, 0)",
+            'this.attachment.render(stage + "/result", dir, data, id)', 'this.files.writeText(dir + "/receipt", receipt)')
+    require(ATTACHMENT, "render", 'let folder = dir + "/" + this.target()', 'this.files.list(folder)',
+            'this.sha.file(folder + "/" + part.name)', "this.sha.text(text)")
+    require(ATTACHMENT, "verify", 'dir == core + "/naxus-native"', 'this.files.list(core).length() != 5',
+            'this.files.list(dir).length() != 2', 'this.files.readText(dir + "/receipt")',
+            'this.render(core, dir, data, origin) != text')
+    require(REGISTRY, "verify", "this.store.verifyPair(dir, api)", "this.store.resolved(", "this.publication.evidence(",
+            'this.attachment.verify(dir, extra, options, origin)', 'this.sha.text(proof + this.sha.file(extra + "/receipt")) != expected')
+    require("tooling/src/project/package-graph.nx", "select", 'this.store.verify(path,',
+            'let extra = path + "/naxus-native"', 'this.attachment.verify(path, extra, data, "")', 'this.edges(name, data, state, false)')
     require(REGISTRY, "deliver", "this.packages.copyTree(result, temp, 0, false)",
-            "this.verify(temp, data, request, proof)", 'if (reason != "")', 'return 1;',
+            "this.verify(temp, extra, data, request, proof)", 'if (reason != "")', 'return 1;',
+            'if (network) { return 1; }', 'let target = temp + "/naxus-native"',
+            "this.packages.copyTree(extra, target, 0, false)", "this.attachment.verify(temp, target, data, origin)",
+            'this.sha.text(proof + this.sha.file(target + "/receipt")) != this.config.get(data, "/attachment-proof", "")',
             'temp + "/naxus-package.json"', "this.files.writeText(file, metadata)", "this.sha.file(file) != this.sha.text(metadata)",
             "this.remote.publish(url, name, version, temp)", 'this.entries.move(temp, dest)')
     require(REMOTE, "publish", 'this.collect(root,', 'this.transfer.upload(dest,',
@@ -257,6 +277,11 @@ def check_publication_paths(root, sources):
         (TRIAL, "this.metadata.accepts(", "skip("),
         (TRIAL, "this.resolver.restorePinned(", "skip("),
         (TRIAL, "if (approval != args[12])", "if (false)"),
+        (BUILD, "this.sha.text(evidence + hash)", "hash"),
+        (PROOF, "entries.length() != 4", "entries.length() < 4"),
+        (REGISTRY, "this.attachment.verify(temp, target, data, origin)", '""'),
+        (ATTACHMENT, 'let folder = dir + "/" + this.target()', 'let folder = core'),
+        (ATTACHMENT, "this.render(core, dir, data, origin) != text", "false"),
         (REGISTRY, "this.trial.decide(", "skip("),
         (REGISTRY, "this.trial.current(", "skip("),
         ("tools/pm/src/package-cli.nx", "this.resolver.resolve(root, checked, true, true, false)", "true"),

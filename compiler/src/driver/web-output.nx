@@ -68,7 +68,7 @@ class WebOutput {
     if (this.outputs.publish(path, stage, name) == digest) { return true; } return false;
   }
 
-  candidate(root: string, dir: string, program: string, mode: string, options: List<string>, bundle: WebBundle): string {
+  candidate(root: string, dir: string, program: string, mode: string, options: List<string>, bundle: WebBundle, linkedStage: string): string {
     let binary = this.sha.file(program);
     if (binary == "") { return ""; }
     let lf = this.ending.lf();
@@ -77,7 +77,7 @@ class WebOutput {
     let table = bundle.routes();
     let record = "web-v1 " + mode + lf + "index.html " + bundle.html() + lf + "native " + binary + lf
       + "main.mjs " + this.sha.text(bundle.js()) + lf + "map " + mapHash + lf + "routes " + this.sha.text(table) + lf + table;
-    return this.assembly.stage(root + "/" + dir, this.config.get(options, "/root", root), program, binary, mode, bundle, bundle.js(), record);
+    return this.assembly.stage(root + "/" + dir, this.config.get(options, "/root", root), program, binary, mode, bundle, bundle.js(), record, linkedStage);
   }
 
   publish(root: string, dir: string, exe: string, mode: string, options: List<string>, bundle: WebBundle, stage: string): boolean {

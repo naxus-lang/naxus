@@ -73,13 +73,29 @@ class WebAssembly {
   // Build a complete candidate, anchored to this request's checked graph
   // and the program from this link (or a validated Native cache hit).
   stage(dir: string, packageRoot: string, program: string, binary: string, mode: string,
-        bundle: WebBundle, script: string, record: string): string {
+        bundle: WebBundle, script: string, record: string, linkedStage: string): string {
     let stage = this.temporary.create(dir, ".naxus-stage-");
     if (stage == "") { return ""; }
     if (this.entries.createTree(stage, "public") == false) { return ""; }
     if (this.meta.link(program, stage + "/native") != 0) { return ""; }
     if (this.meta.executable(stage + "/native") == 0) { return ""; }
     if (this.verified.exact(stage + "/native", 0) != binary) { return ""; }
+    // Only the verified candidate supplies private native libraries. Never
+    // import siblings from a prior build or expose libraries in public/.
+    if (linkedStage != "") {
+      let source = linkedStage + "/naxus-libs";
+      if (this.info.isDirectory(source)) {
+        let libs = new List<string> {};
+        if (this.inventory.inspect(source, "libraries-" + mode, libs) == false) { return ""; }
+        if (this.entries.createTree(stage, "naxus-libs") == false) { return ""; }
+        for (let i = 0; i < libs.length(); i = i + 2) {
+          let name = libs[i];
+          if (name.endsWith(".dylib")) {
+            if (this.copy(source + name, stage + "/naxus-libs" + name, libs[i + 1]) == false) { return ""; }
+          }
+        }
+      }
+    }
     if (this.host(packageRoot, stage, bundle) == false) { return ""; }
     if (this.write(stage + "/public/main.mjs", script) == false) { return ""; }
     for (let j = 0; j < bundle.screenSize(); j = j + 2) {

@@ -1,0 +1,102 @@
+import { Files } from '@naxus/io/files';
+import { FileInfo } from '@naxus/io/file-info';
+import { FileEntries } from '@naxus/io/file-entries';
+import { Sha256 } from '@naxus/io/sha256';
+import { Path } from '@naxus/path/path';
+import { PackageFiles } from 'tooling';
+import { NativePlan } from '../native/linker/native-plan.nx';
+import { NativeInputKind } from '../native/linker/native-input-kind.nx';
+import { DarwinLibraries } from '../native/linker/darwin-libraries.nx';
+import { WebInventory } from './web-inventory.nx';
+
+// Prepare a separate, versioned set. Archives remain link-only, and
+// runtime-only dependencies never become additional linker arguments.
+class AttachedRuntime {
+  constructor(private files: Files, private info: FileInfo, private entries: FileEntries,
+              private paths: Path, private sha: Sha256, private packages: PackageFiles, private inventory: WebInventory,
+              private darwin: DarwinLibraries) {}
+
+  // A private object's unused public methods have been removed by ld.
+  // Copy only actual load commands and the closure in each owner's tree.
+  collect(folder: string, name: string, sources: List<string>, names: List<string>, visited: List<string>): boolean {
+    if (name.contains("/")) { return false; }
+    if (name.endsWith(".dylib") == false) { return false; }
+    let src = folder + "/" + name;
+    for (let i = 0; i < visited.length(); i = i + 1) { if (visited[i] == src) { return true; } }
+    if (this.info.isFile(src) == false) { return false; }
+    visited.add(src);
+    let equal = false;
+    for (let j = 0; j < names.length(); j = j + 1) {
+      if (names[j] == name) {
+        if (this.sha.file(src) != this.sha.file(sources[j])) {
+          console.log("conflicting library contents", name, sources[j], src);
+          return false;
+        }
+        equal = true;
+      }
+    }
+    if (equal == false) { sources.add(src); names.add(name); }
+    let imports = new List<string> {};
+    if (this.darwin.references(src, "@loader_path/naxus-libs/" + name, imports) == false) { return false; }
+    for (let k = 0; k < imports.length(); k = k + 1) {
+      let input = imports[k];
+      if (input.startsWith("@loader_path/") == false) { return false; }
+      if (this.collect(folder, input.substring(13, input.length()), sources, names, visited) == false) { return false; }
+    }
+    return true;
+  }
+
+  stage(plan: NativePlan, stage: string, mode: string): boolean {
+    let sources = new List<string> {};
+    let names = new List<string> {};
+    let visited = new List<string> {};
+    let direct = new List<string> {};
+    let loaded = false;
+    for (let i = 0; i < plan.count(); i = i + 1) {
+      let item = plan.item(i);
+      if (item.kind == NativeInputKind.AttachedLibrary) {
+        if (item.value.endsWith(".dylib")) {
+          if (loaded == false) {
+            if (this.darwin.references(stage + "/naxus", "", direct) == false) { return false; }
+            loaded = true;
+          }
+          let name = this.darwin.leaf(item.value);
+          for (let j = 0; j < direct.length(); j = j + 1) {
+            if (direct[j] == "@loader_path/naxus-libs/" + name) {
+              if (this.collect(this.paths.parent(item.value), name, sources, names, visited) == false) { return false; }
+            }
+          }
+        }
+      }
+    }
+    if (sources.length() == 0) { return true; }
+    let dest = stage + "/naxus-libs";
+    if (this.entries.createTree(stage, "naxus-libs") == false) { return false; }
+    for (let i = 0; i < sources.length(); i = i + 1) {
+      let copy = dest + "/" + names[i];
+      if (this.info.isMissing(copy) == false) { return false; }
+      this.packages.copyFile(sources[i], copy);
+      if (this.sha.file(copy) != this.sha.file(sources[i])) { return false; }
+    }
+    let list = new List<string> {};
+    if (this.inventory.scan(dest, "", 0, list) == false) { return false; }
+    this.files.writeText(dest + "/.version", this.inventory.version("libraries-" + mode, list));
+    return true;
+  }
+
+  publish(stage: string, dir: string, mode: string): boolean {
+    let dest = dir + "/naxus-libs";
+    let source = stage + "/naxus-libs";
+    let tag = "libraries-" + mode;
+    if (stage == "") { return this.inventory.clean(dest, tag); }
+    if (this.info.isMissing(source)) { return this.inventory.clean(dest, tag); }
+    let old = new List<string> {};
+    if (this.inventory.inspect(dest, tag, old) == false) { console.log("unmanaged output", dest); return false; }
+    if (this.inventory.check(source, tag) == false) { return false; }
+    if (old.length() == 0) { return this.entries.move(source, dest) == 0; }
+    if (this.sha.file(dest + "/.version") == this.sha.file(source + "/.version")) { return true; }
+    if (this.entries.exchange(source, dest) != 0) { return false; }
+    if (this.inventory.retire(source, old) == false) { console.log("retained modified files", source); }
+    return true;
+  }
+}

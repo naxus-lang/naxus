@@ -1,6 +1,10 @@
+import { Path } from '@naxus/path/path';
+import { Sha256 } from '@naxus/io/sha256';
 import { FileInfo } from '@naxus/io/file-info';
 import { Installation } from '@naxus/process/installation';
-import { Manifest, PackageFiles, PackageStore, Publication } from 'tooling';
+import { Manifest, PackageFiles, PackageStore, Publication, NativeAttachment } from 'tooling';
+import { LibraryFile } from '../native/linker/library-file.nx';
+import { DarwinLibraries } from '../native/linker/darwin-libraries.nx';
 import { Files } from '@naxus/io/files';
 import { AnalysisInput } from '../driver/analysis-input.nx';
 import { CompilerDriver } from '../driver/compiler-driver.nx';
@@ -10,7 +14,8 @@ import { CompilerDriver } from '../driver/compiler-driver.nx';
 class PackageBuild {
   constructor(private input: AnalysisInput, private driver: CompilerDriver, private config: Manifest,
               private info: FileInfo, private location: Installation, private files: Files, private packages: PackageFiles,
-              private store: PackageStore, private publication: Publication) {}
+              private store: PackageStore, private publication: Publication, private attachment: NativeAttachment,
+              private links: LibraryFile, private darwin: DarwinLibraries, private sha: Sha256, private paths: Path) {}
 
   build(stage: string, root: string, options: List<string>): string {
     if (this.config.get(options, "/type", "") == "") {
@@ -36,10 +41,46 @@ class PackageBuild {
     return this.config.get(options, "/generated-package", "");
   }
 
+  attach(stage: string, origin: string, id: string, data: List<string>): string {
+    let inputs = new List<string> {};
+    if (this.attachment.inputs(data, inputs) == false) { console.log("expected package-local native libraries"); return ""; }
+    if (inputs.length() == 0) { return ""; }
+    let root = stage + "/project";
+    let dir = stage + "/naxus-native";
+    if (this.info.isMissing(dir) == false) { return ""; }
+    this.files.createDirectory(dir);
+    let folder = dir + "/" + this.attachment.target();
+    this.files.createDirectory(folder);
+    let seen = new List<string> {};
+    for (let i = 0; i < inputs.length(); i = i + 1) {
+      let input = inputs[i];
+      if (input.startsWith("-l")) {
+        let chosen = this.darwin.search(stage, input);
+        if (chosen == "") { console.log("missing or unsupported native library", input); return ""; }
+        if (chosen != input) {
+          if (this.darwin.visit(this.paths.parent(chosen), "", chosen, folder, seen, 0) == false) { return ""; }
+        }
+      } else {
+        let path = this.links.resolve(root, input);
+        if (path == "") { return ""; }
+        if (this.darwin.visit(root, origin, path, folder, seen, 0) == false) { return ""; }
+      }
+    }
+    let receipt = this.attachment.render(stage + "/result", dir, data, id);
+    if (receipt == "") { return ""; }
+    this.files.writeText(dir + "/receipt", receipt);
+    return this.sha.text(receipt);
+  }
+
   run(args: List<string>): int {
     if (args.length() != 4) {
-      if (args.length() != 5) { return 2; }
-      if (args[4] != "public") { return 2; }
+      if (args.length() == 6) {
+        if (args[4] != "local") { return 2; }
+        if (args[5].startsWith("/") == false) { return 2; }
+      } else {
+        if (args.length() != 5) { return 2; }
+        if (args[4] != "public") { return 2; }
+      }
     }
     let stage = args[1];
     let root = stage + "/project";
@@ -76,6 +117,15 @@ class PackageBuild {
     if (reason != "") { console.log(this.store.mismatch(name, reason)); return 1; }
     let evidence = this.publication.evidence(request, dir, name, kind);
     if (evidence == "") { return 1; }
+    // Keep the native result directory at four entries. The child binds a
+    // separately checked receipt to the same one-shot compiler request.
+    if (args.length() == 6) {
+      if (kind != "native") { return 1; }
+      let hash = this.attach(stage, args[5], args[2] + " " + args[3], options);
+      if (hash == "") { return 1; }
+      if (this.publication.request(stage, args[2], args[3], options) != request) { return 1; }
+      this.files.writeText(stage + "/attachment-proof", this.sha.text(evidence + hash));
+    }
     this.files.writeText(stage + "/proof", evidence);
     return 0;
   }

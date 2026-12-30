@@ -1,0 +1,123 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { Files } from '@naxus/io/files';
+import { LineEnding } from '@naxus/io/line-ending';
+import { Path } from '@naxus/path/path';
+import { NativeRequirements } from './native-requirements.nx';
+import { Manifest } from './manifest.nx';
+
+// A local native release keeps its four compiler outputs intact. One sibling
+// tree holds the link and runtime inputs for the current SDK target.
+class NativeAttachment {
+  constructor(private files: Files, private info: FileInfo, private paths: Path, private sha: Sha256,
+              private config: Manifest, private native: NativeRequirements, private ending: LineEnding) {}
+
+  target(): string { return "arm64-apple-macos"; }
+
+  leaf(file: string): string {
+    if (file.contains("/") == false) { return file; }
+    let base = this.paths.parent(file);
+    return file.substring(base.length() + 1, file.length());
+  }
+
+  inputs(options: List<string>, links: List<string>): boolean {
+    if (this.config.libraries(options, "", "macos", links) == false) { return false; }
+    for (let i = 0; i < links.length(); i = i + 1) {
+      if (links[i].startsWith("-l") == false) {
+        let name = this.leaf(links[i]);
+        if (name.endsWith(".a") == false) {
+          if (name.endsWith(".dylib") == false) { return false; }
+        }
+      }
+    }
+    return true;
+  }
+
+  // A normal linker search was already resolved by the publishing
+  // compiler. Use its concrete file, or the system stub on the host.
+  selected(folder: string, request: string): string {
+    if (request.startsWith("-l") == false) { return this.leaf(request); }
+    let prefix = "lib" + request.substring(2, request.length());
+    if (this.info.isFile(folder + "/" + prefix + ".a")) {
+      if (this.info.isFile(folder + "/" + prefix + ".dylib")) { return ""; }
+      return prefix + ".a";
+    }
+    if (this.info.isFile(folder + "/" + prefix + ".dylib")) { return prefix + ".dylib"; }
+    return request;
+  }
+
+  // The first line identifies the checkout and run. Never record an
+  // absolute checkout, compiler staging name or installation directory.
+  render(core: string, dir: string, options: List<string>, origin: string): string {
+    let lf = this.ending.lf();
+    let name = this.config.get(options, "/name", "");
+    let version = this.config.get(options, "/version", "");
+    let api = core + "/" + name + ".nxi";
+    if (origin == "") { return ""; }
+    if (origin.contains(lf)) { return ""; }
+    let text = origin + lf + "naxus-private-v1 " + name + " " + version + lf + this.native.header() + lf;
+    let keys = new List<string> {};
+    keys.add(core + "/naxus.toml");
+    keys.add(api);
+    keys.add(api + ".inputs");
+    keys.add(api + ".o");
+    for (let i = 0; i < keys.length(); i = i + 1) {
+      let hash = this.sha.file(keys[i]);
+      if (hash == "") { return ""; }
+      text = text + "core " + hash + " " + this.leaf(keys[i]) + lf;
+    }
+    let folder = dir + "/" + this.target();
+    if (this.info.isDirectory(folder) == false) { return ""; }
+    let links = new List<string> {};
+    if (this.inputs(options, links) == false) { return ""; }
+    if (links.length() == 0) { return ""; }
+    for (let i = 0; i < links.length(); i = i + 1) {
+      let item = this.selected(folder, links[i]);
+      if (item == "") { return ""; }
+      if (item.startsWith("-l")) {
+        text = text + "link system " + item + lf;
+      } else {
+        if (this.info.isFile(folder + "/" + item) == false) { return ""; }
+        let mode = "static";
+        if (item.endsWith(".dylib")) { mode = "shared"; }
+        text = text + "link " + mode + " " + item + lf;
+      }
+    }
+    let entries = this.files.list(folder);
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let part = entries[i];
+      if (part.isSymlink) { return ""; }
+      if (part.isFile == false) { return ""; }
+      if (this.config.libraryInput(part.name) == false) { return ""; }
+      let kind = "runtime";
+      if (part.name.endsWith(".a")) { kind = "archive"; }
+      else { if (part.name.endsWith(".dylib") == false) { return ""; } }
+      let hash = this.sha.file(folder + "/" + part.name);
+      if (hash == "") { return ""; }
+      text = text + kind + " " + hash + " " + part.name + lf;
+    }
+    return text + "record " + this.sha.text(text) + lf;
+  }
+
+  verify(core: string, dir: string, data: List<string>, expected: string): string {
+    if (this.info.isDirectory(dir) == false) { return "missing native attachment"; }
+    if (dir == core + "/naxus-native") {
+      if (this.files.list(core).length() != 5) { return "unexpected files beside native attachment"; }
+    }
+    if (this.files.list(dir).length() != 2) { return "unexpected native attachment contents"; }
+    if (this.info.isFile(dir + "/receipt") == false) { return "missing native attachment receipt"; }
+    let text = this.files.readText(dir + "/receipt");
+    let end = text.indexOf(this.ending.lf());
+    if (end < 1) { return "invalid native attachment receipt"; }
+    let origin = text.substring(0, end);
+    let split = origin.indexOf(" ");
+    if (split != 40) { if (split != 64) { return "invalid native attachment commit"; } }
+    if (this.config.validName(origin.substring(split + 1, origin.length())) == false) { return "invalid native attachment run"; }
+    for (let i = 0; i < split; i = i + 1) {
+      if ("0123456789abcdef".contains(origin.substring(i, i + 1)) == false) { return "invalid native attachment commit"; }
+    }
+    if (expected != "") { if (origin != expected) { return "wrong native attachment origin"; } }
+    if (this.render(core, dir, data, origin) != text) { return "native attachment mismatch"; }
+    return "";
+  }
+}

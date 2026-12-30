@@ -7,7 +7,7 @@ class DesktopHost {
   constructor(private window: DesktopWindow) {}
 
   open(): double {
-    return this.open(new WindowOptions {});
+    return this.open(new WindowOptions { title: null });
   }
 
   // Missing bounds are represented by zero only at the adapter boundary.

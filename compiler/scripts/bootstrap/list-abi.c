@@ -186,6 +186,10 @@ static void relocate(void) {
             }
             Rows before = header(p);
             assert(naxus_list_ptr_reserve(p, count, width, align) == 1);
+            // Even a smaller request must agree with the established layout.
+            assert(naxus_list_ptr_reserve(p, 0, 0, 0) == -1);
+            assert(naxus_list_ptr_reserve(p, 0, width * 2, align) == -1);
+            assert(naxus_list_ptr_reserve(p, count, width, align * 2) == -1);
             assert(naxus_list_ptr_reserve(p, count + 1, width, align * 2) == -1);
             if (width > 1) assert(naxus_list_ptr_reserve(p, SIZE_MAX / width + 1, width, align) == -1);
             assert(header(p).data == before.data && header(p).capacity == count);
@@ -224,10 +228,19 @@ static void boxed(void) {
     assert(naxus_list_ptr_get(p, 0) == first);
     assert(naxus_list_boxed_reserve(p, SIZE_MAX) == -1);
     assert(naxus_list_boxed_reserve(p, 37) == 1);
+    void *table = header(p).items;
+    assert(naxus_list_boxed_reserve(p, 37) == 1);
     assert(naxus_list_ptr_reserve(p, 37, 8, 3) == -1);
+    assert(naxus_list_ptr_reserve(p, 37, 8, 0) == -1);
+    assert(naxus_list_ptr_reserve(p, 37, 128, 128) == -1);
+    assert(naxus_list_ptr_reserve(p, 0, 4, 4) == 1);
+    assert(naxus_list_ptr_reserve(p, SIZE_MAX / sizeof(void *) + 1, 4, 4) == -1);
+    assert(header(p).items == table && !header(p).data && header(p).length == 19);
+    assert(naxus_list_ptr_get(p, 0) == first);
     assert(!header(p).stride && header(p).capacity == 37);
     assert(naxus_list_ptr_reserve(p, 40, 4, 4) == 1);
     assert(!header(p).stride && header(p).capacity == 40);
+    assert(header(p).length == 19 && naxus_list_ptr_get(p, 0) == first);
     int extra = 20;
     assert(naxus_list_value_push(p, &extra, 4, 4));
     void *copy = naxus_list_ptr_clone(p, duplicate);
@@ -531,6 +544,49 @@ static void check_entry(void *list, Wide index, const char *data, size_t size) {
     assert(view.size == size && !memcmp(view.data, data, size));
     assert(view.data == naxus_list_string_get_cstr(list, index));
     assert(view.data[size] == 0);
+}
+
+// Use exact-size storage so sanitizers catch reads beyond a string view.
+// Change its contents and representation without changing its length.
+static void edit_strings(int use_region) {
+    const size_t widths[] = {1, 7, 8, 9, 15, 16, 17, 255, 4096};
+    for (size_t k = 0; k < sizeof(widths) / sizeof(widths[0]); ++k) {
+        size_t n = widths[k];
+        Arena arena = {0};
+        NxRegion region = {.context = &arena, .allocate = allocate};
+        void *p = naxus_list_string_in(use_region ? &region : NULL, 1, 0, 0);
+        char *data = malloc(n);
+        assert(p && data);
+        memset(data, 'a', n);
+        Text input = {data, n};
+        assert(naxus_list_string_push(p, &input));
+        data[n - 1] = 'b';
+        assert(!naxus_list_string_set(p, 0, &input));
+        check_entry(p, 0, data, n);
+        // Exercise each position in a short word and both ends of long values.
+        for (size_t i = 0; i < n; ++i) {
+            if (n > 17 && i != 0 && i != n / 2 && i != n - 1) continue;
+            char previous = data[i];
+            data[i] = 0;
+            assert(!naxus_list_string_remove(p, &input));
+            assert(!naxus_list_string_set(p, 0, &input));
+            check_entry(p, 0, data, n);
+            data[i] = previous;
+            assert(!naxus_list_string_remove(p, &input));
+            assert(!naxus_list_string_set(p, 0, &input));
+            check_entry(p, 0, data, n);
+        }
+        Text view;
+        assert(naxus_list_string_get(p, 0, &view));
+        Text suffix = {view.data + 1, n - 1};
+        assert(!naxus_list_string_set(p, 0, &suffix));
+        check_entry(p, 0, data + 1, n - 1);
+        assert(naxus_list_string_remove(p, &(Text){data + 1, n - 1}));
+        assert(!naxus_list_string_len(p));
+        naxus_list_string_free(p);
+        free(data);
+        for (size_t i = 0; i < arena.used; ++i) free(arena.blocks[i]);
+    }
 }
 
 static void byte_strings(int use_region) {
@@ -889,6 +945,8 @@ int main(int argc, char **argv) {
         clone_live_prefixes();
         byte_strings(0);
         byte_strings(1);
+        edit_strings(0);
+        edit_strings(1);
         relocate();
         return 0;
     }

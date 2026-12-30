@@ -529,11 +529,16 @@ class ListStorage {
   }
 
   stringView(p: u64, index: u64, dest: u64): int {
-    if (index >= this.length(p)) { return 0; }
+    if (p == u64(0)) { return 0; }
+    let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
+    if (index >= n) { return 0; }
     let data = nx_load_word_at(nx_load_word(p), index * u64(8));
-    let size = this.textLength(data);
     nx_store_word(dest, data);
-    nx_store_word_at(dest, u64(8), size);
+    if (this.textPrefix(data) != u64(0)) {
+      nx_store_word_at(dest, u64(8), nx_load_word(data - this.textPrefix(data)));
+      return 1;
+    }
+    nx_store_word_at(dest, u64(8), nx_cstring_length(data));
     return 1;
   }
 

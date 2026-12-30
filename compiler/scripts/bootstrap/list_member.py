@@ -213,6 +213,10 @@ def list_lowering(public):
     # Give inline header helpers the same treatment as raw-memory.c.
     for name in ("nx_zero", "nx_storage", "nx_valid_alignment", "nx_release"):
         args.append("-force-attribute=" + name + ":alwaysinline")
+    # Keep a single copy operation for both terminated and counted views.
+    args.append("-force-attribute=ListStorage.copyView$.u64.u64:noinline")
+    args[0] += (",cgscc(argpromotion),ipsccp,deadargelim,"
+                "function(instcombine,tailcallelim,simplifycfg),globaldce,verify")
     return args
 
 

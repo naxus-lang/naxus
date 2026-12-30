@@ -1,4 +1,4 @@
-// Exercise the private compiler host independently of the generated IR.
+// Exercise the standard batch API independently of the generated IR.
 #include <assert.h>
 #include <errno.h>
 #include <pthread.h>
@@ -17,39 +17,41 @@ static int start(pthread_t *tid, const pthread_attr_t *attr, void *(*work)(void 
 static void *allocate(size_t size) { return fail_alloc ? NULL : malloc(size); }
 #define pthread_create start
 #define malloc allocate
-#include "../../runtime/naxus_text_batch.h"
+#include "../../runtime/naxus_batch.c"
 #undef malloc
 #undef pthread_create
 
-static const NaxusString empty = {"", 0}, comma = {", ", 2}, space = {" ", 1};
+static const NaxusString comma = {", ", 2}, space = {" ", 1};
 
 static void verify(int workers, int count) {
+    const NaxusString *empty = nx_sys_batch_next();
+    assert(empty && !empty->len);
     started = 0;
-    assert(!text_command("open", &comma, &space, 0));
+    assert(!nx_sys_batch_open(&comma, &space));
     for (int i = 0; i < count; ++i) {
         char data[] = {(char)i, 0, 'X'};
         NaxusString part = {data, sizeof data};
-        assert(!text_command("group", &empty, &empty, 0));
-        assert(!text_command("put", &part, &space, 0));
-        assert(!text_command("put", &part, &part, 1));
+        assert(!nx_sys_batch_group());
+        assert(!nx_sys_batch_put(&part, &space, 0));
+        assert(!nx_sys_batch_put(&part, &part, 1));
         memset(data, 0, sizeof data);
     }
-    assert(text_next(&empty) == &empty);
-    assert(text_command("run", &empty, &empty, 0));
-    assert(text_command("run", &empty, &empty, 65));
-    assert(!text_command("run", &empty, &empty, workers));
+    assert(nx_sys_batch_next() == empty);
+    assert(nx_sys_batch_render(0));
+    assert(nx_sys_batch_render(65));
+    assert(!nx_sys_batch_render(workers));
     int limit = count < workers ? count : workers;
     assert(started == (fail_thread || !count ? 0 : limit - 1));
-    assert(text_command("group", &empty, &empty, 0));
+    assert(nx_sys_batch_group());
     for (int i = 0; i < count; ++i) {
-        const NaxusString *got = text_next(&empty);
+        const NaxusString *got = nx_sys_batch_next();
         char k = (char)i;
         char expected[] = {k, 0, 'X', ' ', k, 0, 'X', ',', ' ', k, 0, 'X', ' '};
         assert(got->len == sizeof expected && !memcmp(got->data, expected, sizeof expected));
     }
-    assert(text_next(&empty) == &empty);
-    assert(!text_command("reset", &empty, &empty, 0));
-    assert(text_next(&empty) == &empty);
+    assert(nx_sys_batch_next() == empty);
+    assert(!nx_sys_batch_clear());
+    assert(nx_sys_batch_next() == empty);
 }
 
 int main(void) {
@@ -61,12 +63,14 @@ int main(void) {
     fail_thread = 1;
     verify(4, 513);
     fail_thread = 0;
-    assert(!text_command("open", &comma, &space, 0));
-    assert(!text_command("group", &empty, &empty, 0));
+    assert(!nx_sys_batch_open(&comma, &space));
+    assert(!nx_sys_batch_group());
+    const NaxusString *empty = nx_sys_batch_next();
+    assert(empty && !empty->len);
     fail_alloc = 1;
-    assert(text_command("run", &empty, &empty, 1));
-    assert(text_next(&empty) == &empty);
-    assert(text_command("open", &comma, &space, 0));
+    assert(nx_sys_batch_render(1));
+    assert(nx_sys_batch_next() == empty);
+    assert(nx_sys_batch_open(&comma, &space));
     fail_alloc = 0;
     verify(2, 32);
     return 0;

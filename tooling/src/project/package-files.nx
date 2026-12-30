@@ -1,8 +1,8 @@
+import { FileEntries } from '@naxus/io/file-entries';
 import { Files } from '@naxus/io/files';
-import { Host } from '../native/host.nx';
 
 class PackageFiles {
-  constructor(private files: Files, private host: Host) {}
+  constructor(private files: Files, private entries: FileEntries) {}
 
   copyFile(source: string, target: string): void {
     let reader = this.files.openRead(source);
@@ -37,7 +37,7 @@ class PackageFiles {
         if (item.name.endsWith(".nxi.o")) { protect = true; }
         if (installed == false) { protect = false; }
         if (protect) {
-          if (this.host.perform("remove-write", toPath, "", 0) != 0) { return false; }
+          if (this.entries.removeWrite(toPath) != 0) { return false; }
         }
       }
     }

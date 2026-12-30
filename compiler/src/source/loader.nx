@@ -1,3 +1,4 @@
+import { Sha256 } from '@naxus/io/sha256';
 import { NativeInterface } from './native-interface.nx';
 import { ApplicationCalls } from './application-calls.nx';
 import { Availability } from './availability.nx';
@@ -19,7 +20,7 @@ import { Declaration } from './declaration.nx';
 import { SourceGraph } from './source-graph.nx';
 
 class Loader {
-  constructor(private interfaces: NativeInterface, private calls: ApplicationCalls, private availability: Availability, private modules: PublicModules, private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser, private shared: PackageSyntax) {}
+  constructor(private sha: Sha256, private interfaces: NativeInterface, private calls: ApplicationCalls, private availability: Availability, private modules: PublicModules, private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser, private shared: PackageSyntax) {}
 
   declareType(graph: SourceGraph, id: int, source: string, token: Token, options: List<string>): boolean {
     let name = source.substring(token.start, token.end);
@@ -190,11 +191,11 @@ class Loader {
       if (image.hasShared()) {
         if (path.startsWith(packages + "/@naxus/")) {
           let relative = path.substring(packages.length() + 1, path.length());
-          restored = image.restore(image.identity(relative, source), source.length(), savedTokens, savedNodes);
+          restored = image.restore(this.sha.text(this.sha.text(relative) + source), source.length(), savedTokens, savedNodes);
         }
       }
       if (restored == false) {
-        identity = image.identity(path, source);
+        identity = this.sha.text(this.sha.text(path) + source);
         if (savedTokens.length() == 0) { restored = image.restore(identity, source.length(), savedTokens, savedNodes); }
       }
       if (restored) {

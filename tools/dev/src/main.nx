@@ -1,3 +1,6 @@
+import { MonotonicClock } from '@naxus/process/monotonic-clock';
+import { FileInfo } from '@naxus/io/file-info';
+import { Installation } from '@naxus/process/installation';
 import { HotText } from './hot-text.nx';
 import { Files } from '@naxus/io/files';
 import { LiteralSite } from './literal-site.nx';
@@ -8,7 +11,6 @@ import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Errors } from 'tooling';
 import { Manifest } from 'tooling';
 import { Numbers } from 'tooling';
-import { Host } from 'tooling';
 import { Rebuild } from './rebuild.nx';
 import { Snapshot } from './snapshot.nx';
 import { Watch } from './watch.nx';
@@ -16,8 +18,8 @@ import { Loopback } from './loopback.nx';
 import { Routes } from './routes.nx';
 
 class App {
-  constructor(private process: Process, private errors: Errors, private config: Manifest, private numbers: Numbers,
-    private host: Host, private rebuild: Rebuild, private watch: Watch, private http: Loopback, private routes: Routes,
+  constructor(private timer: MonotonicClock, private process: Process, private errors: Errors, private config: Manifest, private numbers: Numbers,
+    private info: FileInfo, private location: Installation, private rebuild: Rebuild, private watch: Watch, private http: Loopback, private routes: Routes,
     private files: Files, private updates: HotUpdates) {}
 
   update(page: Snapshot, inputs: List<string>, active: List<int>, before: string, failed: boolean, hot: HotState): int {
@@ -48,8 +50,8 @@ class App {
     let epoch = "";
     let client = "";
     if (enabled) {
-      epoch = this.host.info("clock", "");
-      client = this.files.readText(this.host.info("sdk", "") + "/lib/naxus-hmr.js");
+      epoch = this.numbers.wideDecimal(this.timer.now());
+      client = this.files.readText(this.location.root("NAXUS_SDK") + "/lib/naxus-hmr.js");
       if (client == "") { console.log("missing development client"); return 1; }
     }
     let hot = new HotState { session: epoch, client: client, shape: "", texts: new List<HotText> {},
@@ -60,11 +62,10 @@ class App {
     let failed = true;
     let prior = "";
     let pending = this.watch.fingerprint(inputs, active, failed);
-    let clock = "";
+    let clock: i64 = 0;
     for (; true; ) {
       // Poll at most once per 50 ms even under continuous HTTP traffic.
-      let elapsed = this.config.number(this.host.info("clock", clock), 1000000000);
-      if (elapsed < 0) { elapsed = 1000000000; }
+      let elapsed = this.timer.now() - clock;
       if (elapsed >= 50000000) {
         let now = this.watch.fingerprint(inputs, active, failed);
         // Two matching snapshots coalesce saves. A build invalidated by a
@@ -79,7 +80,7 @@ class App {
           }
         }
         pending = now;
-        clock = this.host.info("clock", "");
+        clock = this.timer.now();
       }
       let ready = this.http.receive(75);
       if (ready < 0) { return 0; }
@@ -98,7 +99,7 @@ class App {
       port = this.config.number(args[2], 65535);
       if (port < 0) { return 2.0; }
     }
-    if (this.host.exists("naxus.toml") == false) { console.log("expected naxus.toml in the application directory"); return 1.0; }
+    if (this.info.pointsToFile("naxus.toml") == false) { console.log("expected naxus.toml in the application directory"); return 1.0; }
     let actual = this.http.listen(port);
     if (actual <= 0) { console.log("cannot listen on loopback"); return 1.0; }
     let text = this.numbers.decimal(actual);

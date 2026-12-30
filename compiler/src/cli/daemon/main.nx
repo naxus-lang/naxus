@@ -1,43 +1,73 @@
 import { QueryCache } from '../../driver/query-cache.nx';
 import { Process } from '@naxus/process/process';
-import { UseInterceptor } from '@naxus/di/use-interceptor';
-import { Errors } from 'tooling';
-import { Host } from 'tooling';
-import { ProjectCli } from '../project-cli.nx';
+import { RequestHandler } from './request-handler.nx';
+import { StandardStreams } from '@naxus/io/standard-streams';
+import { Numbers } from 'tooling';
+import { Frame } from './frame.nx';
 import { SyntaxCache } from '../../source/syntax-cache.nx';
 import { Token } from '../../syntax/lexer/token.nx';
 import { Node } from '../../syntax/ast/node.nx';
 
 class App {
-  constructor(private process: Process, private errors: Errors, private host: Host, private project: ProjectCli) {}
+  constructor(private process: Process, private streams: StandardStreams,
+              private numbers: Numbers, private requests: RequestHandler) {}
 
-  request(syntax: SyntaxCache, queries: QueryCache): int {
-    let args = this.process.args();
-    return this.project.request(args, syntax, queries);
+  read(frame: Frame, args: List<string>): int {
+    let header = this.streams.input(10, 126);
+    if (this.streams.status() == 0) { return 0; }
+    if (this.streams.status() != 1) { return -1; }
+    let count = frame.begin(header);
+    if (count <= 0) { return -1; }
+    let remaining = 1048576;
+    for (let i = 0; i < count; i = i + 1) {
+      let arg = this.streams.input(0, remaining - 1);
+      if (this.streams.status() != 1) { return -1; }
+      remaining = remaining - this.streams.size() - 1;
+      args.add(arg);
+    }
+    if (frame.allowed(args[0]) == false) { return -1; }
+    return 1;
   }
 
-  generation(limit: int): int {
+  reply(frame: Frame, status: int, hits: int, misses: int): boolean {
+    let message = this.streams.ascii(0) + frame.prefix() + this.numbers.decimal(status) + " " +
+                  this.numbers.decimal(hits) + " " + this.numbers.decimal(misses) + this.streams.ascii(10);
+    if (this.streams.write(message, 1) != 0) { return false; }
+    return this.streams.flush(1) == 0;
+  }
+
+  generation(limit: int, frame: Frame): int {
     let queries = new QueryCache { key: "", limits: new List<int> {}, count: 0 };
     let syntax = new SyntaxCache {
       keys: new List<string> {}, index: new List<int> {}, offsets: new List<int> {}, tokens: new List<Token> {}, nodes: new List<Node> {},
       limit: limit, used: 0, hits: 0, misses: 0
     };
     for (let i = 0; i < 256; i = i + 1) {
-      if (this.host.perform("next", "", "", 0) != 0) { return 0; }
+      let args = new List<string> {};
+      let read = this.read(frame, args);
+      if (read == 0) { return 0; }
+      if (read < 0) { return 2; }
       syntax.resetCounts();
-      let status = this.request(syntax, queries);
-      this.host.perform("hits", "", "", syntax.reused());
-      this.host.perform("misses", "", "", syntax.parsed());
-      this.host.perform("reply", "", "", status);
-      if (syntax.full()) { return 1; }
+      let status = this.requests.handle(args, syntax, queries);
+      if (this.reply(frame, status, syntax.reused(), syntax.parsed()) == false) { return 1; }
+      // A request error must discard all partially populated state.
+      if (status != 0) { return 3; }
+      if (syntax.full()) { return 3; }
     }
-    return 1;
+    return 3;
   }
 
-  @UseInterceptor(Errors)
   run() {
-    let limit = this.host.perform("budget", "", "", 0);
-    for (; this.generation(limit) != 0; ) {}
-    return 0.0;
+    let flags = this.process.args();
+    let limit = 0;
+    let cli = 0;
+    for (let i = 0; i < flags.length(); i = i + 1) {
+      if (flags[i] == "--reuse") { limit = 33554432; }
+      else { if (flags[i] == "--cli") { cli = 1; } else { return 2.0; } }
+    }
+    let frame = new Frame { sequence: "0", revision: "0", cli: cli };
+    let status = 3;
+    for (; status == 3; ) { status = this.generation(limit, frame); }
+    return double(status);
   }
 }

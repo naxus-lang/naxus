@@ -10,7 +10,7 @@ Naxus は TypeScript に近い構文でネイティブアプリを開発する�
 
 [メンバー一覧](naxus.workspace.toml) に従い、[cli](cli/src/main.nx)、[compiler](compiler/src/main.nx)、[pm](tools/pm/src/main.nx)、[開発サーバー](tools/dev/src/main.nx)、[デバッガー](tools/debug) を個別にビルドします。ツール間で共有する設定の読み取り、版の比較、固定版の検証は [tooling](tooling/src/main.nx) の公開 API から利用します。各ツールは `workspace:tooling` を通常依存として宣言します。LLVM の生成・リンクと JS の生成はコンパイラに残し、数値と文字列の整形だけを共有します。候補探索と書き込みは pm が担当します。Rust 版 [LSP と VS Code 拡張](tools/lsp) も同じリポジトリで管理します。
 
-初回は macOS arm64 で履歴を含む checkout を用意し、[ローカル SDK の手順](#開発者向けのローカル-sdk-作成試験)で `mise run package-mise` を実行します。[起点の復元](compiler/scripts/bootstrap/seed.py)では公開版 alpha.2 の SHA-256 を検証してから、`81f9c7f` の一時コピーで tooling の import を相対指定に戻します。その出力で同じコミットの未変更ソースを再ビルドし、固定した IR の SHA-256 と両方のオブジェクト・実行ファイルの一致を確認します。現行ソースはそのまま使用します。オフラインで再実行する場合は `NAXUS_ALPHA_ARCHIVE` に取得済みの同じアーカイブの絶対パスを指定できます。
+初回は macOS arm64 で履歴を含む checkout を用意し、[ローカル SDK の手順](#開発者向けのローカル-sdk-作成試験)で `mise run package-mise` を実行します。[起点の復元](compiler/scripts/bootstrap/seed.py)では公開版 alpha.2 の SHA-256 を検証してから、`81f9c7f` の一時コピーで tooling の import を相対指定に戻します。その出力で同じコミットの未変更ソースを再ビルドし、固定した IR の SHA-256 と両方のオブジェクト・実行ファイルの一致を確認します。その後、標準のファイル・ストリーム・プロセス API に対応した `64b4074` をビルドし、現行ソースをそのままコンパイルします。オフラインで再実行する場合は `NAXUS_ALPHA_ARCHIVE` に取得済みの同じアーカイブの絶対パスを指定できます。
 
 `SEED="$(cat compiler/out/self-hosted/stages)/candidate"` で直近の配布候補を参照できます。検査の一時ディレクトリを削除した後は再作成してください。`check-architecture`、`check-parser-project`、`check-self-hosting`、`check-examples` はこの候補を使います。開発 SDK と比較する場合だけ `NAXUS_VERIFY_SDK` で明示します。`survey-compat` には同じビルドの世代別の記録も必要です。
 

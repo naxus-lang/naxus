@@ -1,3 +1,4 @@
+import { Installation } from '@naxus/process/installation';
 import { JsKind } from './js-kind.nx';
 import { JsStep } from './js-step.nx';
 import { JsTypes } from './js-types.nx';
@@ -10,13 +11,12 @@ import { BinaryOp } from '../../ir/binary-op.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
 import { Files } from '@naxus/io/files';
-import { Host } from 'tooling';
 
 // Validate all bodies, including unreachable ones. No JS names, expressions,
 // output positions or runtime links are constructed here.
 class JsChecks {
   constructor(private reach: JsReachability, private symbols: JsSymbols, private types: JsTypes,
-              private files: Files, private host: Host) {}
+              private files: Files, private location: Installation) {}
 
   rows(g: SourceGraph): string {
     let types = "|";
@@ -226,7 +226,7 @@ class JsChecks {
 
   available(live: JsLive, name: string): boolean {
     if (live.helper(name) != "") { return true; }
-    let text = this.files.readText(this.host.info("sdk", "") + "/runtime/js/" + name + ".mjs");
+    let text = this.files.readText(this.location.root("NAXUS_SDK") + "/runtime/js/" + name + ".mjs");
     if (text == "") { return false; }
     live.addHelper(name, text);
     return true;

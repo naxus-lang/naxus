@@ -1,12 +1,14 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { LineEnding } from '@naxus/io/line-ending';
 import { Files } from '@naxus/io/files';
-import { Host } from '../native/host.nx';
 import { Manifest } from './manifest.nx';
 import { PackageStore } from './package-store.nx';
 
 // Private handoff between a single compiler child and its caller. This
 // evidence never travels with a package and cannot be supplied by a registry.
 class Publication {
-  constructor(private host: Host, private files: Files, private config: Manifest, private store: PackageStore) {}
+  constructor(private info: FileInfo, private sha: Sha256, private ending: LineEnding, private files: Files, private config: Manifest, private store: PackageStore) {}
 
   // The development format has one implementation slot. Never silently
   // drop a declared target or turn an explicit native request into source.
@@ -33,31 +35,31 @@ class Publication {
     if (tree == "") { return ""; }
     let name = this.config.get(options, "/name", "");
     let version = this.config.get(options, "/version", "");
-    let invocation = this.host.info("digest", stage);
+    let invocation = this.sha.text(stage);
     return commit + " " + run + " " + invocation + " " + name + " " + version + " " + tree;
   }
 
   evidence(request: string, dir: string, name: string, kind: string): string {
     if (request == "") { return ""; }
     let api = dir + "/" + name + ".nxi";
-    if (this.host.perform("regular", dir + "/naxus.toml", "", 0) != 0) { return ""; }
+    if (this.info.isFile(dir + "/naxus.toml") == false) { return ""; }
     let entries = this.files.list(dir);
     if (kind == "data") {
       if (entries.length() != 2) { return ""; }
       if (this.store.present(api)) { return ""; }
     } else {
       if (entries.length() != 4) { return ""; }
-      if (this.host.perform("regular", api, "", 0) != 0) { return ""; }
-      if (this.host.perform("regular", api + ".inputs", "", 0) != 0) { return ""; }
+      if (this.info.isFile(api) == false) { return ""; }
+      if (this.info.isFile(api + ".inputs") == false) { return ""; }
       if (kind == "native") {
-        if (this.host.perform("regular", api + ".o", "", 0) != 0) { return ""; }
+        if (this.info.isFile(api + ".o") == false) { return ""; }
       } else { if (kind != "source") { return ""; } }
     }
     if (kind != "native") {
-      if (this.host.perform("directory", dir + "/src", "", 0) != 0) { return ""; }
+      if (this.info.isDirectory(dir + "/src") == false) { return ""; }
     }
     let digest = this.store.digest(dir, 0);
     if (digest == "") { return ""; }
-    return request + " " + kind + " " + digest + this.host.line();
+    return request + " " + kind + " " + digest + this.ending.lf();
   }
 }

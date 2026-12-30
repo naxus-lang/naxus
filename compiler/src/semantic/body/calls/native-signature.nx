@@ -28,12 +28,8 @@ object NativeSignature {
     if (name == "nx_text_byte") { return this.define("string/int", "int"); }
     if (name == "nx_llvm_check") { return this.define("string/string", "int"); }
     if (name == "nx_llvm_emit") { return this.define("string/string/string/string/int", "int"); }
-    if (name == "nx_bootstrap_emit") { return this.define("string/string/string/string/int", "int"); }
     if (name == "nx_test_hits") { return this.define("int", "int"); }
     if (name == "nx_test_status") { return this.define("", "double"); }
-    if (name == "nx_bootstrap_info") { return this.define("string/string/string", "string"); }
-    if (name == "nx_bootstrap_fs") { return this.define("string/string/string/i64", "i64"); }
-    if (name == "nx_bootstrap_link") { return this.define("string/string/int/string", "int"); }
     if (name == "nx_path_kind") { return this.define("string", "int"); }
     if (name == "nx_sys_child_run") { return this.define("string/string/int", "int"); }
     if (name == "nx_sys_child_replace") { return this.define("string/string/int", "int"); }

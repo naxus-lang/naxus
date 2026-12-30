@@ -1,0 +1,67 @@
+import { Environment } from '@naxus/process/environment';
+import { Jobs } from '@naxus/process/jobs';
+import { LineEnding } from '@naxus/io/line-ending';
+import { FileInfo } from '@naxus/io/file-info';
+import { FileMetadata } from '@naxus/io/file-metadata';
+import { Sha256 } from '@naxus/io/sha256';
+
+class Toolchain {
+  constructor(private env: Environment, private jobs: Jobs, private ending: LineEnding, private info: FileInfo,
+              private files: FileMetadata, private sha: Sha256) {}
+
+  fingerprint(llvm: string): string {
+    if (this.env.defined("DEVELOPER_DIR") != 0) { return ""; }
+    if (this.env.defined("TOOLCHAINS") != 0) { return ""; }
+    if (this.env.defined("MACOSX_DEPLOYMENT_TARGET") != 0) { return ""; }
+    if (this.env.defined("COMPILER_PATH") != 0) { return ""; }
+    if (this.env.defined("GCC_EXEC_PREFIX") != 0) { return ""; }
+    if (this.env.defined("NAXUS_BOOTSTRAP_TRACE") != 0) { return ""; }
+    if (this.env.defined("RC_ARCHS") != 0) { return ""; }
+    if (this.env.defined("RC_CFLAGS") != 0) { return ""; }
+    if (this.env.prefix("DYLD_") != 0) { return ""; }
+    if (this.env.prefix("LD_") != 0) { return ""; }
+    if (this.env.prefix("CCC_") != 0) { return ""; }
+    if (this.env.prefix("CLANG_") != 0) { return ""; }
+    if (this.env.prefix("XCRUN_") != 0) { return ""; }
+    let tools = "/Library/Developer/CommandLineTools";
+    let sdk = tools + "/SDKs/MacOSX.sdk";
+    let key = "";
+    if (this.env.defined("SDKROOT") != 0) {
+      if (this.env.value("SDKROOT") != sdk) { return ""; }
+      key = "sdk";
+    }
+    if (this.env.defined("LIBRARY_PATH") != 0) {
+      if (this.env.value("LIBRARY_PATH") != "/usr/local/lib") { return ""; }
+      key = key + "libs";
+    }
+    if (this.info.isMissing("/usr/local/lib/libSystem.dylib") == false) { return ""; }
+    if (this.info.isMissing("/usr/local/lib/libSystem.tbd") == false) { return ""; }
+    if (this.info.isMissing("/usr/local/lib/libSystem.a") == false) { return ""; }
+    let args = new List<string> {};
+    args.add("/usr/bin/xcode-select");
+    args.add("-p");
+    if (this.jobs.output(this.jobs.arguments(args)) != tools + this.ending.lf()) { return ""; }
+    let release = this.env.release();
+    let cpu = this.env.machine();
+    if (release == "") { return ""; }
+    if (cpu == "") { return ""; }
+    key = key + this.sha.text(release) + this.sha.text(cpu);
+    let paths = new List<string> {};
+    paths.add(llvm);
+    paths.add("/usr/bin/clang");
+    paths.add("/usr/bin/ld");
+    paths.add(tools + "/usr/bin/clang");
+    paths.add(tools + "/usr/bin/ld");
+    paths.add(tools + "/usr/lib/libLTO.dylib");
+    paths.add(sdk + "/SDKSettings.json");
+    paths.add(sdk + "/usr/lib/libSystem.tbd");
+    for (let i = 0; i < paths.length(); i = i + 1) {
+      let id = this.files.identity(paths[i], 0);
+      if (id == "") { return ""; }
+      key = key + id;
+    }
+    let rt = this.files.identity(tools + "/usr/lib/clang/*/lib/darwin/libclang_rt.osx.a", 1);
+    if (rt == "") { return ""; }
+    return this.sha.text(key + rt);
+  }
+}

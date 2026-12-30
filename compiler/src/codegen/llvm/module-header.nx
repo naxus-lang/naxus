@@ -110,14 +110,11 @@ class ModuleHeader {
     return header;
   }
 
-  tools(tests: boolean, coverage: boolean, backend: boolean): string {
+  tools(tests: boolean, coverage: boolean): string {
     let header = "";
     if (tests) {
       header = header + "declare void @nx_test_hit(i64) declare i64 @nx_test_hits(i64) declare void @nx_test_fail(ptr) declare void @nx_test_unstubbed(ptr) declare double @nx_test_status() ";
       if (coverage == false) { header = header + "declare void @nx_test_cover(i64) "; }
-    }
-    if (backend) {
-      header = header + "declare i64 @nx_bootstrap_emit(ptr, ptr, ptr, ptr, i64) declare i64 @nx_bootstrap_link(ptr, ptr, i64, ptr) declare ptr @nx_bootstrap_info(ptr, ptr, ptr) declare i64 @nx_bootstrap_fs(ptr, ptr, ptr, i64) ";
     }
     return header;
   }

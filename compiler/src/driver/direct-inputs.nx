@@ -1,7 +1,13 @@
+import { OutputFiles } from '../driver/output-files.nx';
+import { VerifiedFile } from '@naxus/io/verified-file';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { FileEntries } from '@naxus/io/file-entries';
+import { LineEnding } from '@naxus/io/line-ending';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
 import { Files } from '@naxus/io/files';
 import { Path } from '@naxus/path/path';
 import { SourceGraph } from '../source/source-graph.nx';
-import { Host } from 'tooling';
 import { Manifest } from 'tooling';
 import { SourceFingerprint } from './source-fingerprint.nx';
 import { IrCache } from './ir-cache.nx';
@@ -10,7 +16,7 @@ import { IrCache } from './ir-cache.nx';
 // one possible target. Validate its bytes directly, without decoding ASTs.
 // The proof references the exact graph key, never a file modification time.
 class DirectInputs {
-  constructor(private files: Files, private paths: Path, private host: Host, private config: Manifest,
+  constructor(private outputs: OutputFiles, private verified: VerifiedFile, private files: Files, private paths: Path, private info: FileInfo, private sha: Sha256, private entries: FileEntries, private ending: LineEnding, private temporary: TemporaryDirectory, private config: Manifest,
               private fingerprint: SourceFingerprint, private cache: IrCache) {}
 
   lookup(entry: string, context: string, options: List<string>): string {
@@ -18,15 +24,15 @@ class DirectInputs {
     if (this.config.get(options, "/strict", "") != "") { return ""; }
     if (this.config.get(options, "/stack", "") != "") { return ""; }
     let root = this.config.storage(options);
-    if (this.host.perform("tree", root, this.config.cache(options), 0) != 0) { return ""; }
+    if (this.entries.checkTree(root, this.config.cache(options)) == false) { return ""; }
     let dir = root + "/" + this.config.cache(options);
     let file = dir + "/inputs";
-    if (this.host.exists(file) == false) { return ""; }
-    if (this.host.perform("owned", file, "", 0) != 0) { return ""; }
+    if (this.info.pointsToFile(file) == false) { return ""; }
+    if (this.outputs.check(file) == false) { return ""; }
     let data = this.files.readText(file);
     if (data.startsWith(context) == false) { return ""; }
-    if (this.host.perform("owned", dir + "/key", "", 0) != 0) { return ""; }
-    if (this.host.exists(dir + "/key") == false) { return ""; }
+    if (this.outputs.check(dir + "/key") == false) { return ""; }
+    if (this.info.pointsToFile(dir + "/key") == false) { return ""; }
     let stamp = this.files.readText(dir + "/key");
     if (stamp.length() < 256) { return ""; }
     if (stamp.length() % 128 != 0) { return ""; }
@@ -34,7 +40,7 @@ class DirectInputs {
     if (key.startsWith(context) == false) { return ""; }
     if (data.length() < 128) { return ""; }
     let rows = data.substring(128, data.length());
-    if (data.substring(64, 128) != this.host.info("digest", key + this.host.info("digest", root) + rows)) { return ""; }
+    if (data.substring(64, 128) != this.sha.text(key + this.sha.text(root) + rows)) { return ""; }
     let start = 0;
     let count = 0;
     for (let i = 64; i < rows.length(); i = i + 1) {
@@ -43,7 +49,7 @@ class DirectInputs {
         if (count == 0) { if (path != this.paths.canonical(entry)) { return ""; } }
         if (path.endsWith(".nx")) { count = count + 1; }
         else { if (path.endsWith("/naxus.toml") == false) { return ""; } }
-        if (this.host.perform("same-input", path, rows.substring(start, start + 64), 0) != 0) { return ""; }
+        if (this.verified.exact(path, 0) != rows.substring(start, start + 64)) { return ""; }
         start = i + 1;
         i = i + 64;
       }
@@ -56,15 +62,15 @@ class DirectInputs {
   save(graph: SourceGraph, key: string, options: List<string>): boolean {
     if (graph.directInputs() == false) { return false; }
     let root = this.config.storage(options);
-    if (this.host.perform("tree", root, this.config.cache(options), 1) != 0) { return false; }
+    if (this.entries.createTree(root, this.config.cache(options)) == false) { return false; }
     let dir = root + "/" + this.config.cache(options);
     let lines = new List<string> {};
-    let newline = this.host.line();
+    let newline = this.ending.lf();
     for (let i = 0; i < graph.size(); i = i + 1) {
       let path = graph.path(i);
       if (path.endsWith(".nxi")) { return false; }
       if (path.contains(newline)) { return false; }
-      lines.add(this.host.info("digest", graph.source(i)) + path + newline);
+      lines.add(this.sha.text(graph.source(i)) + path + newline);
     }
     // The SDK may change in place even when every source file is unchanged.
     for (let k = 0; k < options.length(); k = k + 2) {
@@ -76,10 +82,10 @@ class DirectInputs {
       }
     }
     let rows = this.fingerprint.join(lines, 0, lines.length());
-    let seal = this.host.info("digest", key + this.host.info("digest", root) + rows);
-    let stage = this.host.info("stage", dir);
+    let seal = this.sha.text(key + this.sha.text(root) + rows);
+    let stage = this.temporary.create(dir, ".naxus-stage-");
     if (stage == "") { return false; }
     this.files.writeText(stage + "/naxus", key.substring(0, 64) + seal + rows);
-    return this.host.perform("publish", dir + "/inputs", stage, 0) == 0;
+    return this.outputs.write(dir + "/inputs", stage);
   }
 }

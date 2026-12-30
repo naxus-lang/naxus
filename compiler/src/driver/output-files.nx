@@ -1,0 +1,33 @@
+import { VerifiedFile } from '@naxus/io/verified-file';
+
+// The output layout belongs to this driver, including the hidden receipt
+// and private staging names. Publish returns the digest under the lock.
+class OutputFiles {
+  constructor(private pairs: VerifiedFile) {}
+
+  receipt(file: string): string {
+    for (let i = file.length() - 2; i >= 0; i = i - 1) {
+      if (file.codePointAt(i) == 47) {
+        return file.substring(0, i + 1) + "." + file.substring(i + 1, file.length()) + ".naxus-sha256";
+      }
+    }
+    return "";
+  }
+
+  check(file: string): boolean {
+    return this.pairs.check(file, this.receipt(file)) == 0;
+  }
+
+  clean(file: string): int {
+    return this.pairs.remove(file, this.receipt(file));
+  }
+
+  write(file: string, stage: string): boolean {
+    if (this.publish(file, stage, "naxus") == "") { return false; }
+    return true;
+  }
+
+  publish(file: string, stage: string, name: string): string {
+    return this.pairs.publish(file, this.receipt(file), stage + "/" + name, stage + "/new.stamp", stage + "/prior");
+  }
+}

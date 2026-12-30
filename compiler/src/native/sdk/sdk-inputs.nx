@@ -1,4 +1,4 @@
-import { Host } from 'tooling';
+import { FileInfo } from '@naxus/io/file-info';
 import { SdkProvider } from './sdk-provider.nx';
 import { NativeFeature } from '../linker/native-feature.nx';
 import { NativeUsage } from '../linker/native-usage.nx';
@@ -8,7 +8,7 @@ import { NativeInputKind } from '../linker/native-input-kind.nx';
 // SDK implementation groups and their dependencies. A source SDK or a
 // nonstandard optimization level uses the corresponding individual files.
 class SdkInputs {
-  constructor(private host: Host, private provider: SdkProvider) {}
+  constructor(private info: FileInfo, private provider: SdkProvider) {}
 
   either(first: boolean, second: boolean): boolean { if (first) { return true; } return second; }
 
@@ -18,7 +18,7 @@ class SdkInputs {
     if (level == 2) { suffix = ".a"; }
     if (suffix == "") { return ""; }
     let path = root + "/lib/libnaxus_" + group + suffix;
-    if (this.host.exists(path)) { return path; }
+    if (this.info.pointsToFile(path)) { return path; }
     return "";
   }
 
@@ -45,7 +45,7 @@ class SdkInputs {
       let source = runtime + "rt.c";
       if (use.has(NativeFeature.TextPrefix) == false) {
         if (use.hasPackages() == false) {
-          if (this.host.exists(runtime + "rt_native.c")) { source = runtime + "rt_native.c"; }
+          if (this.info.pointsToFile(runtime + "rt_native.c")) { source = runtime + "rt_native.c"; }
         }
       }
       plan.add(NativeInputKind.Source, source);
@@ -57,19 +57,11 @@ class SdkInputs {
     let process = use.has(NativeFeature.Process);
     let path = use.has(NativeFeature.Path);
     let kind = use.has(NativeFeature.FileKind);
-    let backend = use.has(NativeFeature.Bootstrap);
     let filesystem = this.either(io, this.either(path, kind));
-    if (this.either(filesystem, this.either(process, backend))) {
+    if (this.either(filesystem, process)) {
       let host = this.archive(root, "host", level);
       if (host != "") {
         plan.add(NativeInputKind.Archive, host);
-        if (backend) {
-          // Older SDKs supplied this member inside host. New SDKs keep
-          // the temporary bridge out of unrelated apps' cache keys.
-          let bridge = root + "/lib/naxus_bootstrap";
-          if (level == 0) { bridge = bridge + "_debug"; }
-          if (this.host.exists(bridge + ".o")) { plan.add(NativeInputKind.Object, bridge + ".o"); }
-        }
       } else {
         if (io) { plan.add(NativeInputKind.Source, runtime + "io_binary.c"); }
         if (this.either(use.has(NativeFeature.TextIo), use.has(NativeFeature.Files))) {
@@ -78,7 +70,6 @@ class SdkInputs {
         if (process) { plan.add(NativeInputKind.Source, runtime + "process.c"); }
         if (kind) { plan.add(NativeInputKind.Source, runtime + "file_kind.c"); }
         if (path) { plan.add(NativeInputKind.Source, runtime + "path.c"); }
-        if (backend) { plan.add(NativeInputKind.Source, runtime + "bootstrap.c"); }
       }
     }
     if (use.has(NativeFeature.Llvm)) { plan.add(NativeInputKind.Source, runtime + "llvm.c"); }

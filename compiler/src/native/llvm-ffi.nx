@@ -1,0 +1,2 @@
+extern function nx_llvm_emit(library: string, version: string, input: string, output: string, level: int): int;
+extern function nx_llvm_check(library: string, version: string): int;

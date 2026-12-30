@@ -51,9 +51,6 @@ def build_archives(sdk):
               "tasks": ("tasks.c", "switch.S", "reactive.c", "observers.c")}
     with TemporaryDirectory(prefix="naxus-archives-") as d:
         for level, suffix in ((0, "_debug"), (2, "")):
-            # Transitional input for tools still using the bootstrap ABI.
-            subprocess.run(["/usr/bin/clang", f"-O{level}", "-c", sdk / "runtime/naxus_bootstrap.c",
-                            "-o", sdk / f"lib/naxus_bootstrap{suffix}.o"], check=True)
             for group, units in groups.items():
                 objects = []
                 for unit in units:
@@ -70,18 +67,13 @@ def build_archives(sdk):
 
 
 def build_editor(work, sdk):
-    # Use the verified Stage 3 compiler and its source snapshot. Only the
-    # editor entry point and the read-only host operations are needed here.
     entry = work / "naxus-compiler/src/cli/editor/main.nx"
     editor = sdk / "bin/naxus-editor"
     with TemporaryDirectory(prefix="naxus-editor-") as d:
         out = Path(d) / "editor"
         subprocess.run([sdk / "bin/naxus", "build", entry, sdk, out, "--release"],
                        check=True, timeout=180)
-        subprocess.run(["/usr/bin/clang", "-O2", "-Wl,-reproducible", "-Wl,-dead_strip",
-                        "-DNAXUS_EDITOR_ONLY", out / "main.o", sdk / "lib/libnaxus_core.a",
-                        *[sdk / f"runtime/naxus_{unit}.c" for unit in ("io", "process", "path", "bootstrap", "threads")],
-                        "-o", editor], check=True)
+        shutil.copy2(out / "naxus", editor)
     (sdk / "lib/naxus-editor-v2").write_text(digest(editor) + "\n")
 
 
@@ -92,11 +84,7 @@ def build_daemon(work, sdk):
         out = Path(d) / "daemon"
         subprocess.run([sdk / "bin/naxus", "build", entry, sdk, out, "--release"],
                        check=True, timeout=180)
-        subprocess.run(["/usr/bin/clang", "-O2", "-Wl,-reproducible", "-Wl,-dead_strip",
-                        "-DNAXUS_DAEMON", "-Wl,-e,_nx_daemon_main", out / "main.o",
-                        sdk / "runtime/naxus_bootstrap.c", sdk / "runtime/naxus_threads.c",
-                        *[sdk / f"lib/libnaxus_{group}.a" for group in ("host", "core", "tasks")],
-                        "-o", daemon], check=True)
+        shutil.copy2(out / "naxus", daemon)
     (sdk / "lib/naxus-daemon-v1").write_text(digest(daemon) + "\n")
 
 
@@ -112,13 +100,10 @@ def build_browser_tool(sdk, tool):
         client = (browser / "literals.js").read_text() + (browser / "client.js").read_text()
         (sdk / "lib/naxus-hmr.js").write_text("(() => {\n" + client + "})();\n")
     with TemporaryDirectory(prefix=f"naxus-{tool}-") as tmp:
-        ir = Path(tmp) / "main.ll"
-        subprocess.run([driver, "compile", "src/main.nx", "-o", ir],
-                       cwd=ROOT.parent / "tools" / tool, env=dict(os.environ, NAXUS_SDK=str(sdk)), check=True)
-        subprocess.run(["/usr/bin/clang", "-O2", "-Wl,-reproducible", "-Wl,-dead_strip",
-                        f"-DNAXUS_{tool.upper()}", "-Wno-override-module", ir, sdk / "runtime/naxus_bootstrap.c",
-                        *[sdk / f"lib/libnaxus_{group}.a" for group in ("host", "core")],
-                        "-o", sdk / f"bin/naxus-{tool}"], check=True)
+        out = Path(tmp) / tool
+        entry = ROOT.parent / "tools" / tool / "src/main.nx"
+        subprocess.run([driver, "build", entry, sdk, out, "--release"], check=True, timeout=180)
+        shutil.copy2(out / "naxus", sdk / f"bin/naxus-{tool}")
 
 
 def install_migration(sdk):

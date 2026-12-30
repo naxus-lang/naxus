@@ -1,22 +1,26 @@
+import { OutputFiles } from '../driver/output-files.nx';
+import { FileMetadata } from '@naxus/io/file-metadata';
+import { Toolchain } from '../native/linker/toolchain.nx';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
 import { NativeInputKind } from '../native/linker/native-input-kind.nx';
 import { NativePlan } from '../native/linker/native-plan.nx';
 import { Files } from '@naxus/io/files';
-import { Host } from 'tooling';
-import { nx_bootstrap_info } from 'tooling';
 import { Manifest } from 'tooling';
 import { Numbers } from 'tooling';
 
 // Bind the published program to the exact emitted module and link inputs.
 // Even a comment-only edit can reuse it once checking and emission agree.
 class NativeCache {
-  constructor(private host: Host, private files: Files, private config: Manifest, private numbers: Numbers) {}
+  constructor(private outputs: OutputFiles, private metadata: FileMetadata, private toolchain: Toolchain, private info: FileInfo, private sha: Sha256, private temporary: TemporaryDirectory, private files: Files, private config: Manifest, private numbers: Numbers) {}
 
   fingerprint(sdk: string, exe: string, key: string, ir: string, level: int, plan: NativePlan): string {
     if (key.length() < 64) { return ""; }
     if (plan.count() == 0) { return ""; }
-    let digest = this.host.info("digest", ir);
+    let digest = this.sha.text(ir);
     if (digest == "") { return ""; }
-    let id = key.substring(0, 64) + digest + this.numbers.decimal(level) + this.host.info("digest", exe);
+    let id = key.substring(0, 64) + digest + this.numbers.decimal(level) + this.sha.text(exe);
     // Only selected SDK archives and verified package objects have
     // closed inputs. Source, external libraries and --link must relink.
     for (let i = 0; i < plan.count(); i = i + 1) {
@@ -24,24 +28,24 @@ class NativeCache {
       if (item.kind != NativeInputKind.Archive) {
         if (item.kind != NativeInputKind.Object) { return ""; }
       }
-      let hash = this.host.info("hash", item.value);
+      let hash = this.sha.file(item.value);
       if (hash == "") { return ""; }
-      id = id + this.host.info("digest", item.value) + hash;
+      id = id + this.sha.text(item.value) + hash;
     }
-    let tools = this.host.info("toolchain", sdk + "/lib/libnaxus_llvm.dylib");
+    let tools = this.toolchain.fingerprint(sdk + "/lib/libnaxus_llvm.dylib");
     if (tools == "") { return ""; }
-    return this.host.info("digest", id + tools);
+    return this.sha.text(id + tools);
   }
 
   matches(record: string, exe: string, id: string): boolean {
     if (id == "") { return false; }
-    if (this.host.exists(record) == false) { return false; }
-    if (this.host.perform("owned", record, "", 0) != 0) { return false; }
-    if (this.host.perform("executable", exe, "", 0) != 0) { return false; }
+    if (this.info.pointsToFile(record) == false) { return false; }
+    if (this.outputs.check(record) == false) { return false; }
+    if (this.metadata.executable(exe) == 0) { return false; }
     let saved = this.files.readText(record);
     if (saved.length() != 128) { return false; }
     if (saved.startsWith(id) == false) { return false; }
-    if (saved == id + this.host.info("hash", exe)) { return true; }
+    if (saved == id + this.sha.file(exe)) { return true; }
     return false;
   }
 
@@ -53,16 +57,16 @@ class NativeCache {
   }
 
   publish(dir: string, record: string, exe: string, stage: string, id: string): boolean {
-    if (id == "") { return this.host.perform("publish", exe, stage, 0) == 0; }
+    if (id == "") { return this.outputs.write(exe, stage); }
     // Use the digest obtained under the publication lock. Reopening the
     // target could associate our inputs with a concurrent build's program.
-    let hash = nx_bootstrap_info("publish-exe", exe, stage);
+    let hash = this.outputs.publish(exe, stage, "naxus");
     if (hash.length() != 64) { return false; }
-    if (this.host.perform("owned", record, "", 0) != 0) { return true; }
-    let temp = this.host.info("stage", dir);
+    if (this.outputs.check(record) == false) { return true; }
+    let temp = this.temporary.create(dir, ".naxus-stage-");
     if (temp != "") {
       this.files.writeText(temp + "/naxus", id + hash);
-      this.host.perform("publish", record, temp, 0);
+      this.outputs.publish(record, temp, "naxus");
     }
     return true;
   }

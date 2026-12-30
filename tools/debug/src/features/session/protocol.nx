@@ -1,3 +1,9 @@
+import { RecordPipes } from '@naxus/process/record-pipes';
+import { Interrupt } from '@naxus/process/interrupt';
+import { Environment } from '@naxus/process/environment';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
+import { Jobs } from '@naxus/process/jobs';
+import { Installation } from '@naxus/process/installation';
 import { Browser } from '../browser/browser.nx';
 import { Network } from '../browser/network.nx';
 import { Trace } from '../trace/trace.nx';
@@ -5,12 +11,11 @@ import { Components } from '../components/components.nx';
 import { Files } from '@naxus/io/files';
 import { JsLiteral } from 'tooling';
 import { Session } from './session.nx';
-import { Host } from 'tooling';
 import { JsonFields } from '@naxus/io/json-fields';
 import { Numbers } from 'tooling';
 
 class Protocol {
-  constructor(private browser: Browser, private network: Network, private host: Host, private json: JsonFields, private numbers: Numbers,
+  constructor(private pipes: RecordPipes, private interrupt: Interrupt, private environment: Environment, private temporary: TemporaryDirectory, private children: Jobs, private browser: Browser, private network: Network, private location: Installation, private json: JsonFields, private numbers: Numbers,
     private trace: Trace, private components: Components, private files: Files, private strings: JsLiteral) {}
 
   disconnected(s: Session): void { this.browser.finish(s, "operation-unknown", ""); }
@@ -101,7 +106,9 @@ class Protocol {
       this.browser.tick(s);
       if (wait == "") { timeout = 25; }
     }
-    let ch = this.host.perform("poll", wait, "", timeout);
+    let first = 0;
+    if (wait != "") { first = 1; }
+    let ch = this.pipes.poll(first, timeout);
     if (ch < 0) {
       if (ch == -2) { s.lost(); } else { s.close(); }
       return "";
@@ -110,7 +117,7 @@ class Protocol {
       if (wait != "") { s.lost(); }
       return "";
     }
-    let msg = this.host.info("message", "");
+    let msg = this.pipes.message();
     if (ch == 1) { return msg; }
     if (ch == 3) {
       if (msg.startsWith("http://127.0.0.1:")) { if (s.url() == "") { s.address(msg); } }
@@ -136,7 +143,7 @@ class Protocol {
     let extra = "";
     if (s.id() != "") { extra = ',"sessionId":' + s.id(); }
     let msg = '{"id":' + id + ',"method":"' + method + '","params":' + params + extra + '}';
-    if (this.host.perform("packet", msg, "", 0) != 0) { s.lost(); return ""; }
+    if (this.pipes.write(1, msg) != 0) { s.lost(); return ""; }
     for (; s.done() == false; ) {
       let packet = this.receive(s, "reply");
       if (this.json.field(packet, "id") == id) { return this.json.field(packet, "result"); }
@@ -145,7 +152,29 @@ class Protocol {
   }
 
   connect(s: Session, headless: int): boolean {
-    if (this.host.perform("start", this.host.info("sdk", "") + "/bin/naxus-dev", "", headless) != 0) { return false; }
+    let root = this.location.root("NAXUS_SDK");
+    if (root == "") { return false; }
+    let profile = this.temporary.create("/private/tmp", "naxus-chrome-");
+    if (profile == "") { return false; }
+    if (this.interrupt.watch() != 0) { return false; }
+    let serve = new List<string> {};
+    serve.add(root + "/bin/naxus-dev");
+    serve.add("debug");
+    serve.add("--port");
+    serve.add("0");
+    if (this.pipes.open(2, this.children.arguments(serve), -1, 1, 10) != 0) { return false; }
+    let binary = this.environment.value("CHROME");
+    if (binary == "") { binary = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; }
+    let launch = new List<string> {};
+    launch.add(binary);
+    launch.add("--user-data-dir=" + profile);
+    launch.add("--no-first-run");
+    launch.add("--disable-sync");
+    launch.add("--disable-background-networking");
+    launch.add("--remote-debugging-pipe");
+    if (headless != 0) { launch.add("--headless"); } else { launch.add("--no-default-browser-check"); }
+    launch.add("about:blank");
+    if (this.pipes.open(1, this.children.arguments(launch), 3, 4, 0) != 0) { return false; }
     for (; s.url() == ""; ) {
       this.receive(s, "startup");
       if (s.done()) { return false; }
@@ -158,10 +187,10 @@ class Protocol {
     if (s.id() == "") { return false; }
     if (this.call(s, "Debugger.enable", "{}") == "") { return false; }
     if (s.enabled()) {
-      let observer = this.files.readText(this.host.info("sdk", "") + "/lib/naxus-components.js");
+      let observer = this.files.readText(this.location.root("NAXUS_SDK") + "/lib/naxus-components.js");
       if (observer == "") { return false; }
       if (s.tracing()) {
-        let extra = this.files.readText(this.host.info("sdk", "") + "/lib/naxus-state.js");
+        let extra = this.files.readText(this.location.root("NAXUS_SDK") + "/lib/naxus-state.js");
         if (extra == "") { return false; }
         observer = extra + observer;
       }
@@ -170,7 +199,7 @@ class Protocol {
       if (this.call(s, "Page.enable", "{}") == "") { return false; }
       if (this.call(s, "Runtime.enable", "{}") == "") { return false; }
       if (s.pageOn()) {
-        let helper = this.files.readText(this.host.info("sdk", "") + "/lib/naxus-browser.js");
+        let helper = this.files.readText(this.location.root("NAXUS_SDK") + "/lib/naxus-browser.js");
         if (helper == "") { return false; }
         let source = "((ORIGIN) => {" + helper + "})(" + origin + ")";
         if (this.call(s, "Page.addScriptToEvaluateOnNewDocument", '{"worldName":"naxus-inspect","source":' + this.strings.quote(source) + '}') == "") { return false; }

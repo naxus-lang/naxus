@@ -1,10 +1,12 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { FileEntries } from '@naxus/io/file-entries';
 import { Manifest } from 'tooling';
 import { Path } from '@naxus/path/path';
-import { Host } from 'tooling';
 
 // Resolution is request-local. A failed selection never falls back to another target.
 class ModuleTarget {
-  constructor(private paths: Path, private config: Manifest, private host: Host) {}
+  constructor(private paths: Path, private config: Manifest, private info: FileInfo, private sha: Sha256, private entries: FileEntries) {}
 
   select(base: string, name: string, native: string, js: string, fallback: string, options: List<string>): string {
     let src = native;
@@ -17,9 +19,9 @@ class ModuleTarget {
     if (requested == "js") { other = native; }
     if (other != "") { if (other != src) { this.exclude(base, src, other, options); } }
     if (src == ".") { return base; }
-    if (this.host.perform("tree", base, src, 0) != 0) { return "NX2605 unsafe implementation directory " + base + "/" + src; }
+    if (this.entries.checkTree(base, src) == false) { return "NX2605 unsafe implementation directory " + base + "/" + src; }
     let dir = base + "/" + src;
-    if (this.host.perform("directory", dir, "", 0) != 0) { return "NX2606 missing implementation directory " + dir; }
+    if (this.info.isDirectory(dir) == false) { return "NX2606 missing implementation directory " + dir; }
     return dir;
   }
 
@@ -59,8 +61,8 @@ class ModuleTarget {
   }
 
   present(path: string, directory: boolean): boolean {
-    if (directory) { return this.host.perform("directory", path, "", 0) == 0; }
-    return this.host.exists(path);
+    if (directory) { return this.info.isDirectory(path); }
+    return this.info.pointsToFile(path);
   }
 
   // SDK and package graph declarations use the same selected source root.
@@ -76,7 +78,7 @@ class ModuleTarget {
         let library = data[i + 1];
         let path = this.paths.canonical(file);
         if (path != file) { return "NX2616 invalid native link source " + file; }
-        if (this.host.exists(file) == false) { return "NX2616 missing native link source " + file; }
+        if (this.info.pointsToFile(file) == false) { return "NX2616 missing native link source " + file; }
         let tag = "/native-library/" + path;
         let prior = this.config.get(options, tag, "");
         if (prior == "") {
@@ -97,9 +99,9 @@ class ModuleTarget {
     let key = "/official/" + base;
     let known = this.config.get(options, key, "");
     if (known != "") { return known; }
-    if (this.host.perform("directory", base, "", 0) != 0) { return "NX2607 SDK module not installed: @naxus/" + name; }
+    if (this.info.isDirectory(base) == false) { return "NX2607 SDK module not installed: @naxus/" + name; }
     let manifest = base + "/naxus.toml";
-    if (this.host.exists(manifest) == false) { return "NX2608 missing SDK manifest " + manifest; }
+    if (this.info.pointsToFile(manifest) == false) { return "NX2608 missing SDK manifest " + manifest; }
     let data = new List<string> {};
     let invalid = "NX2609 invalid SDK manifest " + manifest;
     if (this.config.read(base, data) == false) { return invalid; }
@@ -108,7 +110,7 @@ class ModuleTarget {
     let src = this.select(base, "@naxus/" + name, this.config.get(data, "target.native/src", ""), this.config.get(data, "target.js/src", ""), ".", options);
     src = this.libraries(src, "target.native.links/", data, options);
     options.add("/sdk-manifest/" + manifest);
-    options.add(this.host.info("hash", manifest));
+    options.add(this.sha.file(manifest));
     options.add(key);
     options.add(src);
     return src;

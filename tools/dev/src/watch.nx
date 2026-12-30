@@ -1,9 +1,10 @@
-import { Host } from 'tooling';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
 import { Files } from '@naxus/io/files';
 import { Path } from '@naxus/path/path';
 
 class Watch {
-  constructor(private host: Host, private files: Files, private paths: Path) {}
+  constructor(private info: FileInfo, private sha: Sha256, private files: Files, private paths: Path) {}
 
   // On failed resolution a new file may not belong to the last good graph.
   // Scan source names only during recovery. Never follow directory symlinks.
@@ -22,23 +23,23 @@ class Watch {
         }
       }
       if (entry.isFile) {
-        if (name.endsWith(".html")) { stamp = stamp + path + this.host.info("hash", path); }
-        if (name.endsWith(".nx")) { stamp = stamp + path + this.host.info("hash", path); }
-        if (name == "naxus.toml") { stamp = stamp + path + this.host.info("hash", path); }
+        if (name.endsWith(".html")) { stamp = stamp + path + this.sha.file(path); }
+        if (name.endsWith(".nx")) { stamp = stamp + path + this.sha.file(path); }
+        if (name == "naxus.toml") { stamp = stamp + path + this.sha.file(path); }
       }
     }
-    return this.host.info("digest", stamp);
+    return this.sha.text(stamp);
   }
 
   fingerprint(inputs: List<string>, active: List<int>, failed: boolean): string {
-    let stamp = this.host.info("hash", "index.html") + "|" + this.host.info("hash", "naxus.toml")
-      + "|" + this.host.info("hash", "naxus.lock") + "|" + this.host.info("hash", "naxus.workspace.toml");
+    let stamp = this.sha.file("index.html") + "|" + this.sha.file("naxus.toml")
+      + "|" + this.sha.file("naxus.lock") + "|" + this.sha.file("naxus.workspace.toml");
     for (let i = 0; i < inputs.length(); i = i + 1) {
       let path = inputs[i];
-      if (active[i] == 1) { stamp = stamp + "|" + this.host.info("hash", path); }
+      if (active[i] == 1) { stamp = stamp + "|" + this.sha.file(path); }
     }
     if (failed) { stamp = stamp + this.recovery("."); }
-    return this.host.info("digest", stamp);
+    return this.sha.text(stamp);
   }
 
   manifests(paths: List<string>): void {
@@ -48,7 +49,7 @@ class Watch {
       let looking = dir.startsWith("/");
       for (; looking; dir = this.paths.parent(dir)) {
         if (dir == "/") { looking = false; }
-        if (this.host.exists(dir + "/naxus.toml")) {
+        if (this.info.pointsToFile(dir + "/naxus.toml")) {
           paths.add(dir + "/naxus.toml");
           looking = false;
         }

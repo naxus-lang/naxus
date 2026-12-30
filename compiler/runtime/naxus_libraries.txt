@@ -1,0 +1,4 @@
+iconv
+pq libpq libpq-fe.h
+ssl openssl@3 openssl/ssl.h
+crypto openssl@3 openssl/ssl.h

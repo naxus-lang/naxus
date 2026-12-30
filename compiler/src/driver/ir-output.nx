@@ -1,22 +1,26 @@
-import { Host } from 'tooling';
+import { FileMetadata } from '@naxus/io/file-metadata';
+import { MonotonicClock } from '@naxus/process/monotonic-clock';
+import { Numbers } from 'tooling';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
 import { Manifest } from 'tooling';
 import { ProjectBuild } from './project-build.nx';
 import { Files } from '@naxus/io/files';
 import { CheckedValue } from '../ir/checked-value.nx';
 
 class IrOutput {
-  constructor(private host: Host, private files: Files, private config: Manifest, private projects: ProjectBuild) {}
+  constructor(private metadata: FileMetadata, private timer: MonotonicClock, private numbers: Numbers, private info: FileInfo, private sha: Sha256, private files: Files, private config: Manifest, private projects: ProjectBuild) {}
 
   write(path: string, key: string, options: List<string>, values: List<CheckedValue>, result: int): int {
     let timed = false;
     if (this.config.get(options, "/timings", "") != "") { timed = true; }
-    let start = "";
+    let start: i64 = 0;
     let measureEmit = false;
     if (timed) { measureEmit = true; }
     if (this.config.get(options, "/cache", "") != "") { measureEmit = false; }
-    if (measureEmit) { start = this.host.info("clock", ""); }
+    if (measureEmit) { start = this.timer.now(); }
     let ir = this.projects.compile(key, options, values, result);
-    if (measureEmit) { console.log("timing emit ns " + this.host.info("clock", start)); }
+    if (measureEmit) { console.log("timing emit ns " + this.numbers.wideDecimal(this.timer.now() - start)); }
     return this.save(path, ir, options);
   }
 
@@ -28,13 +32,10 @@ class IrOutput {
     if (options.length() == 0) { this.files.writeText(path, ir); }
     else {
       if (path.endsWith(".ll") == false) { return 1; }
-      if (this.host.perform("absent", path, "", 0) != 0) {
-        if (this.host.perform("regular", path, "", 0) != 0) { return 1; }
-        let comparison = this.host.perform("compare", path, ir, 0);
+      if (this.info.isMissing(path) == false) {
+        if (this.info.isFile(path) == false) { return 1; }
+        let comparison = this.metadata.compare(path, ir);
         if (comparison == 0) { return 0; }
-        if (comparison == 1) {
-          if (this.host.info("hash", path) == this.host.info("digest", ir)) { return 0; }
-        }
       }
       this.files.replaceText(path, ir);
     }

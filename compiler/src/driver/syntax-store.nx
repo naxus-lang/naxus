@@ -1,23 +1,29 @@
+import { OutputFiles } from '../driver/output-files.nx';
+import { FileInfo } from '@naxus/io/file-info';
+import { FileEntries } from '@naxus/io/file-entries';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
 import { Files } from '@naxus/io/files';
-import { Host } from 'tooling';
 import { Manifest } from 'tooling';
 import { Numbers } from 'tooling';
 import { TokenTags } from '../syntax/lexer/token-tags.nx';
 import { NodeStream } from '../syntax/ast/node-stream.nx';
 import { SyntaxImage } from '../project/syntax-image.nx';
 
+import { Words } from '@naxus/io/words';
+
 class SyntaxStore {
-  constructor(private host: Host, private config: Manifest, private files: Files, private numbers: Numbers, private tokens: TokenTags, private nodes: NodeStream) {}
+  resetBuffer(): int { let buffer = new Words { first: 35 }; return buffer.clear(); }
+  constructor(private outputs: OutputFiles, private info: FileInfo, private entries: FileEntries, private temporary: TemporaryDirectory, private config: Manifest, private files: Files, private numbers: Numbers, private tokens: TokenTags, private nodes: NodeStream) {}
 
   open(image: SyntaxImage, compiler: string, options: List<string>): boolean {
-    if (this.host.perform("pack-reset", "", "", 0) != 0) { return false; }
+    if (this.resetBuffer() != 0) { return false; }
     if (compiler == "") { return false; }
     let root = this.config.storage(options);
-    if (this.host.perform("tree", root, this.config.cache(options), 0) != 0) { return false; }
+    if (this.entries.checkTree(root, this.config.cache(options)) == false) { return false; }
     let file = root + "/" + this.config.cache(options) + "/syntax";
-    if (this.host.perform("owned", file, "", 0) != 0) { return false; }
+    if (this.outputs.check(file) == false) { return false; }
     let prior = "";
-    if (this.host.exists(file)) { prior = this.files.readText(file); }
+    if (this.info.pointsToFile(file)) { prior = this.files.readText(file); }
     return image.open(compiler, prior, this.tokens.tags(), this.nodes.tags());
   }
 
@@ -28,11 +34,11 @@ class SyntaxStore {
     }
     if (image.dirty() == false) { return true; }
     let root = this.config.storage(options);
-    if (this.host.perform("tree", root, this.config.cache(options), 1) != 0) { return false; }
+    if (this.entries.createTree(root, this.config.cache(options)) == false) { return false; }
     let dir = root + "/" + this.config.cache(options);
-    let stage = this.host.info("stage", dir);
+    let stage = this.temporary.create(dir, ".naxus-stage-");
     if (stage == "") { return false; }
     this.files.writeText(stage + "/naxus", image.content());
-    return this.host.perform("publish", dir + "/syntax", stage, 0) == 0;
+    return this.outputs.write(dir + "/syntax", stage);
   }
 }

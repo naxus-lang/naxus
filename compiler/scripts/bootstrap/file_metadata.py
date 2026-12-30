@@ -34,7 +34,8 @@ def check_cache(sdk, work, mode, flags):
     copy = work / 'sdk'
     shutil.copytree(sdk, copy)
     suffix = '_debug' if mode == 'debug' else ''
-    bridge = copy / f'lib/naxus_bootstrap{suffix}.o'
+    assert not (copy / f'lib/naxus_bootstrap{suffix}.o').exists()
+    bridge = copy / 'runtime/naxus_llvm.c'
     archive = copy / f'lib/libnaxus_sha256{suffix}.a'
     env = dict(os.environ, NAXUS_SDK=str(copy))
     env.pop('NAXUS_BOOTSTRAP_TRACE', None)

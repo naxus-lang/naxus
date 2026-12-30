@@ -1,14 +1,14 @@
+import { TextScratch } from '@naxus/io/text-scratch';
 import { PackageBuild } from './package-build.nx';
-import { Host } from 'tooling';
 
 import { ProjectCli } from './project-cli.nx';
 
 class Cli {
-  constructor(private host: Host, private project: ProjectCli, private packages: PackageBuild) {}
+  constructor(private scratch: TextScratch, private project: ProjectCli, private packages: PackageBuild) {}
 
   run(args: List<string>): int {
     // Compiler strings stay on this thread. Parse jobs use child processes.
-    this.host.perform("compiler-text", "", "", 0);
+    this.scratch.open();
     if (args.length() > 0) {
       let cmd = args[0];
       if (cmd == "package-build") { return this.packages.run(args); }

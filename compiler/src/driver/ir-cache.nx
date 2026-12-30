@@ -1,23 +1,26 @@
+import { OutputFiles } from '../driver/output-files.nx';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { FileEntries } from '@naxus/io/file-entries';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
 import { Files } from '@naxus/io/files';
-import { Host } from 'tooling';
-import { nx_bootstrap_info } from 'tooling';
 import { Manifest } from 'tooling';
 
 class IrCache {
-  constructor(private host: Host, private files: Files, private manifest: Manifest) {}
+  constructor(private outputs: OutputFiles, private info: FileInfo, private sha: Sha256, private entries: FileEntries, private temporary: TemporaryDirectory, private files: Files, private manifest: Manifest) {}
 
   // Explanations run while the source graph is alive, before publication.
   // Inspect only an owned, complete IR/key pair and never create directories.
   previous(options: List<string>): string {
     let root = this.manifest.storage(options);
-    if (this.host.perform("tree", root, this.manifest.cache(options), 0) != 0) { return ""; }
+    if (this.entries.checkTree(root, this.manifest.cache(options)) == false) { return ""; }
     let dir = root + "/" + this.manifest.cache(options);
     let ir = dir + "/main.ll";
     let stamp = dir + "/key";
-    if (this.host.perform("owned", stamp, "", 0) != 0) { return ""; }
-    if (this.host.perform("owned", ir, "", 0) != 0) { return ""; }
-    if (this.host.exists(stamp) == false) { return ""; }
-    let hash = this.host.info("hash", ir);
+    if (this.outputs.check(stamp) == false) { return ""; }
+    if (this.outputs.check(ir) == false) { return ""; }
+    if (this.info.pointsToFile(stamp) == false) { return ""; }
+    let hash = this.sha.file(ir);
     if (hash == "") { return ""; }
     let prior = this.files.readText(stamp);
     if (prior.endsWith(hash) == false) { return ""; }
@@ -25,7 +28,7 @@ class IrCache {
   }
 
   expected(stamp: string, key: string): string {
-    if (this.host.exists(stamp) == false) { return ""; }
+    if (this.info.pointsToFile(stamp) == false) { return ""; }
     let prior = this.files.readText(stamp);
     if (prior.length() != key.length() + 64) { return ""; }
     if (prior.startsWith(key) == false) { return ""; }
@@ -36,9 +39,9 @@ class IrCache {
   // replace the file between ownership checks and reading.
   match(ir: string, digest: string): string {
     if (digest == "") { return ""; }
-    if (this.host.exists(ir) == false) { return ""; }
+    if (this.info.pointsToFile(ir) == false) { return ""; }
     let source = this.files.readText(ir);
-    if (digest == this.host.info("digest", source)) { return source; }
+    if (digest == this.sha.text(source)) { return source; }
     return "";
   }
 
@@ -48,14 +51,14 @@ class IrCache {
     if (this.manifest.get(options, "/stack", "") != "") { return ""; }
     if (this.manifest.get(options, "/strict", "") != "") { return ""; }
     let root = this.manifest.storage(options);
-    if (this.host.perform("tree", root, this.manifest.cache(options), 0) != 0) { return ""; }
+    if (this.entries.checkTree(root, this.manifest.cache(options)) == false) { return ""; }
     let dir = root + "/" + this.manifest.cache(options);
     let ir = dir + "/main.ll";
     let stamp = dir + "/key";
-    if (this.host.perform("owned", stamp, "", 0) != 0) { return ""; }
+    if (this.outputs.check(stamp) == false) { return ""; }
     let digest = this.expected(stamp, key);
     if (digest == "") { return ""; }
-    if (this.host.perform("owned", ir, "", 0) != 0) { return ""; }
+    if (this.outputs.check(ir) == false) { return ""; }
     return this.match(ir, digest);
   }
 
@@ -70,18 +73,13 @@ class IrCache {
   }
 
   publish(dir: string, ir: string, stamp: string, key: string, source: string): string {
-    let stage = this.host.info("stage", dir);
+    let stage = this.temporary.create(dir, ".naxus-stage-");
     if (stage == "") { return ""; }
     this.files.writeText(stage + "/main.ll", source);
-    let digest = nx_bootstrap_info("publish-ir", ir, stage);
-    if (digest == "") {
-      // Previous SDK hosts expose only the status of publication.
-      digest = this.host.info("digest", source);
-      if (this.host.perform("publish", ir, stage, 1) != 0) { return ""; }
-    }
+    let digest = this.outputs.publish(ir, stage, "main.ll");
     if (digest.length() != 64) { return ""; }
     this.files.writeText(stage + "/naxus", key + digest);
-    if (this.host.perform("publish", stamp, stage, 0) != 0) { return ""; }
+    if (this.outputs.publish(stamp, stage, "naxus") == "") { return ""; }
     return source;
   }
 }

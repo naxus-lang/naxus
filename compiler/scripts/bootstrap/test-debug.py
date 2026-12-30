@@ -151,7 +151,7 @@ def exercise(cli, work, env, page, client):
     call('stack', error='not-paused')
     call('break', file='main.nx', line=3, error='unresolved-position')
     call('break', file='search.nx', line=5, column=999, error='unresolved-position')
-    b = call('break', file='main.nx', line=10, column=46)['result']
+    b = call('break', file='main.nx', line=10, column=50)['result']
     assert b['actual']['source'] == b['requested']
     assert b['actual']['generated']['columnNumber'] >= 2
     c = call('break', file='search.nx', line=5, column=14)['result']
@@ -223,7 +223,7 @@ def exercise(cli, work, env, page, client):
       total = total + points;
     }
     if ("京都".contains(query)) {
-      let points = 1;
+      let points: i64 = 1;
       total = total + points;
     }
     let label = "𠮷"; if ("大阪".contains(query)) { total = 0; }
@@ -268,6 +268,12 @@ def main(sdk):
     with TemporaryDirectory() as tmp:
         work = Path(tmp) / 'app'
         sample(work)
+        # A later reload replaces the int-returning service with an i64
+        # service. Keep the DOM output lossless across both signatures.
+        main = work / 'main.nx'
+        before = 'setInt("total", this.search.sum(query))'
+        assert main.read_text().count(before) == 1
+        main.write_text(main.read_text().replace(before, 'setI64("total", i64(this.search.sum(query)))'))
         args = [cli, 'debug', '--stdio', '--headless']
         assert subprocess.run([cli, 'debug', '--invalid'], cwd=work, env=env).returncode == 2
         with events(work) as page, (work.parent / 'stderr').open('wb') as err:

@@ -44,7 +44,7 @@ def boundary(path, source):
     source = re.sub(r"(?m)^\s*import\s+[^;]+;", "", source)
     # A lone companion must still prevent falling back to raw sources.
     if path == STORE:
-        marker = 'this.host.perform("absent", definition + ".sources", "", 0)'
+        marker = 'this.info.isMissing(definition + ".sources") == false'
         assert marker in method(source, "present"), "incomplete pair"
         source = source.replace(marker, "", 1)
     assert not re.search(r'\.sources[\x27"]|\bcompiledSource\b|\bauthor\s*:\s*boolean', source), "author inventory"
@@ -104,7 +104,7 @@ def routes(files):
             "this.driver.configured(", '"/generated-package"')
     require("compiler/src/driver/analysis-input.nx", "entry", "this.config.entry(root, options)")
     require(BUILD, "run", 'let root = stage + "/project"', 'let dir = stage + "/result"',
-            'this.host.perform("absent", dir, "", 0)', 'this.host.perform("absent", stage + "/build"',
+            'this.info.isMissing(dir) == false', 'this.info.isMissing(stage + "/build") == false',
             "this.build(stage, root, options)", 'if (kind == "") { return 1; }',
             'let generated = stage + "/build/"', "this.packages.copyFile(generated, api)",
             "this.store.verifyPair(dir, api)", "this.publication.evidence(", 'this.files.writeText(stage + "/proof"')

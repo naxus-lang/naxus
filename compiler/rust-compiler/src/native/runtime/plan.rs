@@ -123,8 +123,6 @@ pub(super) fn select(ir: &str, test: bool) -> Result<Vec<Input>, String> {
             units.extend(["sha256", "core"]);
         } else if *name == "nx_path_kind" {
             units.extend(["file_kind", "core"]);
-        } else if name.starts_with("nx_bootstrap_") {
-            units.insert("bootstrap");
         } else if name.starts_with("nx_path_") {
             units.extend(["path", "core"]);
         } else if name.starts_with("nx_process_") {

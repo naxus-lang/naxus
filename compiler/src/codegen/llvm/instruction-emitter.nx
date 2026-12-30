@@ -488,10 +488,7 @@ class InstructionEmitter {
       return msg + "store i1 true, ptr %failed br label %propagate dead" + id + ": ";
     }
     if (op.startsWith("throw:")) {
-      let tag = 0;
-      for (let i = 0; i < index; i = i + 1) {
-        if (values[i].op == "catch:" + v.typeName) { tag = i + 1; }
-      }
+      let tag = this.format.errorTag(values, v.typeName);
       let payload = "%phase" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 store ptr @view" + id + ", ptr %phase" + id + " ";
       payload = payload + this.format.widen("%position." + id, a) + "%offset" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 2 store i64 %position." + id + ", ptr %offset" + id + " ";
       payload = payload + "%tag" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 " + this.format.id(tag) + ", ptr %tag" + id + " ";

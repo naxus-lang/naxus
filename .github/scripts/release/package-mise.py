@@ -29,7 +29,8 @@ if platform.system() != 'Darwin' or platform.machine() != 'arm64':
 # must have its resources in the index before replacing a previous archive.
 resources = subprocess.check_output(
     ['git', 'ls-files', 'runtime', 'packages/@naxus'], text=True).splitlines()
-for required in ('runtime/naxus_rt.c', 'packages/@naxus/io/files.nx'):
+for required in ('runtime/naxus_rt.c', 'runtime/naxus_llvm.c', 'runtime/naxus_libraries.txt',
+                 'packages/@naxus/io/files.nx'):
     if required not in resources:
         raise SystemExit(f'Missing tracked SDK resource: {required}')
 subprocess.run(['python3', '-B', 'scripts/build-llvm.py'], check=True)
@@ -78,7 +79,7 @@ files = {
 }
 # Only ship tracked resources, never local projects, keys or generated files.
 for name in resources:
-    if Path(name).suffix in ('.c', '.h', '.S', '.nx') or Path(name).name == 'naxus.toml':
+    if Path(name).suffix in ('.c', '.h', '.S', '.nx') or Path(name).name in ('naxus.toml', 'naxus_libraries.txt'):
         files[name] = Path(name)
 for name in ('LICENSE', 'LICENSE-APACHE', 'LICENSE-MIT', 'THIRD_PARTY.md'):
     files['licenses/' + name] = ROOT.parent / name

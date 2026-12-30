@@ -31,7 +31,6 @@ enum NativeFeature {
   Environment;
   Entries;
   Llvm;
-  Bootstrap;
   Kv;
   Tasks;
   Reactive;

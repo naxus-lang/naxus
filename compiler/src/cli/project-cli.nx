@@ -1,3 +1,7 @@
+import { MonotonicClock } from '@naxus/process/monotonic-clock';
+import { ClangLinker } from '../native/linker/clang-linker.nx';
+import { FileInfo } from '@naxus/io/file-info';
+import { Installation } from '@naxus/process/installation';
 import { QueryCache } from '../driver/query-cache.nx';
 import { AnalysisInput } from '../driver/analysis-input.nx';
 import { BuildOutput } from '../project/build-output.nx';
@@ -14,10 +18,9 @@ import { ProjectBuild } from '../driver/project-build.nx';
 import { CompilerDriver } from '../driver/compiler-driver.nx';
 import { Numbers } from 'tooling';
 import { Path } from '@naxus/path/path';
-import { Host } from 'tooling';
 
 class ProjectCli {
-  constructor(private input: AnalysisInput, private resolver: PackageGraph, private buildOptions: BuildOptions, private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private output: BuildOutput, private scaffold: Scaffold, private numbers: Numbers) {}
+  constructor(private timer: MonotonicClock, private linker: ClangLinker, private input: AnalysisInput, private resolver: PackageGraph, private buildOptions: BuildOptions, private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private info: FileInfo, private location: Installation, private projects: ProjectBuild, private output: BuildOutput, private scaffold: Scaffold, private numbers: Numbers) {}
 
   usage(): int {
     console.log("naxus add <name> <constraint> [--dev] | remove <name> [--dev]");
@@ -63,7 +66,7 @@ class ProjectCli {
     let cmd = args[0];
     if (cmd == "--help") { return this.usage(); }
     if (cmd == "--version") { console.log("naxus 0.1.0-alpha.2 (self-hosted)"); return 0; }
-    let sdk = this.host.info("sdk", "");
+    let sdk = this.location.root("NAXUS_SDK");
     if (sdk == "") { console.log("missing SDK"); return 1; }
     if (cmd == "parse-tree") { if (args.length() != 3) { return 2; } return this.driver.execute(args, "", 0); }
     if (cmd == "case") { return this.tests.worker(args, sdk); }
@@ -71,10 +74,10 @@ class ProjectCli {
     if (cmd == "spec") { return this.tests.run(args, sdk); }
     if (cmd == "editor") { return this.editor.request(args, sdk, syntax, queries); }
     if (cmd == "doctor") {
-      if (this.host.exists(sdk + "/lib/libnaxus_llvm.dylib") == false) { return 1; }
-      if (this.host.exists(sdk + "/runtime/naxus_rt.c") == false) { return 1; }
-      if (this.host.exists(sdk + "/packages/@naxus/io/files.nx") == false) { return 1; }
-      if (this.host.perform("doctor", sdk, "", 0) != 0) { return 1; }
+      if (this.info.pointsToFile(sdk + "/lib/libnaxus_llvm.dylib") == false) { return 1; }
+      if (this.info.pointsToFile(sdk + "/runtime/naxus_rt.c") == false) { return 1; }
+      if (this.info.pointsToFile(sdk + "/packages/@naxus/io/files.nx") == false) { return 1; }
+      if (this.linker.check(sdk) != 0) { return 1; }
       console.log("SDK " + sdk, "doctor: OK");
       return 0;
     }
@@ -143,14 +146,14 @@ class ProjectCli {
       if (build.count > 0) { request.add(build.policy); }
     } else { request.add(cmd); }
     if (incremental) { options.add("/cache"); options.add("yes"); }
-    let start = "";
+    let start: i64 = 0;
     if (build.timings) {
-      start = this.host.info("clock", "");
+      start = this.timer.now();
       options.add("/timings");
       options.add("yes");
     }
     let status = this.driver.request(request, sdk + "/packages", this.config.number(level, 64), options, syntax);
-    if (build.timings) { console.log("elapsed ns " + this.host.info("clock", start)); }
+    if (build.timings) { console.log("elapsed ns " + this.numbers.wideDecimal(this.timer.now() - start)); }
     return status;
   }
 }

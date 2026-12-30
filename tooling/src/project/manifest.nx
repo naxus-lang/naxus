@@ -1,11 +1,12 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { LineEnding } from '@naxus/io/line-ending';
 import { Versions } from './versions.nx';
 import { Files } from '@naxus/io/files';
 import { Path } from '@naxus/path/path';
-import { Host } from '../native/host.nx';
 
 // Keep project options per request, including [paths] used by the loader.
 class Manifest {
-  constructor(private versions: Versions, private files: Files, private paths: Path, private host: Host) {}
+  constructor(private versions: Versions, private files: Files, private paths: Path, private info: FileInfo, private ending: LineEnding) {}
 
   javascript(options: List<string>): boolean {
     if (this.get(options, "/target", "") != "js") { return false; }
@@ -45,7 +46,7 @@ class Manifest {
   discoverCanonical(start: string): string {
     let dir = start;
     for (; dir != ""; ) {
-      if (this.host.exists(dir + "/naxus.toml")) { return dir; }
+      if (this.info.pointsToFile(dir + "/naxus.toml")) { return dir; }
       if (dir == "/") { return ""; }
       dir = this.paths.parent(dir);
     }
@@ -261,7 +262,7 @@ class Manifest {
 
   // Record the requested header or assignment during the same validated scan.
   parse(root: string, text: string, options: List<string>, locate: string, span: List<int>): boolean {
-    let source = text + this.host.line();
+    let source = text + this.ending.lf();
     let section = "";
     let start = 0;
     let quote = 0;
@@ -328,7 +329,7 @@ class Manifest {
 
   nearbyEntry(file: string): string {
     let main = this.paths.parent(file) + "/main.nx";
-    if (this.host.exists(main)) { return main; }
+    if (this.info.pointsToFile(main)) { return main; }
     return file;
   }
 
@@ -336,8 +337,8 @@ class Manifest {
     let path = this.get(options, "/entry", "");
     if (path == "") {
       path = "main.nx";
-      if (this.host.exists(root + "/src/main.nx")) {
-        if (this.host.exists(root + "/main.nx")) { return ""; }
+      if (this.info.pointsToFile(root + "/src/main.nx")) {
+        if (this.info.pointsToFile(root + "/main.nx")) { return ""; }
         path = "src/main.nx";
       }
     }

@@ -367,7 +367,6 @@ class NativeBindings {
         if (sourcePath.endsWith("/@naxus/text/text-ffi.nx")) { bytes = edge.target; }
         if (sourcePath.endsWith("/@naxus/test/test-ffi.nx")) { tests = edge.target; }
         if (sourcePath.endsWith("/native/llvm-ffi.nx")) { backend = edge.target; }
-        if (sourcePath.endsWith("/native/bootstrap-ffi.nx")) { backend = edge.target; }
         if (sourcePath.endsWith("/@naxus/path/path-ffi.nx")) { path = edge.target; }
         if (sourcePath.endsWith("/@naxus/process/process-ffi.nx")) { process = edge.target; }
         if (sourcePath.endsWith("/@naxus/io/io-ffi.nx")) { target = edge.target; }

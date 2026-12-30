@@ -1,4 +1,6 @@
-import { Host, Manifest } from 'tooling';
+import { FileInfo } from '@naxus/io/file-info';
+import { LineEnding } from '@naxus/io/line-ending';
+import { Manifest } from 'tooling';
 import { Files } from '@naxus/io/files';
 import { NativeInputKind } from '../linker/native-input-kind.nx';
 import { NativePlan } from '../linker/native-plan.nx';
@@ -6,7 +8,7 @@ import { NativePlan } from '../linker/native-plan.nx';
 // Each SDK record describes one private contract. Only bare names are
 // allowed, so a record cannot add an arbitrary path or linker option.
 class SdkProvider {
-  constructor(private host: Host, private files: Files, private names: Manifest) {}
+  constructor(private info: FileInfo, private ending: LineEnding, private files: Files, private names: Manifest) {}
 
   dependency(kind: string, name: string, pending: List<string>, plan: NativePlan): boolean {
     if (kind == "library") {
@@ -24,8 +26,8 @@ class SdkProvider {
 
   read(dir: string, contract: string, pending: List<string>, plan: NativePlan): boolean {
     let path = dir + "naxus_" + contract + ".txt";
-    if (this.host.exists(path) == false) { return false; }
-    let data = this.files.readText(path) + this.host.line();
+    if (this.info.pointsToFile(path) == false) { return false; }
+    let data = this.files.readText(path) + this.ending.lf();
     let start = 0;
     let implementation = false;
     for (let end = 0; end < data.length(); end = end + 1) {

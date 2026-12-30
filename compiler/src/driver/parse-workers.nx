@@ -1,13 +1,15 @@
+import { Jobs } from '@naxus/process/jobs';
+import { Environment } from '@naxus/process/environment';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
 import { Lexer } from '../syntax/lexer/lexer.nx';
 import { Parser } from '../syntax/parser/parser.nx';
 import { NodeStream } from '../syntax/ast/node-stream.nx';
 import { Loader } from '../source/loader.nx';
-import { Host } from 'tooling';
 
 class ParseWorkers {
-  constructor(private paths: Path, private files: Files, private lexer: Lexer, private parser: Parser, private stream: NodeStream, private loader: Loader, private host: Host) {}
+  constructor(private processes: Jobs, private environment: Environment, private paths: Path, private files: Files, private lexer: Lexer, private parser: Parser, private stream: NodeStream, private loader: Loader, private temporary: TemporaryDirectory) {}
 
   worker(dir: string): int {
     let tokens = this.lexer.tokenize(this.files.readText(dir + "/main.nx"));
@@ -43,22 +45,30 @@ class ParseWorkers {
     let queue = new List<string> {};
     queue.add(this.paths.canonical(entry));
     for (let start = 0; start < queue.length(); ) {
+      let children = new List<int> {};
       let dirs = new List<string> {};
       let sources = new List<string> {};
       let total = queue.length() - start;
       if (total > jobs) { total = jobs; }
       for (let j = 0; j < total; j = j + 1) {
-        let dir = this.host.info("stage", "");
+        let dir = this.temporary.create("", ".naxus-stage-");
         if (dir == "") { return false; }
         let source = this.files.readText(queue[start + j]);
         sources.add(source);
         dirs.add(dir);
         this.files.writeText(dir + "/main.nx", source);
-        if (this.host.perform("parse", dir, "", j) != 0) { return false; }
+        let args = new List<string> {};
+        args.add(this.environment.executable());
+        args.add("parse-tree");
+        args.add(dir);
+        args.add("");
+        let id = this.processes.start(this.processes.arguments(args), "", "", dir + "/stdout", 0);
+        if (id == 0) { return false; }
+        children.add(id);
       }
       for (let j = 0; j < total; j = j + 1) {
         let file = queue[start + j];
-        if (this.host.perform("wait", "", "", j) == 0) {
+        if (this.processes.wait(children[j], -1) == 0) {
           options.add("tree/" + file);
           options.add(sources[j]);
           options.add("/nodes");

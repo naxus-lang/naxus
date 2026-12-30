@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
+import shutil
 import subprocess
 import sys
 
@@ -38,7 +39,7 @@ def verify(root, sdk):
 
     def run(*args, error=None, cwd=root, traced=True):
         current = env.copy()
-        # The host disables executable reuse when link tracing is enabled.
+        # The linker disables executable reuse when link tracing is enabled.
         if not traced:
             current.pop('NAXUS_BOOTSTRAP_TRACE', None)
         p = subprocess.run(args, cwd=cwd, env=current, text=True, capture_output=True, timeout=60)
@@ -100,6 +101,26 @@ class App {
     manifest.write_text(MODULE + TARGETS + LINKS + DECL)
     trace(build(), 1)
     pristine = exe.read_bytes()
+    # Use a private SDK copy. A manifest cannot add to its allowlist,
+    # and changing the SDK must take effect even on an IR cache hit.
+    with TemporaryDirectory() as path:
+        local = Path(path).resolve() / 'sdk'
+        shutil.copytree(sdk, local)
+        names = local / 'runtime/naxus_libraries.txt'
+        saved = names.read_text()
+        saved_cli = cli
+        cli = local / 'bin/naxus'
+        env['NAXUS_SDK'] = str(local)
+        trace(build(), 1)
+        for text in ('', 'iconvX\n', 'iconv ../invalid header.h\n'):
+            names.write_text(text)
+            failed = build(error='native link failed')
+            assert 'iconv' in failed.stdout and 'link\t' not in failed.stderr, failed
+            assert exe.read_bytes() == pristine
+        names.write_text(saved)
+        trace(build(), 1)
+        cli = saved_cli
+        env['NAXUS_SDK'] = str(sdk)
     manifest.write_text(MODULE + TARGETS + LINKS + DECL.replace('iconv', 'unavailable'))
     bad = build(error='native link failed')
     assert 'unavailable' in bad.stdout + bad.stderr and 'link\t' not in bad.stderr

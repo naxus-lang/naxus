@@ -1,4 +1,9 @@
-import { Host } from 'tooling';
+import { FileMetadata } from '@naxus/io/file-metadata';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { FileEntries } from '@naxus/io/file-entries';
+import { LineEnding } from '@naxus/io/line-ending';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
 import { Numbers } from 'tooling';
 import { Emitter } from '../codegen/llvm/emitter.nx';
 import { ExternalPolicy } from '../codegen/llvm/external-policy.nx';
@@ -8,7 +13,7 @@ import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
 
 class SplitBuild {
-  constructor(private host: Host, private numbers: Numbers, private files: Files, private paths: Path, private emitter: Emitter, private body: BodyEmitter) {}
+  constructor(private metadata: FileMetadata, private info: FileInfo, private sha: Sha256, private entries: FileEntries, private ending: LineEnding, private temporary: TemporaryDirectory, private numbers: Numbers, private files: Files, private paths: Path, private emitter: Emitter, private body: BodyEmitter) {}
 
   slot(parts: List<string>, offset: int, count: int, policy: string): int {
     let name = parts[offset];
@@ -26,12 +31,12 @@ class SplitBuild {
     return hash;
   }
 
-  inventory(directory: string, stage: string, header: string): boolean {
+  inventory(directory: string, stage: string, header: string, ownedFiles: List<string>, retained: List<string>): boolean {
     let entries = this.files.list(directory);
     let stamp = directory + "/.naxus-units";
     let count = 0;
-    if (this.host.perform("absent", stamp, "", 0) != 0) {
-      if (this.host.perform("regular", stamp, "", 0) != 0) { return false; }
+    if (this.info.isMissing(stamp) == false) {
+      if (this.info.isFile(stamp) == false) { return false; }
       let expected = this.files.readText(stamp);
       if (expected.startsWith(header) == false) { return false; }
       count = (expected.length() - header.length()) / 65;
@@ -40,12 +45,16 @@ class SplitBuild {
       let text = header;
       for (let i = 0; i < count; i = i + 1) {
         let file = directory + "/unit" + this.numbers.decimal(i) + ".ll";
-        if (this.host.perform("regular", file, "", 0) != 0) { return false; }
-        let hash = this.host.info("hash", file);
+        if (this.info.isFile(file) == false) { return false; }
+        let hash = this.sha.file(file);
         if (hash == "") { return false; }
-        text = text + hash + this.host.line();
+        ownedFiles.add("unit" + this.numbers.decimal(i) + ".ll");
+        ownedFiles.add(hash);
+        text = text + hash + this.ending.lf();
       }
       if (text != expected) { return false; }
+      ownedFiles.add(".naxus-units");
+      ownedFiles.add(this.sha.text(expected));
     }
     for (let i = 0; i < entries.length(); i = i + 1) {
       let entry = entries[i];
@@ -59,7 +68,8 @@ class SplitBuild {
       // Link unrelated files into the new directory. A name collision with
       // a newly requested unit fails before the directory swap.
       if (owned == false) {
-        if (this.host.perform("retain", directory + "/" + entry.name, stage + "/" + entry.name, 0) != 0) { return false; }
+        retained.add(entry.name);
+        if (this.metadata.link(directory + "/" + entry.name, stage + "/" + entry.name) != 0) { return false; }
       }
     }
     return true;
@@ -68,7 +78,7 @@ class SplitBuild {
   write(entry: string, dest: string, count: int, policy: string, values: List<CheckedValue>, root: int, external: ExternalPolicy): int {
     let parent = this.paths.canonical(this.paths.parent(dest));
     if (parent == "") { return 1; }
-    let header = "naxus-units-v1 " + this.host.info("digest", this.paths.canonical(entry)) + this.host.line();
+    let header = "naxus-units-v1 " + this.sha.text(this.paths.canonical(entry)) + this.ending.lf();
     let manifest = header;
     let parts = new List<string> {};
     let main = "";
@@ -78,7 +88,7 @@ class SplitBuild {
     if (ordinary) { main = this.body.configured(values, root, false, true, parts, false, 1, false, external, false); }
     else { main = this.emitter.configured(values, root, 1, false, external, false); parts.add(""); }
     if (main == "") { return 1; }
-    let stage = this.host.info("stage", parent);
+    let stage = this.temporary.create(parent, ".naxus-stage-");
     if (stage == "") { return 1; }
     let slots = new List<int> {};
     for (let i = 0; i < parts.length() - 1; i = i + 3) { slots.add(this.slot(parts, i, count, policy)); }
@@ -91,15 +101,26 @@ class SplitBuild {
         ir = ir + " " + parts[part];
       }
       this.files.writeText(stage + "/unit" + this.numbers.decimal(unit) + ".ll", ir);
-      manifest = manifest + this.host.info("digest", ir) + this.host.line();
+      manifest = manifest + this.sha.text(ir) + this.ending.lf();
     }
     this.files.writeText(stage + "/.naxus-units", manifest);
-    let replace = 0;
-    if (this.host.perform("absent", dest, "", 0) != 0) {
-      if (this.host.perform("directory", dest, "", 0) != 0) { return 1; }
-      if (this.inventory(dest, stage, header) == false) { console.log("unmanaged output", dest); return 1; }
-      replace = 1;
+    if (this.info.isMissing(dest) == false) {
+      if (this.info.isDirectory(dest) == false) { return 1; }
+      let ownedFiles = new List<string> {};
+      let retained = new List<string> {};
+      if (this.inventory(dest, stage, header, ownedFiles, retained) == false) { console.log("unmanaged output", dest); return 1; }
+      if (this.entries.exchange(stage, dest) != 0) { return 1; }
+      // The former output is no longer our private temporary directory.
+      // Only drop inventoried names. Leave concurrent changes in place.
+      for (let i = 0; i < retained.length(); i = i + 1) {
+        this.metadata.dropLink(stage + "/" + retained[i], dest + "/" + retained[i]);
+      }
+      for (let i = 0; i < ownedFiles.length(); i = i + 2) {
+        this.metadata.removeMatching(stage + "/" + ownedFiles[i], ownedFiles[i + 1]);
+      }
+      if (this.metadata.removeEmpty(stage) != 0) { console.log("retained modified files", stage); }
+      return 0;
     }
-    return this.host.perform("swap", stage, dest, replace);
+    return this.entries.move(stage, dest);
   }
 }

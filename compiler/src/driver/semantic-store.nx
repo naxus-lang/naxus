@@ -1,5 +1,9 @@
+import { OutputFiles } from '../driver/output-files.nx';
+import { FileInfo } from '@naxus/io/file-info';
+import { FileEntries } from '@naxus/io/file-entries';
+import { LineEnding } from '@naxus/io/line-ending';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
 import { Files } from '@naxus/io/files';
-import { Host } from 'tooling';
 import { Manifest } from 'tooling';
 import { Numbers } from 'tooling';
 import { SourceGraph } from '../source/source-graph.nx';
@@ -10,7 +14,7 @@ import { SourceFingerprint } from './source-fingerprint.nx';
 // Keep the exact input graph with its checked rows. IR and syntax publication
 // can succeed or fail independently and may belong to a different request.
 class SemanticStore {
-  constructor(private host: Host, private files: Files, private config: Manifest, private numbers: Numbers,
+  constructor(private outputs: OutputFiles, private info: FileInfo, private entries: FileEntries, private ending: LineEnding, private temporary: TemporaryDirectory, private files: Files, private config: Manifest, private numbers: Numbers,
               private impact: DependencyImpact, private fingerprint: SourceFingerprint) {}
 
   // A decimal length avoids scanning each operation twice. Only consume
@@ -40,12 +44,12 @@ class SemanticStore {
 
   open(graph: SourceGraph, key: string, records: List<string>, options: List<string>, cache: CheckedBodies): string {
     let root = this.config.storage(options);
-    if (this.host.perform("tree", root, this.config.cache(options), 0) != 0) { return ""; }
+    if (this.entries.checkTree(root, this.config.cache(options)) == false) { return ""; }
     let file = root + "/" + this.config.cache(options) + "/semantic";
-    if (this.host.perform("owned", file, "", 0) != 0) { return ""; }
-    if (this.host.exists(file)) {
+    if (this.outputs.check(file) == false) { return ""; }
+    if (this.info.pointsToFile(file)) {
       let data = this.files.readText(file);
-      let split = data.indexOf(this.host.line());
+      let split = data.indexOf(this.ending.lf());
       if (split > 0) {
         let prior = data.substring(0, split);
         let reasons = new List<int> {};
@@ -84,18 +88,18 @@ class SemanticStore {
     if (cache.count() == 0) { return true; }
     if (key == prior) { if (cache.count() == cache.reused()) { return true; } }
     let root = this.config.storage(options);
-    if (this.host.perform("tree", root, this.config.cache(options), 1) != 0) { return false; }
+    if (this.entries.createTree(root, this.config.cache(options)) == false) { return false; }
     let dir = root + "/" + this.config.cache(options);
-    let stage = this.host.info("stage", dir);
+    let stage = this.temporary.create(dir, ".naxus-stage-");
     if (stage == "") { return false; }
     let rows = new List<string> {};
-    let line = this.host.line();
+    let line = this.ending.lf();
     rows.add(key + line);
     for (let i = 0; i < count; i = i + 1) {
       let row = cache.saved(i);
       rows.add(this.numbers.decimal(row.length()) + ":" + row + line);
     }
     this.files.writeText(stage + "/naxus", this.fingerprint.join(rows, 0, rows.length()));
-    return this.host.perform("publish", dir + "/semantic", stage, 0) == 0;
+    return this.outputs.write(dir + "/semantic", stage);
   }
 }

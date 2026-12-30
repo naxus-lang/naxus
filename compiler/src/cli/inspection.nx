@@ -1,3 +1,4 @@
+import { LineEnding } from '@naxus/io/line-ending';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 import { ValueLayout } from '../semantic/layout/value-layout.nx';
@@ -5,10 +6,9 @@ import { TypeLayout } from '../semantic/layout/type-layout.nx';
 import { FieldPosition } from '../semantic/layout/field-position.nx';
 import { Declarations } from '../semantic/application/declarations.nx';
 import { Numbers } from 'tooling';
-import { Host } from 'tooling';
 
 class Inspection {
-  constructor(private decl: Declarations, private layouts: ValueLayout, private numbers: Numbers, private host: Host) {}
+  constructor(private decl: Declarations, private layouts: ValueLayout, private numbers: Numbers, private ending: LineEnding) {}
 
   constructorNode(g: SourceGraph, f: int): int {
     for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
@@ -44,7 +44,7 @@ class Inspection {
     let order = new List<int> {};
     console.log("DI グラフ（App から ctor 閉包）");
     if (this.visit(g, 0, order, "|") == false) { return 1; }
-    console.log(this.host.line() + "アリーナ配置");
+    console.log(this.ending.lf() + "アリーナ配置");
     let total = 0;
     for (let i = 0; i < order.length(); i = i + 1) {
       let f = order[i];
@@ -58,7 +58,7 @@ class Inspection {
       console.log("  " + name + " @ offset " + this.numbers.decimal(total) + " size " + this.numbers.decimal(size) + " bytes");
       total = total + size;
     }
-    console.log(this.host.line() + "合計: " + this.numbers.decimal(total) + " bytes");
+    console.log(this.ending.lf() + "合計: " + this.numbers.decimal(total) + " bytes");
     return 0;
   }
 

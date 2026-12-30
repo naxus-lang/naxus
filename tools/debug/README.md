@@ -1,7 +1,7 @@
 # Browser debugger
 
 Build the [self-hosted development SDK](../../README.md#self-hosted-development-workspace).
-The SDK links this Naxus entry point with a private macOS host. In the
+The SDK builds the debugger from its Naxus entry point. In the
 [browser example](../../compiler/examples/browser/) run:
 
 ```sh
@@ -99,8 +99,9 @@ The observer gets no input, payload, exception text, row key or DOM handle.
 ## Boundaries
 
 - [Session](src/features/session/) owns CDP request IDs, events and JSON Lines.
-  [The host](../../compiler/runtime/naxus_debug.h) spawns only the SDK dev server
-  and an isolated Chrome, multiplexes pipes and provides loopback I/O.
+  [Protocol](src/features/session/protocol.nx) starts the SDK dev server
+  and an isolated Chrome through [RecordPipes](../../compiler/packages/@naxus/process/record-pipes.nx).
+  The debugger uses [LoopbackSocket](../../compiler/packages/@naxus/io/loopback-socket.nx) to fetch maps.
   The browser pipe is NUL-delimited. No browser debugging port is opened.
 - [Mapping](src/features/source-map/) fetches the versioned map from the
   local server using the script's SourceMap header reported by Chrome.

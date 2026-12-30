@@ -1,8 +1,8 @@
-import { nx_bootstrap_info, nx_bootstrap_fs } from 'tooling';
+import { TextBatch } from '@naxus/io/text-batch';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 
-// Slots address the ordered method headers, never SSA indices. The host
+// Slots address the ordered method headers, never SSA indices. The text batch
 // receives owned byte fragments, no pointers into the checked graph.
 object MethodOutput {
   private active: int;
@@ -14,7 +14,8 @@ object MethodOutput {
     for (let i = 0; i < values.length(); i = i + 1) {
       if (values[i].op == "finish") { count = count + 1; }
       if (count >= 8) {
-        if (nx_bootstrap_fs("text-open", ", ", " ", 0) == 0) { this.active = 1; }
+        let batch = new TextBatch { workers: 1 };
+        if (batch.open(", ", " ") == 0) { this.active = 1; }
         return this.active == 1;
       }
     }
@@ -27,13 +28,15 @@ object MethodOutput {
     if (end + 1 < values.length()) {
       if (values[end + 1].left == start) { return false; }
     }
-    if (nx_bootstrap_fs("text-group", "", "", 0) != 0) { this.failed = 1; }
+    let batch = new TextBatch { workers: 1 };
+    if (batch.group() != 0) { this.failed = 1; }
     slots.add(slot);
     return true;
   }
 
   put(a: string, b: string, fields: int): void {
-    if (nx_bootstrap_fs("text-put", a, b, i64(fields)) != 0) { this.failed = 1; }
+    let batch = new TextBatch { workers: 1 };
+    if (batch.put(a, b, fields) != 0) { this.failed = 1; }
   }
 
   // Traps, casts, and non-integer operations use the ordinary emitter.
@@ -51,11 +54,12 @@ object MethodOutput {
   }
 
   // Copy the borrowed view before the group storage is released.
-  next(): string { return nx_bootstrap_info("text-next", "", ""); }
+  next(): string { let batch = new TextBatch { workers: 1 }; return batch.next(); }
 
   publish(slots: List<int>, methods: List<string>, ordered: List<string>, workers: int, timed: boolean): boolean {
     if (this.active == 0) { return true; }
-    if (nx_bootstrap_fs("text-run", "", "", i64(workers)) != 0) { this.failed = 1; }
+    let batch = new TextBatch { workers: workers };
+    if (batch.render() != 0) { this.failed = 1; }
     let next = 0;
     for (let i = 0; i < methods.length(); i = i + 1) {
       let body = "";
@@ -68,7 +72,7 @@ object MethodOutput {
       }
       ordered.add(methods[i] + body);
     }
-    if (nx_bootstrap_fs("text-reset", "", "", 0) != 0) { return false; }
+    if (batch.clear() != 0) { return false; }
     if (timed) { console.log("IR methods", next); }
     if (next != slots.length()) { return false; }
     return this.failed == 0;

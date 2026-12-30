@@ -1,11 +1,11 @@
+import { FileInfo } from '@naxus/io/file-info';
 import { BuildArguments } from './build-arguments.nx';
 import { Manifest } from 'tooling';
 import { Numbers } from 'tooling';
 import { Path } from '@naxus/path/path';
-import { Host } from 'tooling';
 
 class BuildOptions {
-  constructor(private paths: Path, private host: Host, private config: Manifest, private numbers: Numbers) {}
+  constructor(private paths: Path, private info: FileInfo, private config: Manifest, private numbers: Numbers) {}
 
   error(status: int): BuildArguments {
     return new BuildArguments {
@@ -76,7 +76,7 @@ class BuildOptions {
         if (i >= args.length()) { return this.error(2); }
         let link = this.paths.canonical(args[i]);
         if (link.contains("|")) { return this.error(2); }
-        if (this.host.exists(link) == false) { return this.error(1); }
+        if (this.info.pointsToFile(link) == false) { return this.error(1); }
         links = links + "|" + link;
         found = true;
       }

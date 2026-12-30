@@ -1,3 +1,5 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
 import { CssParser } from './css-parser.nx';
 import { RouteChecks } from '../routing/route-checks.nx';
 import { ViewPlan } from './view-plan.nx';
@@ -5,7 +7,6 @@ import { ViewType } from './view-type.nx';
 import { ViewScopes } from './view-scopes.nx';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
-import { Host } from 'tooling';
 import { SourceGraph } from '../source/source-graph.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { TokenKind } from '../syntax/lexer/token-kind.nx';
@@ -19,7 +20,7 @@ import { TemplateParser } from './template-parser.nx';
 import { TemplateChecker } from './template-checker.nx';
 
 class Templates {
-  constructor(private routing: RouteChecks, private scopes: ViewScopes, private files: Files, private paths: Path, private host: Host, private diagnostics: Diagnostics,
+  constructor(private routing: RouteChecks, private scopes: ViewScopes, private files: Files, private paths: Path, private info: FileInfo, private sha: Sha256, private diagnostics: Diagnostics,
     private fields: ComponentFields, private parser: TemplateParser, private checker: TemplateChecker) {}
 
   fail(g: SourceGraph, f: int, n: int, reason: string): string {
@@ -82,7 +83,7 @@ class Templates {
             let folder = this.paths.parent(g.path(f));
             let sheet = this.paths.canonical(folder + "/" + css);
             if (sheet.startsWith(folder + "/") == false) { return this.fail(g, f, n, "missing or external desktop CSS " + css); }
-            if (this.host.exists(sheet) == false) { return this.fail(g, f, n, "missing desktop CSS " + css); }
+            if (this.info.pointsToFile(sheet) == false) { return this.fail(g, f, n, "missing desktop CSS " + css); }
             style = sheet;
           }
         }
@@ -95,7 +96,7 @@ class Templates {
     let dir = this.paths.parent(g.path(f));
     let full = this.paths.canonical(dir + "/" + path);
     if (full.startsWith(dir + "/") == false) { return this.fail(g, f, key, "missing or external template " + path); }
-    if (this.host.exists(full) == false) { return this.fail(g, f, key, "missing template " + path); }
+    if (this.info.pointsToFile(full) == false) { return this.fail(g, f, key, "missing template " + path); }
     sheets.add(style);
     plan.declare(new ViewType { file: f, name: g.wordAt(f, root), selector: selector, scope: scope, component: true });
     return full;
@@ -122,7 +123,7 @@ class Templates {
     }
     let text = this.files.readText(input);
     let file = g.attachTemplate(f, path, text);
-    if (g.tracing()) { console.log("template", path, this.host.info("digest", text)); }
+    if (g.tracing()) { console.log("template", path, this.sha.text(text)); }
     let tree = new TemplateTree { file: file, text: text, parts: new List<TemplatePart> {},
       uses: new List<UiExpression> {}, argument: 0, eventTypes: new List<string> {},
       pos: 0, limit: text.length(), reason: "", offset: 0 };
@@ -195,7 +196,7 @@ class Templates {
           }
           let text = this.files.readText(input);
           let file = g.attachSource(path, text);
-          if (g.tracing()) { console.log("template", path, this.host.info("digest", text)); }
+          if (g.tracing()) { console.log("template", path, this.sha.text(text)); }
           let parser = new CssParser { text: text, pos: 0, error: 0, reason: "" };
           if (parser.parse(plan, plan.item(i).file, file) == false) {
             this.diagnostics.error(g, file, parser.location(), parser.message());

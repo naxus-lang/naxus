@@ -1,13 +1,13 @@
-import { Host } from 'tooling';
+import { LineEnding } from '@naxus/io/line-ending';
 import { Lexer } from '../syntax/lexer/lexer.nx';
 import { Parser } from '../syntax/parser/parser.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 
 // Supply the same parsed input and line separator used by compiler requests.
 class SourceFixture {
-  constructor(private host: Host, private lexer: Lexer, private parser: Parser) {}
+  constructor(private ending: LineEnding, private lexer: Lexer, private parser: Parser) {}
 
-  line(): string { return this.host.line(); }
+  line(): string { return this.ending.lf(); }
 
   main(graph: SourceGraph, code: string): void {
     this.source(graph, "main.nx", code);

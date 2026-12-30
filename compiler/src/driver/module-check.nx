@@ -1,3 +1,4 @@
+import { Sha256 } from '@naxus/io/sha256';
 import { DefinitionStatus } from '../source/definition-status.nx';
 import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
 import { PackageImports } from '../source/package-imports.nx';
@@ -11,12 +12,11 @@ import { SourceGraph } from '../source/source-graph.nx';
 import { PublicModules } from '../source/public-modules.nx';
 import { PublicDefinition } from '../source/public-definition.nx';
 import { CheckedModule } from './checked-module.nx';
-import { Host } from 'tooling';
 
 class ModuleCheck {
   constructor(private imports: PackageImports, private methods: ModuleMethods, private limitsCheck: ApplicationLimits, private guarantees: TypeGuarantees,
               private renderer: DiagnosticRenderer, private signatures: NativeSignatures, private modules: PublicModules,
-              private definitions: PublicDefinition, private host: Host) {}
+              private definitions: PublicDefinition, private sha: Sha256) {}
 
   check(graph: SourceGraph, attr: int, masks: List<int>, packages: string, options: List<string>,
         values: List<CheckedValue>, publish: boolean, output: CheckedModule): boolean {
@@ -117,7 +117,7 @@ class ModuleCheck {
       for (let f = 0; f < graph.size(); f = f + 1) {
         if (local[f] == 1) {
           let digest = "";
-          if (nativeStatus > 0) { digest = this.host.info("digest", graph.source(f)); }
+          if (nativeStatus > 0) { digest = this.sha.text(graph.source(f)); }
           output.input(graph.path(f), digest);
         }
       }

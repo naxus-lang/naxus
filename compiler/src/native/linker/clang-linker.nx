@@ -1,14 +1,67 @@
 import { NativePlan } from './native-plan.nx';
 import { NativeInputKind } from './native-input-kind.nx';
-import { nx_bootstrap_link } from '../bootstrap-ffi.nx';
+import { Jobs } from '@naxus/process/jobs';
+import { Environment } from '@naxus/process/environment';
+import { SdkLibraries } from '../sdk/sdk-libraries.nx';
+import { StandardStreams } from '@naxus/io/standard-streams';
+import { Numbers } from 'tooling';
+import { LlvmBackend } from '../llvm/llvm-backend.nx';
 
 class ClangLinker {
-  link(objectPath: string, dir: string, level: int, plan: NativePlan): int {
-    let inputs = "";
+  constructor(private jobs: Jobs, private env: Environment, private libraries: SdkLibraries,
+              private streams: StandardStreams, private numbers: Numbers, private llvm: LlvmBackend) {}
+
+  check(sdk: string): int {
+    if (this.llvm.check(sdk) != 0) { return 1; }
+    let args = new List<string> {};
+    args.add("/usr/bin/clang");
+    args.add("--version");
+    return this.jobs.execute(args, "");
+  }
+
+  supported(value: string): boolean {
+    if (value.startsWith("/")) { return true; }
+    if (value == "-DNX_WEB") { return true; }
+    if (value == "-DNX_HTTP_PACKAGE") { return true; }
+    if (value == "-DNX_WEB_POOL") { return true; }
+    if (value == "-DNX_WEB_TLS") { return true; }
+    return false;
+  }
+
+  link(sdk: string, objectPath: string, dir: string, level: int, plan: NativePlan): int {
+    if (level < 0) { return 1; }
+    if (level > 3) { return 1; }
+    if (objectPath.startsWith("/") == false) { return 1; }
+    if (dir.startsWith("/") == false) { return 1; }
+    let args = new List<string> {};
+    args.add("/usr/bin/clang");
+    args.add("-O" + this.numbers.decimal(level));
+    args.add("-Wl,-reproducible");
+    if (level >= 2) { args.add("-Wl,-dead_strip"); }
+    args.add(objectPath);
     for (let i = 0; i < plan.count(); i = i + 1) {
-      inputs = inputs + "|" + plan.item(i).value;
+      let value = plan.item(i).value;
+      if (args.length() > 58) { return 1; }
+      if (plan.item(i).kind == NativeInputKind.Library) {
+        if (value.startsWith("-l") == false) { return 1; }
+        let name = value.substring(2, value.length());
+        if (this.libraries.find(sdk, args, name) == false) {
+          console.log("native link failed, requested library", name);
+          return 1;
+        }
+      } else {
+        if (this.supported(value) == false) { return 1; }
+      }
+      args.add(value);
     }
-    let status = nx_bootstrap_link(objectPath, dir + "/naxus", level, inputs);
+    args.add("-o");
+    args.add(dir + "/naxus");
+    if (this.env.defined("NAXUS_BOOTSTRAP_TRACE") == 1) {
+      let trace = "link";
+      for (let i = 0; i < args.length(); i = i + 1) { trace = trace + this.streams.ascii(9) + args[i]; }
+      this.streams.write(trace + this.streams.ascii(10), 2);
+    }
+    let status = this.jobs.execute(args, "");
     if (status != 0) {
       for (let j = 0; j < plan.count(); j = j + 1) {
         let item = plan.item(j);

@@ -1,12 +1,13 @@
+import { Sha256 } from '@naxus/io/sha256';
+import { LineEnding } from '@naxus/io/line-ending';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
 import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
-import { Host } from 'tooling';
 
 // Prototype transport: a typed native method per opted-in route. Parameters
 // are direct public bindings in first-use order, never an instance or service.
 class HtmlViews {
-  constructor(private host: Host) {}
+  constructor(private sha: Sha256, private ending: LineEnding) {}
 
   // Naxus literals are raw. Keep quotes, backslashes and source line breaks
   // out of the generated single-quoted literal as HTML character references.
@@ -120,7 +121,7 @@ class HtmlViews {
 
   // One output slot per route, including client routes, for the paired JS build.
   emit(g: SourceGraph, plan: ViewPlan, stamps: List<string>, ops: List<string>): string {
-    let lf = this.host.line();
+    let lf = this.ending.lf();
     let code = "";
     let numbers = new IntegerLiteral { text: "" };
     for (let r = 0; r < g.routeCount(); r = r + 1) {
@@ -144,7 +145,7 @@ class HtmlViews {
           seed = seed + data[k];
         }
         // A route index alone can point to a different page after a rebuild.
-        let stamp = this.host.info("digest", "ssr1|" + route.path + "|" + params + "|" + seed + "|" + html);
+        let stamp = this.sha.text("ssr1|" + route.path + "|" + params + "|" + seed + "|" + html);
         stamps.add(stamp);
         seed = seed + ' data-nx-version="' + stamp + '"';
         let name = g.wordAt(route.file, g.declarationRoot(route.file));

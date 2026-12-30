@@ -1,0 +1,14 @@
+import { QueryCache } from '../../driver/query-cache.nx';
+import { SyntaxCache } from '../../source/syntax-cache.nx';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { RequestErrors } from './request-errors.nx';
+import { ProjectCli } from '../project-cli.nx';
+
+class RequestHandler {
+  constructor(private errors: RequestErrors, private project: ProjectCli) {}
+
+  @UseInterceptor(RequestErrors)
+  handle(args: List<string>, syntax: SyntaxCache, queries: QueryCache): int {
+    return this.project.request(args, syntax, queries);
+  }
+}

@@ -160,7 +160,6 @@ class BodyEmitter {
     let path = false;
     let fileKind = false;
     let sha256 = false;
-    let backend = false;
     let parameters = "";
     let comparison = false;
     let returnedText = false;
@@ -732,7 +731,6 @@ class BodyEmitter {
         if (op == "native:nx_path_canonical") { path = true; }
         if (op.startsWith("native:nx_io_")) { io = true; }
         if (op.startsWith("native:nx_test_")) { tests = true; }
-        if (op.startsWith("native:nx_bootstrap_")) { backend = true; }
         if (op == "file field") { io = true; }
         if (op == "read") {
           io = true;
@@ -923,7 +921,7 @@ class BodyEmitter {
     if (checkText) { definitions = definitions + this.foreign.textCheck(); }
     if (checkUtf8) { header = header + "declare i32 @naxus_valid_utf8(ptr, i64) "; }
     header = header + this.preamble.errorSlots(objects, frame, catches.blocks(), logsInt, ioError, console);
-    header = header + this.preamble.tools(tests, coverage, backend);
+    header = header + this.preamble.tools(tests, coverage);
     if (arrayBuffers) { arrayTransfers = true; }
     if (arrayTransfers) {
       definitions = definitions + "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1 immarg) declare void @llvm.memset.p0.i64(ptr, i8, i64, i1 immarg) ";

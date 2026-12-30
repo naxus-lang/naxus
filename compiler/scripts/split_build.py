@@ -89,8 +89,6 @@ def runtime_links(parts):
         if name == "nx_path_kind":
             required.update(("file_kind", "core"))
             continue
-        if name.startswith("nx_bootstrap_"):
-            required.add("bootstrap")
         if name.startswith("nx_path_"):
             required.update(("path", "core"))
         if name.startswith("nx_process_"):

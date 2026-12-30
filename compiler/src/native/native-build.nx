@@ -1,4 +1,5 @@
-import { Host, PackageStore, ResolvedDependency, ResolvedEdge } from 'tooling';
+import { FileInfo } from '@naxus/io/file-info';
+import { PackageStore, ResolvedDependency, ResolvedEdge } from 'tooling';
 import { Files } from '@naxus/io/files';
 import { Path } from '@naxus/path/path';
 import { CheckedValue } from '../ir/checked-value.nx';
@@ -16,7 +17,7 @@ import { SdkResolver } from './sdk/sdk-resolver.nx';
 class NativeBuild {
   constructor(private store: PackageStore, private files: Files, private paths: Path, private sdkResolver: SdkResolver,
               private llvm: LlvmBackend, private linker: ClangLinker, private selection: NativeSelection,
-              private runtime: SdkInputs, private host: Host) {}
+              private runtime: SdkInputs, private info: FileInfo) {}
 
   build(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>, options: List<string>, desktop: boolean): int {
     this.files.createDirectory(destination);
@@ -50,7 +51,7 @@ class NativeBuild {
     for (let k = 0; k < plan.count(); k = k + 1) {
       let arg = plan.item(k).value;
       if (arg.startsWith("/")) {
-        if (this.host.exists(arg) == false) { console.log("missing native input", arg); return ""; }
+        if (this.info.pointsToFile(arg) == false) { console.log("missing native input", arg); return ""; }
       }
     }
     return root;
@@ -64,6 +65,6 @@ class NativeBuild {
     this.files.writeText(input, ir);
     let status = this.llvm.emit(root, input, objectPath, level);
     if (status != 0) { return status; }
-    return this.linker.link(objectPath, dir, level, plan);
+    return this.linker.link(root, objectPath, dir, level, plan);
   }
 }

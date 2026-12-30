@@ -1,5 +1,9 @@
 import { StoredNode } from '../source/stored-node.nx';
 import { StoredToken } from '../source/stored-token.nx';
+import { MonotonicClock } from '@naxus/process/monotonic-clock';
+import { Numbers } from 'tooling';
+import { Sha256 } from '@naxus/io/sha256';
+import { Environment } from '@naxus/process/environment';
 import { QueryCache } from './query-cache.nx';
 import { JsChecks } from '../codegen/js/js-checks.nx';
 import { JsLive } from '../codegen/js/js-live.nx';
@@ -50,7 +54,6 @@ import { Token } from '../syntax/lexer/token.nx';
 import { Declaration } from '../source/declaration.nx';
 import { ImportEdge } from '../source/import-edge.nx';
 import { AnalysisPolicy } from './analysis-policy.nx';
-import { Host } from 'tooling';
 import { SyntaxCache } from '../source/syntax-cache.nx';
 import { Inspection } from '../cli/inspection.nx';
 import { Manifest } from 'tooling';
@@ -66,9 +69,9 @@ import { FrontResult } from './front-result.nx';
 // Resolution, overlays, import indices and diagnostics belong to this
 // invocation. Only a narrowed inspection can borrow prior public bounds.
 class FrontEnd {
-  constructor(private publicFiles: PublicFiles, private input: AnalysisInput, private modules: ModuleCheck,
+  constructor(private timer: MonotonicClock, private numbers: Numbers, private publicFiles: PublicFiles, private input: AnalysisInput, private modules: ModuleCheck,
               private jsChecks: JsChecks, private desktopChecks: DesktopChecks, private htmlChecks: HtmlChecks, private decorators: DecoratorWarnings,
-              private desktop: DesktopEmitter, private platforms: RenderPlatform, private html: HtmlViews, private branches: ConstantBranches, private templates: Templates, private effects: CheckedEffects, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
+              private desktop: DesktopEmitter, private platforms: RenderPlatform, private html: HtmlViews, private branches: ConstantBranches, private templates: Templates, private effects: CheckedEffects, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private sha: Sha256, private environment: Environment, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
 
   validated(graph: SourceGraph, packages: string): FrontResult {
     let warnings = new List<Diagnostic> {};
@@ -173,8 +176,8 @@ class FrontEnd {
     };
     let timed = false;
     if (this.config.get(options, "/timings", "") != "") { timed = true; }
-    let start = "";
-    if (timed) { start = this.host.info("clock", ""); }
+    let start: i64 = 0;
+    if (timed) { start = this.timer.now(); }
     let compiler = "";
     let context = "";
     let incremental = false;
@@ -184,13 +187,13 @@ class FrontEnd {
     if (this.config.javascript(options)) { incremental = false; }
     if (incremental) {
       if (this.config.get(options, "/entry-mode", "main") == "main") {
-        compiler = this.host.info("hash", this.host.info("self", ""));
+        compiler = this.sha.file(this.environment.executable());
         context = this.fingerprint.context(packages, options, compiler);
         if (syntax.persistent()) {
           if (command == "compile") {
             let verified = this.inputs.lookup(entry, context, options);
             if (verified != "") {
-              if (timed) { console.log("timing load ns " + this.host.info("clock", start)); }
+              if (timed) { console.log("timing load ns " + this.numbers.wideDecimal(this.timer.now() - start)); }
               if (this.config.get(options, "/explain-cache", "") != "") {
                 console.log("impact none");
                 console.log("syntax skipped inputs verified");
@@ -211,7 +214,7 @@ class FrontEnd {
       return this.finished(1);
     }
     if (loaded == false) { return this.finished(1); }
-    if (timed) { console.log("timing load ns " + this.host.info("clock", start)); }
+    if (timed) { console.log("timing load ns " + this.numbers.wideDecimal(this.timer.now() - start)); }
     let plan = this.policy.plan(graph, options, command, stop);
     if (plan.stop == AnalysisStop.Query) {
       // Even a narrowed graph has the entry bindings and the selected
@@ -321,7 +324,7 @@ class FrontEnd {
       if (this.config.get(options, "/js-positions", "") != "") {
         graph.tracePositions();
         for (let f = 0; f < graph.size(); f = f + 1) {
-          console.log("source", graph.path(f), this.host.info("digest", graph.source(f)));
+          console.log("source", graph.path(f), this.sha.text(graph.source(f)));
         }
       }
     }
@@ -331,10 +334,10 @@ class FrontEnd {
       if (this.publicFiles.check(graph, views, options) == false) { this.renderer.render(graph); return this.finished(1); }
     }
     let workers = this.config.number(this.config.get(options, "/workers", "1"), 64);
-    if (timed) { start = this.host.info("clock", ""); }
+    if (timed) { start = this.timer.now(); }
     let preserve = graph.hasMethodLimits();
     result = this.analysis.check(graph, values, workers, timed, cache, preserve);
-    if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
+    if (timed) { console.log("timing check ns " + this.numbers.wideDecimal(this.timer.now() - start)); }
     if (result < 0) { this.renderer.render(graph); return this.finished(1); }
     let bounds = new List<int> {};
     if (this.modules.complete(graph, packages, options, cache, false, masks, false, bounds) == false) { return this.finished(1); }

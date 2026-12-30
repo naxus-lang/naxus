@@ -1,0 +1,54 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+
+// Unwind the failed body first. The selected handler borrows the payload
+// and receives a cleared failure slot, so a rethrow goes to the caller.
+class RecoveryEmitter {
+  constructor(private format: LlvmFormat) {}
+
+  dispatch(values: List<CheckedValue>, start: int, ty: string, rows: List<string>): string {
+    let entry = "%payloadSlot = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %errorRow = load ptr, ptr %payloadSlot ";
+    entry = entry + "%ownedError = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 4 %recoverable = load i1, ptr %ownedError ";
+    let clear = "store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
+    let io = "unhandled";
+    let labels = "";
+    let cases = "";
+    for (let j = start; values[j].op.startsWith("recover:"); j = j + 1) {
+      let op = values[j].op;
+      let target = this.format.symbol(op.substring(8, op.length()));
+      let kind = op.substring(op.indexOf("$.") + 2, op.length());
+      let id = this.format.id(j);
+      let input = "%errorInput" + id;
+      cases = cases + "recover" + id + ": ";
+      if (kind == "IoError") {
+        io = "recover" + id;
+        cases = cases + input + " = load %row.IoError, ptr %errorRow ";
+      } else {
+        let tag = this.format.id(this.format.errorTag(values, kind));
+        labels = labels + "i32 " + tag + ", label %recover" + id + " ";
+        let indexType = this.format.typeName("int", rows);
+        let offset = "%errorOffset";
+        if (indexType != "i64") {
+          offset = "%index" + id;
+          cases = cases + offset + " = trunc i64 %errorOffset to " + indexType + " ";
+        }
+        cases = cases + "%literal" + id + " = insertvalue %row." + kind + " zeroinitializer, ptr %errorRow, 0 ";
+        cases = cases + input + " = insertvalue %row." + kind + " %literal" + id + ", " + indexType + " " + offset + ", 1 ";
+      }
+      cases = cases + clear + "%handled" + id + " = call " + ty + " @" + target + "(ptr null, %row." + kind + " " + input + ", ptr %failed) ";
+      if (kind == "IoError") {
+        cases = cases + "call void @drop.IoError(ptr %errorRow) call void @free(ptr %errorRow) ";
+      }
+      cases = cases + "ret " + ty + " %handled" + id + " ";
+    }
+    let other = "unhandled";
+    let inspect = "";
+    if (labels != "") {
+      other = "selectError";
+      inspect = "selectError: %tagSlot = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 %errorTag = load i32, ptr %tagSlot ";
+      inspect = inspect + "%positionSlot = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 2 %errorOffset = load i64, ptr %positionSlot ";
+      inspect = inspect + "switch i32 %errorTag, label %unhandled [ " + labels + "] ";
+    }
+    return entry + "br i1 %recoverable, label %" + io + ", label %" + other + " " + inspect + cases + "unhandled: ";
+  }
+}

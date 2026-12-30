@@ -1,12 +1,13 @@
+import { RecordPipes } from '@naxus/process/record-pipes';
+import { MonotonicClock } from '@naxus/process/monotonic-clock';
 import { Network } from './network.nx';
 import { Session } from '../session/session.nx';
-import { Host } from 'tooling';
 import { Manifest } from 'tooling';
 import { JsonFields } from '@naxus/io/json-fields';
 import { Numbers } from 'tooling';
 
 class Browser {
-  constructor(private host: Host, private config: Manifest, private json: JsonFields,
+  constructor(private pipes: RecordPipes, private timer: MonotonicClock, private config: Manifest, private json: JsonFields,
     private numbers: Numbers, private network: Network) {}
   n(i: int): string { return this.numbers.decimal(i); }
   error(reason: string): string { return ',"ok":false,"error":"' + reason + '"'; }
@@ -16,7 +17,7 @@ class Browser {
   send(s: Session, method: string, params: string, stage: int): int {
     let id = this.n(s.next());
     let packet = '{"id":' + id + ',"sessionId":' + s.id() + ',"method":"' + method + '","params":' + params + '}';
-    if (this.host.perform("packet", packet, "", 0) != 0) { s.lost(); return 0; }
+    if (this.pipes.write(1, packet) != 0) { s.lost(); return 0; }
     if (stage > 0) { s.pageSent(id, stage); }
     return 0;
   }
@@ -67,12 +68,12 @@ class Browser {
   tick(s: Session): int {
     if (s.pagePending() == false) { return 0; }
     if (s.pageWaiting() > 0) { this.http(s); if (s.pagePending() == false) { return 0; } }
-    let elapsed = this.config.number(this.host.info("clock", s.pageStarted()), 2147483647);
-    if (elapsed < 0) { elapsed = 2147483647; }
-    if (s.paused()) { s.pageClock(this.host.info("clock", ""), s.pageRemaining()); return 0; }
+    let elapsed = this.timer.now() - s.pageStarted();
+    if (elapsed > 2147483647) { elapsed = 2147483647; }
+    if (s.paused()) { s.pageClock(this.timer.now(), s.pageRemaining()); return 0; }
     if (elapsed >= 1000000) {
-      let left = s.pageRemaining() - elapsed / 1000000;
-      s.pageClock(this.host.info("clock", ""), left);
+      let left = s.pageRemaining() - int(elapsed / 1000000);
+      s.pageClock(this.timer.now(), left);
       if (left <= 0) {
         if (s.pageCmd() == "wait") { this.stopWait(s); }
         let reason = "timeout";
@@ -157,13 +158,13 @@ class Browser {
       let id = this.config.number(this.json.field(line, "networkId"), 2147483647);
       if (id < 1) { return this.error("invalid-network-id"); }
       s.pageBegin(this.json.field(line, "id"), cmd, 0, code);
-      s.pageClock(this.host.info("clock", ""), timeout);
+      s.pageClock(this.timer.now(), timeout);
       s.pageWaitFor(id);
       this.http(s);
       return "";
     }
     s.pageBegin(this.json.field(line, "id"), cmd, op, arg);
-    s.pageClock(this.host.info("clock", ""), timeout);
+    s.pageClock(this.timer.now(), timeout);
     if (cmd == "reload") {
       this.send(s, "Page.reload", "{}", 4);
     } else {

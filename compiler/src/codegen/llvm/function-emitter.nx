@@ -1,3 +1,4 @@
+import { RecoveryEmitter } from './recovery-emitter.nx';
 import { MethodInstructions } from './method-instructions.nx';
 import { MethodOutput } from './method-output.nx';
 import { LocalEvents } from './local-events.nx';
@@ -14,7 +15,7 @@ import { CleanupEmitter } from './cleanup-emitter.nx';
 import { InstructionEmitter } from './instruction-emitter.nx';
 
 class FunctionEmitter {
-  constructor(private methodCode: MethodInstructions, private loops: LoopHints, private fixed: FixedObservers, private records: RecordEmitter, private arrays: ArrayStorage, private format: LlvmFormat, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private workers: WorkerBody, private writer: ModuleWriter, private events: LocalEvents, private groups: EventGroup) {}
+  constructor(private recoveries: RecoveryEmitter, private methodCode: MethodInstructions, private loops: LoopHints, private fixed: FixedObservers, private records: RecordEmitter, private arrays: ArrayStorage, private format: LlvmFormat, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private workers: WorkerBody, private writer: ModuleWriter, private events: LocalEvents, private groups: EventGroup) {}
 
   // Emit one method after all of its storage and unwind paths are known.
   method(batch: MethodOutput, deferred: boolean, values: List<CheckedValue>, methodStart: int, i: int, id: string, ty: string, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>, borrowedReturns: List<int>, scheduled: boolean, methodCleanup: string, methodUnwind: string, request: boolean, threads: boolean): string {
@@ -111,12 +112,8 @@ class FunctionEmitter {
         result = "%packed";
       }
       piece = piece + methodCleanup + "ret " + ty + " " + result + " propagate: " + methodUnwind;
-      let recovery = values[methodStart + 1].op;
-      if (recovery.startsWith("recover:")) {
-        let target = this.format.symbol(recovery.substring(8, recovery.length()));
-        piece = piece + "%ownedError = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 4 %recoverable = load i1, ptr %ownedError br i1 %recoverable, label %recover, label %unhandled recover: ";
-        piece = piece + "%payloadSlot = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %errorRow = load ptr, ptr %payloadSlot %input = load %row.IoError, ptr %errorRow store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
-        piece = piece + "%handled = call ptr @" + target + "(ptr null, %row.IoError %input, ptr %failed) call void @drop.IoError(ptr %errorRow) call void @free(ptr %errorRow) ret ptr %handled unhandled: ";
+      if (values[methodStart + 1].op.startsWith("recover:")) {
+        piece = piece + this.recoveries.dispatch(values, methodStart + 1, ty, rows);
       }
       piece = piece + "ret " + ty + " zeroinitializer ";
     }

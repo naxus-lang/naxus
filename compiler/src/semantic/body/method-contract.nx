@@ -81,11 +81,39 @@ object MethodContract {
       if (members[k].owner == "recover") {
         if (members[k].position == i) {
           let target = members[k].typeName;
-          let handler = table.member(members, target + ".error", "$.IoError");
-          if (handler < 0) { return this.reject("missing IoError overload"); }
-          if (result != "string") { return this.reject("expected string recovery"); }
-          if (members[handler].typeName != "string") { return this.reject("incompatible error handler"); }
-          ops.emit(out, "void", "recover:" + target.substring(7, target.length()) + ".error$.IoError", -1, -1);
+          if (result != "string") {
+            if (result != "int") { return this.reject("unsupported recovery result"); }
+          }
+          let group = target + ".error";
+          let found = false;
+          for (let j = table.first(group); j >= 0; j = table.next(j)) {
+            let handler = members[j];
+            if (handler.owner == group) {
+              if (handler.name.startsWith("$.")) {
+                if (handler.position != 1) { return this.reject("expected one error parameter"); }
+                let kind = handler.name.substring(2, handler.name.length());
+                if (kind != "IoError") {
+                  // The compact exception payload stores a literal and an index.
+                  // An injected handler can import its payload privately.
+                  let layout = kind;
+                  if (table.member(members, kind, "phase") < 0) { layout = "inferred:" + kind; }
+                  let phase = table.member(members, layout, "phase");
+                  let offset = table.member(members, layout, "offset");
+                  if (phase < 0) { return this.reject("expected phase field on " + kind); }
+                  if (offset < 0) { return this.reject("expected offset field on " + kind); }
+                  if (table.width(members, layout) != 2) { return this.reject("unsupported recovery fields"); }
+                  if (members[phase].position != 0) { return this.reject("invalid phase layout"); }
+                  if (members[offset].position != 1) { return this.reject("invalid offset layout"); }
+                  if (members[phase].typeName != "string") { return this.reject("expected string phase"); }
+                  if (members[offset].typeName != "int") { return this.reject("expected int offset"); }
+                }
+                if (handler.typeName != result) { return this.reject("incompatible error handler"); }
+                ops.emit(out, "void", "recover:" + group.substring(7, group.length()) + handler.name, -1, -1);
+                found = true;
+              }
+            }
+          }
+          if (found == false) { return this.reject("missing recovery overload"); }
         }
       }
     }

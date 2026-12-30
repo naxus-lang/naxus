@@ -1,6 +1,9 @@
+import { Jobs } from '@naxus/process/jobs';
+import { CapturedLines } from '@naxus/process/captured-lines';
+import { Sha256 } from '@naxus/io/sha256';
+import { Installation } from '@naxus/process/installation';
 import { LiteralSite } from './literal-site.nx';
 import { Symbol } from './symbol.nx';
-import { Host } from 'tooling';
 import { Manifest } from 'tooling';
 import { Files } from '@naxus/io/files';
 import { Positions } from './positions.nx';
@@ -8,9 +11,9 @@ import { Snapshot } from './snapshot.nx';
 import { SourceMap } from './source-map.nx';
 
 class Rebuild {
-  constructor(private host: Host, private config: Manifest, private files: Files, private maps: SourceMap) {}
+  constructor(private children: Jobs, private capture: CapturedLines, private sha: Sha256, private location: Installation, private config: Manifest, private files: Files, private maps: SourceMap) {}
 
-  line(): string { return this.host.info("read-line", ""); }
+  line(): string { return this.capture.line(); }
   number(): int { return this.config.number(this.line(), 2147483647); }
 
   binding(data: Positions, kind: string): boolean {
@@ -32,16 +35,16 @@ class Rebuild {
       if (tag == "route") { patterns.add(this.line()); known = true; }
       if (tag == "template") {
         let path = this.line();
-        if (this.host.info("hash", path) != this.line()) { return false; }
+        if (this.sha.file(path) != this.line()) { return false; }
         inputs.add(path);
         known = true;
       }
       if (tag == "source") {
         let path = this.line();
         let digest = this.line();
-        if (this.host.info("hash", path) != digest) { return false; }
+        if (this.sha.file(path) != digest) { return false; }
         let source = this.files.readText(path);
-        if (this.host.info("digest", source) != digest) { return false; }
+        if (this.sha.text(source) != digest) { return false; }
         inputs.add(path);
         data.source(path, source);
         known = true;
@@ -135,9 +138,9 @@ class Rebuild {
       if (tag == "artifact") {
         let output = this.line();
         let expected = this.line();
-        if (this.host.info("hash", output) != expected) { return false; }
+        if (this.sha.file(output) != expected) { return false; }
         let js = this.files.readText(output);
-        if (this.host.info("digest", js) != expected) { return false; }
+        if (this.sha.text(js) != expected) { return false; }
         data.compact();
         data.finish(js);
         return true;
@@ -177,10 +180,14 @@ class Rebuild {
   }
 
   build(next: Snapshot, inputs: List<string>, sites: List<LiteralSite>): boolean {
-    if (this.host.info("hash", "index.html") == "") { console.log("missing index.html"); return false; }
+    if (this.sha.file("index.html") == "") { console.log("missing index.html"); return false; }
     let html = this.files.readText("index.html");
-    let compiler = this.host.info("sdk", "") + "/bin/naxus-compiler";
-    if (this.host.perform("capture", compiler, "--js-positions", 0) != 0) {
+    let compiler = this.location.root("NAXUS_SDK") + "/bin/naxus-compiler";
+    let command = new List<string> {};
+    command.add(compiler);
+    command.add("build");
+    command.add("--js-positions");
+    if (this.capture.run(this.children.arguments(command)) != 0) {
       this.diagnostic();
       return false;
     }

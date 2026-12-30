@@ -1,15 +1,18 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { LineEnding } from '@naxus/io/line-ending';
+import { Installation } from '@naxus/process/installation';
 import { NativePins } from './native-pins.nx';
 import { DefinitionFormat } from './definition-format.nx';
 import { ResolvedDependency } from './resolved-dependency.nx';
 import { ResolvedEdge } from './resolved-edge.nx';
-import { Host } from '../native/host.nx';
 import { Files } from '@naxus/io/files';
 import { Manifest } from './manifest.nx';
 
 // The receipt identifies the definition format and the native ABI. Neither the
 // compiler revision nor an absolute checkout path is an ABI requirement.
 class NativeRequirements {
-  constructor(private host: Host, private files: Files, private config: Manifest, private format: DefinitionFormat) {}
+  constructor(private info: FileInfo, private sha: Sha256, private ending: LineEnding, private location: Installation, private files: Files, private config: Manifest, private format: DefinitionFormat) {}
 
   header(): string {
     return "naxus-native-v4 arm64-apple-macos darwin-macos11 " + this.format.version() + " naxus-abi-2";
@@ -22,7 +25,7 @@ class NativeRequirements {
   }
 
   line(text: string, prefix: string): string {
-    let lf = this.host.line();
+    let lf = this.ending.lf();
     let at = text.indexOf(lf + prefix);
     if (at < 0) { return ""; }
     let rest = text.substring(at + 1 + prefix.length(), text.length());
@@ -41,13 +44,13 @@ class NativeRequirements {
 
   // A missing archive is supported when the SDK can compile the units.
   available(runtime: string): string {
-    return this.availableAt(this.host.info("sdk", ""), runtime);
+    return this.availableAt(this.location.root("NAXUS_SDK"), runtime);
   }
 
   availableAt(sdk: string, runtime: string): string {
     let file = sdk + "/runtime/naxus_native_abi.txt";
-    if (this.host.exists(file) == false) { return "missing SDK native ABI description"; }
-    let lf = this.host.line();
+    if (this.info.pointsToFile(file) == false) { return "missing SDK native ABI description"; }
+    let lf = this.ending.lf();
     let supported = lf + this.files.readText(file);
     let required = this.header() + " " + runtime + " ";
     let start = required.indexOf(" ") + 1;
@@ -59,17 +62,17 @@ class NativeRequirements {
       }
     }
     if (this.sources(sdk, runtime) == false) {
-      if (this.host.exists(sdk + "/lib/libnaxus_core.a") == false) { return "missing release runtime " + runtime; }
-      if (this.host.exists(sdk + "/lib/libnaxus_core_debug.a") == false) { return "missing debug runtime " + runtime; }
+      if (this.info.pointsToFile(sdk + "/lib/libnaxus_core.a") == false) { return "missing release runtime " + runtime; }
+      if (this.info.pointsToFile(sdk + "/lib/libnaxus_core_debug.a") == false) { return "missing debug runtime " + runtime; }
     }
     return "";
   }
 
   sources(sdk: string, runtime: string): boolean {
-    let sources = this.host.exists(sdk + "/runtime/naxus_rt.c");
-    if (runtime.contains("list-1")) { if (this.host.exists(sdk + "/runtime/naxus_list.c") == false) { sources = false; } }
-    if (runtime.contains("map-1")) { if (this.host.exists(sdk + "/runtime/naxus_map.c") == false) { sources = false; } }
-    if (runtime.contains("json-1")) { if (this.host.exists(sdk + "/runtime/naxus_json.c") == false) { sources = false; } }
+    let sources = this.info.pointsToFile(sdk + "/runtime/naxus_rt.c");
+    if (runtime.contains("list-1")) { if (this.info.pointsToFile(sdk + "/runtime/naxus_list.c") == false) { sources = false; } }
+    if (runtime.contains("map-1")) { if (this.info.pointsToFile(sdk + "/runtime/naxus_map.c") == false) { sources = false; } }
+    if (runtime.contains("json-1")) { if (this.info.pointsToFile(sdk + "/runtime/naxus_json.c") == false) { sources = false; } }
     return sources;
   }
 
@@ -135,19 +138,19 @@ class NativeRequirements {
             if (include) {
               if (item.digest.length() != 64) { return invalid; }
               if (item.registry != "") { registry = item.registry; }
-              text = text + "dependency " + kind + " " + name + " " + item.version + " " + item.digest + this.host.line();
+              text = text + "dependency " + kind + " " + name + " " + item.version + " " + item.digest + this.ending.lf();
             }
           }
         }
       }
     }
     if (matched != links.length()) { return invalid; }
-    if (text != "") { text = text + "registry " + registry + this.host.line(); }
+    if (text != "") { text = text + "registry " + registry + this.ending.lf(); }
     return new NativePins { valid: true, text: text };
   }
 
   inputs(source: string, data: List<string>, mode: string, runtime: string, packages: List<ResolvedDependency>, edges: List<ResolvedEdge>, links: List<string>): string {
-    let lf = this.host.line();
+    let lf = this.ending.lf();
     let pins = this.dependencies("", packages, edges, links);
     if (pins.valid == false) { return ""; }
     return source + this.header() + lf + "build " + mode + " O" + this.level(data, mode) + lf +
@@ -155,11 +158,11 @@ class NativeRequirements {
   }
 
   seal(inputs: string, path: string): string {
-    if (this.host.perform("regular", path, "", 0) != 0) { return ""; }
-    let hash = this.host.info("hash", path);
+    if (this.info.isFile(path) == false) { return ""; }
+    let hash = this.sha.file(path);
     if (hash == "") { return ""; }
-    let body = inputs + "object " + hash + this.host.line();
-    return body + "seal " + this.host.info("digest", body) + this.host.line();
+    let body = inputs + "object " + hash + this.ending.lf();
+    return body + "seal " + this.sha.text(body) + this.ending.lf();
   }
 
   check(text: string, source: string, path: string, data: List<string>, sdk: string): string {
@@ -175,10 +178,10 @@ class NativeRequirements {
     }
     let problem = this.availableAt(sdk, runtime);
     if (problem != "") { return problem; }
-    let at = text.indexOf(this.host.line() + "object ");
+    let at = text.indexOf(this.ending.lf() + "object ");
     if (at < 0) { return "missing native object record"; }
     let inputs = text.substring(0, at + 1);
-    if (inputs.startsWith(source + this.header() + this.host.line()) == false) { return "source or interface changed"; }
+    if (inputs.startsWith(source + this.header() + this.ending.lf()) == false) { return "source or interface changed"; }
     if (this.seal(inputs, path) != text) { return "native object or receipt changed"; }
     return "";
   }

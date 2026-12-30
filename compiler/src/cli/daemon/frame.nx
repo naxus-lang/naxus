@@ -1,0 +1,62 @@
+// NX1 ids are unsigned 64-bit decimals. Keep their exact spelling as
+// digits so the protocol does not depend on the Native index width.
+object Frame {
+  private sequence: string;
+  private revision: string;
+  private cli: int;
+
+  allowed(command: string): boolean {
+    if (command == "editor") { return true; }
+    if (this.cli == 0) { return false; }
+    if (command == "check") { return true; }
+    if (command == "compile") { return true; }
+    if (command == "build") { return true; }
+    return false;
+  }
+
+  prefix(): string { return "NX1 " + this.sequence + " " + this.revision + " "; }
+
+  greater(left: string, right: string): boolean {
+    if (left.length() != right.length()) { return left.length() > right.length(); }
+    for (let i = 0; i < left.length(); i = i + 1) {
+      if (left.codePointAt(i) != right.codePointAt(i)) { return left.codePointAt(i) > right.codePointAt(i); }
+    }
+    return false;
+  }
+
+  begin(header: string): int {
+    if (header.startsWith("NX1 ") == false) { return -1; }
+    let fields = new List<string> {};
+    let start = 4;
+    for (let i = 4; i <= header.length(); i = i + 1) {
+      let split = i == header.length();
+      if (split == false) { split = header.codePointAt(i) == 32; }
+      if (split) {
+        if (start == i) { return -1; }
+        if (i - start > 20) { return -1; }
+        let leading = true;
+        for (; leading; ) {
+          if (start >= i - 1) { leading = false; }
+          else { if (header.codePointAt(start) == 48) { start = start + 1; } else { leading = false; } }
+        }
+        let value = header.substring(start, i);
+        if (this.greater(value, "18446744073709551615")) { return -1; }
+        fields.add(value);
+        start = i + 1;
+      } else {
+        if (header.codePointAt(i) < 48) { return -1; }
+        if (header.codePointAt(i) > 57) { return -1; }
+      }
+    }
+    if (fields.length() != 3) { return -1; }
+    if (this.greater(fields[0], this.sequence) == false) { return -1; }
+    if (this.greater(fields[2], "4096")) { return -1; }
+    let count = 0;
+    for (let i = 0; i < fields[2].length(); i = i + 1) {
+      count = count * 10 + fields[2].codePointAt(i) - 48;
+    }
+    this.sequence = fields[0];
+    this.revision = fields[1];
+    return count;
+  }
+}

@@ -1,9 +1,10 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { LineEnding } from '@naxus/io/line-ending';
 import { Files } from '@naxus/io/files';
 import { Manifest } from 'tooling';
-import { Host } from 'tooling';
 
 class Scaffold {
-  constructor(private files: Files, private manifest: Manifest, private host: Host) {}
+  constructor(private files: Files, private manifest: Manifest, private info: FileInfo, private ending: LineEnding) {}
 
   create(args: List<string>, sdk: string): int {
     if (args.length() < 2) { return 2; }
@@ -29,12 +30,12 @@ class Scaffold {
       files.add("health.spec.nx");
     }
     for (let i = 0; i < files.length(); i = i + 1) {
-      if (this.host.exists(source + files[i]) == false) { console.log("missing template", files[i]); return 1; }
+      if (this.info.pointsToFile(source + files[i]) == false) { console.log("missing template", files[i]); return 1; }
     }
     this.files.createDirectory(name);
     this.files.createDirectory(name + "/src");
     this.files.createDirectory(name + "/spec");
-    let lf = this.host.line();
+    let lf = this.ending.lf();
     let config = 'name = "' + name + '"' + lf + 'version = "0.1.0"' + lf + 'type = "application"' + lf + 'target = "native"' + lf + lf + "[paths]" + lf + '"@app" = "./src"' + lf;
     this.files.writeText(name + "/naxus.toml", config);
     this.files.writeText(name + "/.gitignore", "/out/" + lf + "/.naxus/" + lf);

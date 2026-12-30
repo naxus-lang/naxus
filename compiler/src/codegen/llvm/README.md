@@ -26,6 +26,8 @@ to check synchronized reads, rejection cases and cleanup in both profiles.
 
 String assignment and replacement of an owned temporary use one internal `nx.text.replace` function. It consumes the supplied value, frees the prior owner and updates the slot. Acquire a copy before replacing a local that may alias its source. Keep error branches in the caller so each operation retains its existing failure behavior. The helper and the record drop functions stay out of line. This prevents LLVM from promoting thousands of independent owners into values that have to be merged on the way to a common error exit.
 
+The [method recovery emitter](recovery-emitter.nx) dispatches errors after local cleanup. It borrows the selected payload, clears the failure slot before calling the handler, and releases owned I/O fields after the call. The [application test](../../../scripts/bootstrap/method_recovery.py) covers local and imported error layouts, I/O failures and a successful call after recovery.
+
 The first eight owned string temporaries in each function use individual slots. Additional temporaries share a zero-initialized stack array. Both return and error paths release the occupied slots through a single loop. This limits the number of independent values that LLVM must track across branches. The [temporaries fixture](../../../scripts/bootstrap/fixtures/temporaries/main.nx) exercises repeated assignment and early exits.
 
 The instruction dispatcher handles operands without generated code, loads and common calls before entering the larger lowering function. Decimal instruction names use pairs of digits, including zero padding in trailing pairs. The [code generation tests](../../../scripts/bootstrap/test-codegen.py) check all pairs and boundaries between digit lengths.
@@ -87,11 +89,11 @@ of common integer instructions as separate fragments. Other instructions use
 the standard lowering and supply complete text. A following alias must still
 see the original body synchronously. Split modules keep their own writer.
 
-The [bootstrap host](../../../runtime/naxus_text_batch.h) copies the bytes
+The [TextBatch implementation](../../../runtime/naxus_batch.c) copies the bytes
 before returning to Naxus. It knows only pairs of strings, a separator and a
 terminator. Pooled strings and compiler data never cross a thread boundary.
 Each worker formats a disjoint set of groups. The caller owns the first set
 and any set whose thread fails to start. With one worker it does all the work.
 The caller joins the workers, copies their results in header order, then frees
-the group storage. An unavailable host falls back to the original writer.
+the group storage. If the batch cannot open, the caller uses the original writer.
 A failed batch cannot publish a partial module.

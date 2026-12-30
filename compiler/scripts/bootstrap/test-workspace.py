@@ -228,7 +228,9 @@ class App {
 
 
 if __name__ == "__main__":
-    child_process.boundaries(Path(__file__).resolve().parents[3])
+    root = Path(__file__).resolve().parents[3]
+    child_process.boundaries(root)
+    standard_operations.boundaries(root, Path(sys.argv[1]).resolve())
     child_process.check(Path(sys.argv[1]).resolve())
     standard_operations.check(Path(sys.argv[1]).resolve())
     with TemporaryDirectory() as tmp:

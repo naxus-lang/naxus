@@ -1,7 +1,11 @@
+import { OutputFiles } from '../../driver/output-files.nx';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
 import { Process } from '@naxus/process/process';
 import { Files } from '@naxus/io/files';
 import { UseInterceptor } from '@naxus/di/use-interceptor';
-import { Errors, Host } from 'tooling';
+import { Errors } from 'tooling';
 import { SyntaxImage } from '../../project/syntax-image.nx';
 import { SyntaxCache } from '../../source/syntax-cache.nx';
 import { SourceParser } from '../../source/source-parser.nx';
@@ -13,8 +17,11 @@ import { NodeStream } from '../../syntax/ast/node-stream.nx';
 
 // Build-time only. Parse ordinary SDK sources with the same grammar and
 // local checks as Loader. Never serialize bindings or assume a target.
+import { Words } from '@naxus/io/words';
+
 class App {
-  constructor(private process: Process, private errors: Errors, private files: Files, private host: Host, private parser: SourceParser,
+  resetBuffer(): int { let buffer = new Words { first: 35 }; return buffer.clear(); }
+  constructor(private outputs: OutputFiles, private process: Process, private errors: Errors, private files: Files, private info: FileInfo, private sha: Sha256, private temporary: TemporaryDirectory, private parser: SourceParser,
               private tokens: TokenTags, private nodes: NodeStream, private loader: Loader) {}
 
   collect(root: string, dir: string, image: SyntaxImage, syntax: SyntaxCache, options: List<string>): boolean {
@@ -32,7 +39,7 @@ class App {
           let tokens = new List<Token> {};
           let nodes = new List<Node> {};
           if (this.parser.parse(path, path, source, false, options, syntax, tokens, nodes) == false) { return false; }
-          if (image.save(image.identity(relative, source), tokens, nodes) == false) { return false; }
+          if (image.save(this.sha.text(this.sha.text(relative) + source), tokens, nodes) == false) { return false; }
         }
       }
     }
@@ -40,7 +47,7 @@ class App {
   }
 
   prepare(root: string, name: string, compiler: string, dest: string): boolean {
-    if (this.host.perform("pack-reset", "", "", 0) != 0) { return false; }
+    if (this.resetBuffer() != 0) { return false; }
     let image = new SyntaxImage {
       header: "", localRows: 0, sharedHits: 0,
       priorRows: new List<string> {}, index: new List<int> {}, state: 0,
@@ -54,17 +61,17 @@ class App {
     };
     let options = new List<string> {};
     if (this.collect(root, "@naxus/" + name, image, syntax, options) == false) { return false; }
-    let stage = this.host.info("stage", dest);
+    let stage = this.temporary.create(dest, ".naxus-stage-");
     if (stage == "") { return false; }
     this.files.writeText(stage + "/naxus", image.content());
-    return this.host.perform("publish", dest + "/" + name, stage, 0) == 0;
+    return this.outputs.write(dest + "/" + name, stage);
   }
 
   @UseInterceptor(Errors)
   run() {
     let args = this.process.args();
     if (args.length() != 1) { return 2.0; }
-    let compiler = this.host.info("hash", args[0] + "/bin/naxus-compiler");
+    let compiler = this.sha.file(args[0] + "/bin/naxus-compiler");
     if (compiler.length() != 64) { return 1.0; }
     let root = args[0] + "/packages/";
     let dest = args[0] + "/lib/naxus-syntax";
@@ -73,7 +80,7 @@ class App {
     for (let i = 0; i < entries.length(); i = i + 1) {
       let entry = entries[i];
       if (entry.isDirectory) {
-        if (this.host.exists(root + "@naxus/" + entry.name + "/main.nx")) {
+        if (this.info.pointsToFile(root + "@naxus/" + entry.name + "/main.nx")) {
           if (this.prepare(root, entry.name, compiler, dest) == false) { return 1.0; }
         }
       }

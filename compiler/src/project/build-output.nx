@@ -1,15 +1,20 @@
+import { FileEntries } from '@naxus/io/file-entries';
 import { Manifest } from 'tooling';
-import { Host } from 'tooling';
 
 class BuildOutput {
-  constructor(private manifest: Manifest, private host: Host) {}
+  constructor(private entries: FileEntries, private manifest: Manifest) {}
 
   profile(options: List<string>, mode: string): string {
     return this.manifest.profile(options, mode);
   }
 
+  prepare(root: string, dir: string, create: int): boolean {
+    if (create == 0) { return this.entries.checkTree(root, dir); }
+    return this.entries.createTree(root, dir);
+  }
+
   tree(root: string, dir: string, create: int): boolean {
-    if (this.host.perform("tree", root, dir, create) != 0) { console.log("unsafe output directory", dir); return false; }
+    if (this.prepare(root, dir, create) == false) { console.log("unsafe output directory", dir); return false; }
     return true;
   }
 }

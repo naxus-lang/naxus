@@ -20,7 +20,7 @@ class App {
 
 ## Self-hosted development workspace
 
-The [workspace](naxus.workspace.toml) builds the [CLI](cli), [compiler](compiler), [development server](tools/dev), [debugger](tools/debug) and [package manager](tools/pm) separately. The [language server](tools/lsp) still uses Cargo. On macOS arm64, start with a full Git checkout. Follow the [local SDK setup](#building-and-testing-a-local-sdk-contributors) and run `mise run package-mise`. The [bootstrap](compiler/scripts/bootstrap/seed.py) verifies the published alpha.2 archive and rebuilds the workspace-capable compiler at `81f9c7f`. The current tree is compiled unchanged. To repeat development builds, set `SEED="$(cat compiler/out/self-hosted/stages)/candidate"` and choose a new absolute path for `DEST`.
+The [workspace](naxus.workspace.toml) builds the [CLI](cli), [compiler](compiler), [development server](tools/dev), [debugger](tools/debug) and [package manager](tools/pm) separately. The [language server](tools/lsp) still uses Cargo. On macOS arm64, start with a full Git checkout. Follow the [local SDK setup](#building-and-testing-a-local-sdk-contributors) and run `mise run package-mise`. The [bootstrap](compiler/scripts/bootstrap/seed.py) verifies the published alpha.2 archive and rebuilds the workspace-capable compiler at `81f9c7f`. It then builds `64b4074` to recognize the standard file, stream and process APIs. The current tree is compiled unchanged. To repeat development builds, set `SEED="$(cat compiler/out/self-hosted/stages)/candidate"` and choose a new absolute path for `DEST`.
 
 ```sh
 cargo build --locked --release --manifest-path tools/lsp/Cargo.toml

@@ -1,11 +1,13 @@
+import { OutputFiles } from '../../driver/output-files.nx';
+import { Sha256 } from '@naxus/io/sha256';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
 import { ResolvedDependency, ResolvedEdge } from 'tooling';
 import { BuildOutput } from '../../project/build-output.nx';
 import { Manifest, DependencySnapshot } from 'tooling';
-import { Host } from 'tooling';
 import { Files } from '@naxus/io/files';
 
 class JsBuild {
-  constructor(private snapshots: DependencySnapshot, private output: BuildOutput, private config: Manifest, private host: Host, private files: Files) {}
+  constructor(private outputs: OutputFiles, private snapshots: DependencySnapshot, private output: BuildOutput, private config: Manifest, private sha: Sha256, private temporary: TemporaryDirectory, private files: Files) {}
 
   build(module: string, options: List<string>): int {
     // JS publishes only after the same full resolution as Native. Receipt
@@ -18,14 +20,14 @@ class JsBuild {
     let target = dir + "/main.mjs";
     let path = base + "/" + target;
     if (this.output.tree(base, dir, 1) == false) { return 1; }
-    if (this.host.perform("owned", path, "", 0) != 0) { console.log("unmanaged output", target); return 1; }
-    let stage = this.host.info("stage", base + "/" + dir);
+    if (this.outputs.check(path) == false) { console.log("unmanaged output", target); return 1; }
+    let stage = this.temporary.create(base + "/" + dir, ".naxus-stage-");
     if (stage == "") { return 1; }
     this.files.writeText(stage + "/main.mjs", module);
     if (this.output.tree(base, dir, 0) == false) { return 1; }
-    if (this.host.perform("publish-js", path, stage, 0) != 0) { console.log("cannot publish", target); return 1; }
+    if (this.outputs.publish(path, stage, "main.mjs") == "") { console.log("cannot publish", target); return 1; }
     if (this.config.get(options, "/js-positions", "") != "") {
-      console.log("artifact", path, this.host.info("digest", module));
+      console.log("artifact", path, this.sha.text(module));
     } else { console.log(target); }
     return 0;
   }

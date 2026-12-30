@@ -40,7 +40,7 @@ OUTPUT = {
 }
 STAGES = {
     "editor": ("cli/editor/main", "run"),
-    "worker": ("cli/daemon/main", "request"),
+    "worker": ("cli/daemon/request-handler", "handle"),
     "request": ("driver/front-end", "request"),
     "load": ("analysis/analysis", "load"),
     "plan": ("driver/analysis-policy", "plan"),

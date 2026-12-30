@@ -1,11 +1,12 @@
-import { Host, Numbers } from 'tooling';
+import { Sha256 } from '@naxus/io/sha256';
+import { Numbers } from 'tooling';
 import { Manifest } from 'tooling';
 import { SourceGraph } from '../source/source-graph.nx';
 import { DependencyImpact } from './dependency-impact.nx';
 import { IrCache } from './ir-cache.nx';
 
 class SourceFingerprint {
-  constructor(private numbers: Numbers, private host: Host, private config: Manifest, private cache: IrCache, private impact: DependencyImpact) {}
+  constructor(private numbers: Numbers, private sha: Sha256, private config: Manifest, private cache: IrCache, private impact: DependencyImpact) {}
 
   // Bound copying when a project has many small feature files.
   join(records: List<string>, start: int, end: int): string {
@@ -18,20 +19,20 @@ class SourceFingerprint {
   context(packages: string, options: List<string>, compiler: string): string {
     let key = compiler;
     if (key == "") { return ""; }
-    key = this.host.info("digest", "imports-v1" + key + packages);
-    key = this.host.info("digest", key + this.config.get(options, "/mode", "debug"));
+    key = this.sha.text("imports-v1" + key + packages);
+    key = this.sha.text(key + this.config.get(options, "/mode", "debug"));
     // A cached LLVM module is valid only under its checked output policy.
-    if (this.config.get(options, "/no-runtime", "") != "") { key = this.host.info("digest", key + "no-runtime"); }
-    if (this.config.get(options, "/strict", "") != "") { key = this.host.info("digest", key + "no-extern"); }
+    if (this.config.get(options, "/no-runtime", "") != "") { key = this.sha.text(key + "no-runtime"); }
+    if (this.config.get(options, "/strict", "") != "") { key = this.sha.text(key + "no-extern"); }
     for (let k = 0; k < options.length(); k = k + 2) {
       // The virtual native tree omits conditions. A source mirror may
       // likewise change only its interface. Neither may reuse prior IR.
       if (options[k].startsWith("/definition/")) {
-        key = this.host.info("digest", key + this.host.info("hash", options[k + 1]));
+        key = this.sha.text(key + this.sha.file(options[k + 1]));
       }
       if (options[k].startsWith("/") == false) {
-        key = this.host.info("digest", key + options[k]);
-        key = this.host.info("digest", key + options[k + 1]);
+        key = this.sha.text(key + options[k]);
+        key = this.sha.text(key + options[k + 1]);
       }
     }
     return key;
@@ -40,39 +41,39 @@ class SourceFingerprint {
   // A query reloads the selected import closure before looking up its
   // bounds. The graph already contains the actual overlay contents.
   inspection(graph: SourceGraph, packages: string, options: List<string>): string {
-    let key = this.host.info("digest", packages);
+    let key = this.sha.text(packages);
     for (let k = 0; k < options.length(); k = k + 2) {
       let name = options[k];
       if (name.startsWith("buffer/") == false) {
         if (name.startsWith("inspect/") == false) {
-          key = this.host.info("digest", key + name);
-          key = this.host.info("digest", key + options[k + 1]);
+          key = this.sha.text(key + name);
+          key = this.sha.text(key + options[k + 1]);
         }
       }
     }
     let records = new List<string> {};
     let identity = this.fingerprint(graph, key, records);
     if (identity == "") { return ""; }
-    return this.host.info("digest", identity);
+    return this.sha.text(identity);
   }
 
   fingerprint(graph: SourceGraph, context: string, records: List<string>): string {
     let paths = new List<string> {};
     for (let i = 0; i < graph.size(); i = i + 1) {
-      paths.add(this.host.info("digest", graph.path(i)));
+      paths.add(this.sha.text(graph.path(i)));
     }
     for (let j = 0; j < graph.size(); j = j + 1) {
-      let body = this.host.info("digest", graph.source(j));
+      let body = this.sha.text(graph.source(j));
       if (body == "") { return ""; }
       // Resolution may change without a source edit (directory imports, symlinks).
       for (let e = graph.firstImport(j); e >= 0; e = graph.nextImport(e)) {
         let edge = graph.edge(e);
-        body = this.host.info("digest", body + paths[edge.target]);
+        body = this.sha.text(body + paths[edge.target]);
         // A re-export bypasses its module entry in the import graph.
         // Include that route in the caller row, not every receiver row.
         if (edge.publication >= 0) {
           let route = graph.publication(edge.publication);
-          body = this.host.info("digest", body + route.key + ":" + this.numbers.decimal(route.available));
+          body = this.sha.text(body + route.key + ":" + this.numbers.decimal(route.available));
         }
       }
       records.add(paths[j] + body);

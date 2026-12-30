@@ -1,0 +1,74 @@
+import { Jobs } from '@naxus/process/jobs';
+import { MonotonicClock } from '@naxus/process/monotonic-clock';
+import { StandardStreams } from '@naxus/io/standard-streams';
+import { Files } from '@naxus/io/files';
+import { Numbers, Manifest } from 'tooling';
+
+class TestProcess {
+  constructor(private jobs: Jobs, private timer: MonotonicClock, private streams: StandardStreams,
+              private files: Files, private numbers: Numbers, private config: Manifest) {}
+
+  start(dir: string, setting: string, output: string): int {
+    let args = new List<string> {};
+    args.add(dir + "/naxus");
+    return this.jobs.start(this.jobs.arguments(args), "", setting, output, 0);
+  }
+
+  launch(dir: string, timeout: int, capture: boolean): int {
+    let setting = "NAXUS_COVERAGE=" + dir + "/coverage";
+    let output = "";
+    if (capture) { setting = "NAXUS_ENV=spec"; output = dir + "/stdout"; }
+    let child = this.start(dir, setting, output);
+    if (child == 0) { return 1; }
+    let wait = timeout;
+    if (wait == 0) { wait = -1; }
+    let status = this.jobs.wait(child, wait);
+    if (status != -2) { return status; }
+    this.jobs.stop(child);
+    this.streams.write("Test timeout (" + this.numbers.decimal(timeout) + " ms)" + this.streams.ascii(10), 2);
+    return -1;
+  }
+
+  get(dir: string, url: string, port: int): int {
+    if (port <= 0) { return 1; }
+    if (port > 65535) { return 1; }
+    if (url.startsWith("/") == false) { return 1; }
+    if (url.contains(this.streams.ascii(10))) { return 1; }
+    if (url.contains(this.streams.ascii(13))) { return 1; }
+    let server = this.start(dir, "NAXUS_ENV=spec", "/dev/null");
+    if (server == 0) { return 1; }
+    let args = new List<string> {};
+    args.add("/usr/bin/curl");
+    args.add("-q");
+    args.add("-gs");
+    args.add("--noproxy");
+    args.add("*");
+    args.add("--max-time");
+    args.add("3");
+    args.add("--output");
+    args.add(dir + "/response");
+    args.add("--write-out");
+    args.add("%{http_code}");
+    args.add("--url");
+    args.add("http://127.0.0.1:" + this.numbers.decimal(port) + url);
+    let request = this.jobs.arguments(args);
+    let result = 1;
+    for (let i = 0; i < 40; i = i + 1) {
+      this.timer.sleep(25);
+      if (this.jobs.poll(server) != -2) { return 1; }
+      let client = this.jobs.start(request, "", "", dir + "/status", 2);
+      if (client == 0) { this.jobs.stop(server); return 1; }
+      let code = this.jobs.wait(client, -1);
+      if (code != 7) {
+        if (code == 0) {
+          if (this.jobs.poll(server) != -2) { return 1; }
+          this.jobs.stop(server);
+          return this.config.number(this.files.readText(dir + "/status"), 999);
+        }
+        i = 40;
+      }
+    }
+    this.jobs.stop(server);
+    return result;
+  }
+}

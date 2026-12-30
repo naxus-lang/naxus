@@ -1,3 +1,5 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { LineEnding } from '@naxus/io/line-ending';
 import { NativeFeature } from '../native/linker/native-feature.nx';
 import { NativeUsage } from '../native/linker/native-usage.nx';
 import { NativeNeed } from '../native/linker/native-need.nx';
@@ -7,11 +9,11 @@ import { CheckedValue } from '../ir/checked-value.nx';
 import { BodyEmitter } from '../codegen/llvm/body-emitter.nx';
 import { LlvmBackend } from '../native/llvm/llvm-backend.nx';
 import { Files } from '@naxus/io/files';
-import { Host, PackageStore, ResolvedDependency, ResolvedEdge } from 'tooling';
+import { PackageStore, ResolvedDependency, ResolvedEdge } from 'tooling';
 
 class NativeModule {
   constructor(private emitter: BodyEmitter, private llvm: LlvmBackend,
-              private files: Files, private host: Host, private store: PackageStore,
+              private files: Files, private info: FileInfo, private ending: LineEnding, private store: PackageStore,
               private selection: NativeSelection, private reachability: NativeReachability) {}
 
   inputs(source: string, options: List<string>, values: List<CheckedValue>, mode: string): string {
@@ -32,7 +34,7 @@ class NativeModule {
     symbols.add(this.store.prefix(record));
     for (let i = 0; i < exports.length(); i = i + 1) { symbols.add(exports[i]); }
     // A package containing only row declarations has no functions.
-    let ir = "; Naxus public data types" + this.host.line();
+    let ir = "; Naxus public data types" + this.ending.lf();
     if (values.length() > 0) { ir = this.emitter.generate(values, -2, false, false, symbols, false); }
     if (ir == "") { return ""; }
     for (let j = 0; j < exports.length(); j = j + 1) {
@@ -44,8 +46,8 @@ class NativeModule {
     }
     let input = path + ".ll";
     let output = path + ".o";
-    if (this.host.perform("absent", output, "", 0) != 0) {
-      if (this.host.perform("regular", output, "", 0) != 0) { return ""; }
+    if (this.info.isMissing(output) == false) {
+      if (this.info.isFile(output) == false) { return ""; }
     }
     this.files.replaceText(input, ir);
     let level = this.store.level(options, mode);

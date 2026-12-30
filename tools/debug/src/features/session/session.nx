@@ -148,7 +148,7 @@ object Session {
   private pendingCommand: string;
   private inputStage: int;
   private inputArgument: string;
-  private timerStart: string;
+  private timerStart: i64;
   private remainingMs: int;
   private lastOperation: int;
   private operationCount: int;
@@ -197,9 +197,9 @@ object Session {
   pageStep(): int { return this.inputStage; }
   pageArg(): string { return this.inputArgument; }
   pageArgumentForRelease(value: string): void { this.inputArgument = value; }
-  pageStarted(): string { return this.timerStart; }
+  pageStarted(): i64 { return this.timerStart; }
   pageRemaining(): int { return this.remainingMs; }
-  pageClock(now: string, ms: int): void { this.timerStart = now; this.remainingMs = ms; }
+  pageClock(now: i64, ms: int): void { this.timerStart = now; this.remainingMs = ms; }
   pageLast(): int { return this.lastOperation; }
   pageBegin(id: string, cmd: string, op: int, arg: string): void {
     this.pendingRequest = id;

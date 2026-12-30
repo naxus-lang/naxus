@@ -1,3 +1,7 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { LineEnding } from '@naxus/io/line-ending';
+import { Installation } from '@naxus/process/installation';
 import { ResolvedDependency } from './resolved-dependency.nx';
 import { ResolvedEdge } from './resolved-edge.nx';
 import { DependencySnapshot } from './dependency-snapshot.nx';
@@ -5,17 +9,16 @@ import { NativeRequirements } from './native-requirements.nx';
 import { DefinitionFormat } from './definition-format.nx';
 import { Manifest } from './manifest.nx';
 import { Files } from '@naxus/io/files';
-import { Host } from '../native/host.nx';
 import { Versions } from './versions.nx';
 
 class PackageStore {
-  constructor(private snapshots: DependencySnapshot, private native: NativeRequirements, private config: Manifest, private files: Files, private host: Host, private versions: Versions, private format: DefinitionFormat) {}
+  constructor(private snapshots: DependencySnapshot, private native: NativeRequirements, private config: Manifest, private files: Files, private info: FileInfo, private sha: Sha256, private ending: LineEnding, private location: Installation, private versions: Versions, private format: DefinitionFormat) {}
 
   // The SDK lists entries in name order. Include relative names and tree shape.
   digest(dir: string, depth: int): string {
     if (depth > 64) { return ""; }
     let entries = this.files.list(dir);
-    let hash = this.host.info("digest", "naxus-source-v1");
+    let hash = this.sha.text("naxus-source-v1");
     for (let i = 0; i < entries.length(); i = i + 1) {
       let item = entries[i];
       if (item.isSymlink) { return ""; }
@@ -24,12 +27,12 @@ class PackageStore {
       if (item.isDirectory) {
         part = this.digest(path, depth + 1);
         if (part == "") { return ""; }
-        hash = this.host.info("digest", hash + "D" + part + item.name);
+        hash = this.sha.text(hash + "D" + part + item.name);
       } else {
         if (item.isFile == false) { return ""; }
-        part = this.host.info("hash", path);
+        part = this.sha.file(path);
         if (part == "") { return ""; }
-        hash = this.host.info("digest", hash + "F" + part + item.name);
+        hash = this.sha.text(hash + "F" + part + item.name);
       }
     }
     return hash;
@@ -39,28 +42,28 @@ class PackageStore {
   // Keep this build record separate from the public (relocatable) API text.
   sourceRecord(root: string, definition: string): string {
     let src = root + "/src";
-    if (this.host.perform("directory", src, "", 0) != 0) { return ""; }
-    let manifest = this.host.info("hash", root + "/naxus.toml");
+    if (this.info.isDirectory(src) == false) { return ""; }
+    let manifest = this.sha.file(root + "/naxus.toml");
     let tree = this.digest(src, 0);
-    let api = this.host.info("hash", definition);
+    let api = this.sha.file(definition);
     if (manifest == "") { return ""; }
     if (tree == "") { return ""; }
     if (api == "") { return ""; }
-    return this.format.receipt() + manifest + " " + tree + " " + api + this.host.line();
+    return this.format.receipt() + manifest + " " + tree + " " + api + this.ending.lf();
   }
 
   // The compiler owns source selection and supplies the digest of the
   // checked inputs. An author-side inventory is never a publication input.
   compiledRecord(root: string, definition: string, hash: string): string {
-    let manifest = this.host.info("hash", root + "/naxus.toml");
-    let api = this.host.info("hash", definition);
+    let manifest = this.sha.file(root + "/naxus.toml");
+    let api = this.sha.file(definition);
     if (manifest == "") { return ""; }
     if (api == "") { return ""; }
-    return this.format.receipt() + manifest + " " + hash + " " + api + this.host.line();
+    return this.format.receipt() + manifest + " " + hash + " " + api + this.ending.lf();
   }
 
   prefix(record: string): string {
-    return "nxlib_" + this.host.info("digest", record) + "_";
+    return "nxlib_" + this.sha.text(record) + "_";
   }
 
   buildInputs(source: string, options: List<string>, mode: string, list: boolean, map: boolean, json: boolean,
@@ -77,7 +80,7 @@ class PackageStore {
 
   // One resolved version per qualified name. Do not use the local package
   // directory in symbols that also occur in other packages' signatures.
-  scope(owner: string): string { return this.host.info("digest", owner); }
+  scope(owner: string): string { return this.sha.text(owner); }
 
   receiver(owner: string, unit: string): string {
     return "nxunit_" + this.scope(owner) + "@" + unit;
@@ -94,7 +97,7 @@ class PackageStore {
   // A low-level build can target a different SDK from the host compiler.
   // Nonstandard optimization levels always require the source units.
   compatibleSdk(packages: List<ResolvedDependency>, sdk: string, level: int, options: List<string>): boolean {
-    let checked = this.config.get(options, "/dependency-sdk", this.host.info("sdk", ""));
+    let checked = this.config.get(options, "/dependency-sdk", this.location.root("NAXUS_SDK"));
     for (let i = 0; i < packages.length(); i = i + 1) {
       let item = packages[i];
       if (item.unit != "") {
@@ -116,7 +119,7 @@ class PackageStore {
   // Capture only verified fields. The candidate receipt is retained until
   // every pin has been selected and never passed to a generator.
   remember(state: List<string>, name: string, api: string, text: string): void {
-    let lf = this.host.line();
+    let lf = this.ending.lf();
     let end = text.indexOf(lf + "object ");
     state.add("compiled/" + name); state.add(api);
     state.add("/receipt/" + name); state.add(text);
@@ -145,7 +148,7 @@ class PackageStore {
     let pins = this.native.dependencies(owner, packages, edges, links);
     if (pins.valid == false) { return "invalid resolved dependency evidence"; }
     let expected = pins.text;
-    let lf = this.host.line();
+    let lf = this.ending.lf();
     let build = this.native.line(text, "build ");
     if (profile != "") {
       if (build.startsWith(profile + " ") == false) { return "wrong build profile " + build; }
@@ -171,21 +174,21 @@ class PackageStore {
   }
 
   sourceLine(text: string): string {
-    let end = text.indexOf(this.host.line());
+    let end = text.indexOf(this.ending.lf());
     if (end < 0) { return ""; }
     return text.substring(0, end + 1);
   }
 
   // Called by the publisher only after checking the complete pair.
   binary(definition: string): boolean {
-    return this.host.exists(definition + ".o");
+    return this.info.pointsToFile(definition + ".o");
   }
 
   present(definition: string): boolean {
-    if (this.host.perform("absent", definition, "", 0) != 0) { return true; }
-    if (this.host.perform("absent", definition + ".inputs", "", 0) != 0) { return true; }
-    if (this.host.perform("absent", definition + ".sources", "", 0) != 0) { return true; }
-    return this.host.perform("absent", definition + ".o", "", 0) != 0;
+    if (this.info.isMissing(definition) == false) { return true; }
+    if (this.info.isMissing(definition + ".inputs") == false) { return true; }
+    if (this.info.isMissing(definition + ".sources") == false) { return true; }
+    return this.info.isMissing(definition + ".o") == false;
   }
 
   mismatch(label: string, reason: string): string {
@@ -200,7 +203,7 @@ class PackageStore {
   // Offline resolution can precede target selection. A module may ship
   // only one implementation and omit the conventional src directory.
   rawSources(root: string): boolean {
-    if (this.host.perform("directory", root + "/src", "", 0) == 0) { return true; }
+    if (this.info.isDirectory(root + "/src")) { return true; }
     let data = new List<string> {};
     if (this.config.read(root, data) == false) { return false; }
     for (let i = 0; i < 2; i = i + 1) {
@@ -208,7 +211,7 @@ class PackageStore {
       if (i == 1) { key = "target.js/src"; }
       let dir = this.config.get(data, key, "");
       if (dir != "") {
-        if (this.host.perform("directory", root + "/" + dir, "", 0) == 0) { return true; }
+        if (this.info.isDirectory(root + "/" + dir)) { return true; }
       }
     }
     return false;
@@ -223,26 +226,26 @@ class PackageStore {
       if (this.rawSources(root) == false) { return "missing public definition and sources"; }
       return "";
     }
-    if (this.host.perform("regular", definition, "", 0) != 0) { return "missing or invalid public definition"; }
-    if (this.host.perform("regular", record, "", 0) != 0) { return "missing or invalid distribution record"; }
+    if (this.info.isFile(definition) == false) { return "missing or invalid public definition"; }
+    if (this.info.isFile(record) == false) { return "missing or invalid distribution record"; }
     let text = this.files.readText(record);
     if (text.startsWith(this.format.receipt()) == false) { return "incompatible distribution format, expected " + this.format.version(); }
-    let problem = this.format.check(this.files.readText(definition), this.host.line());
+    let problem = this.format.check(this.files.readText(definition), this.ending.lf());
     if (problem != "") { return problem; }
     let line = this.sourceLine(text);
     if (line == "") { return "invalid distribution record"; }
     if (line == text) {
-      if (this.host.perform("absent", objectFile, "", 0) != 0) { return "missing native record"; }
+      if (this.info.isMissing(objectFile) == false) { return "missing native record"; }
       if (text != this.sourceRecord(root, definition)) { return "source or interface changed"; }
     } else {
-      if (this.host.perform("absent", root + "/src", "", 0) != 0) { return "unexpected native package sources"; }
-      let head = this.format.receipt() + this.host.info("hash", root + "/naxus.toml") + " ";
+      if (this.info.isMissing(root + "/src") == false) { return "unexpected native package sources"; }
+      let head = this.format.receipt() + this.sha.file(root + "/naxus.toml") + " ";
       if (line.startsWith(head) == false) { return "manifest changed"; }
       if (line.length() < head.length() + 64) { return "missing source digest"; }
-      let expected = line.substring(0, head.length() + 64) + " " + this.host.info("hash", definition) + this.host.line();
+      let expected = line.substring(0, head.length() + 64) + " " + this.sha.file(definition) + this.ending.lf();
       let data = new List<string> {};
       if (this.config.read(root, data) == false) { return "invalid manifest"; }
-      let sdk = this.config.get(state, "/dependency-sdk", this.host.info("sdk", ""));
+      let sdk = this.config.get(state, "/dependency-sdk", this.location.root("NAXUS_SDK"));
       let reason = this.native.check(text, expected, objectFile, data, sdk);
       if (reason != "") { return reason; }
       if (name != "") { this.remember(state, name, definition, text); }

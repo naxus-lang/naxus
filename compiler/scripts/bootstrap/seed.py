@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[3]
 ALPHA = "0b1fa4f43937f1ba898e8dbcd52502c8b4771338"
@@ -94,3 +95,38 @@ def restore(work):
         origin[name] = products
         driver = out / "naxus"
     return driver, origin
+
+
+# The workspace seed predates standard OS calls. Build the last compiler
+# which recognizes them but does not itself need them from immutable sources.
+# Keep that compiler and its runtime entirely outside the SDK being assembled.
+STANDARD = "64b40743912f0251c40032c1b19b6633440ac763"
+
+
+def standard_seed(driver, work, backend):
+    # A current SDK already knows these calls. It no longer understands
+    # the ABI used by the historical compiler, so use it directly.
+    runtime = driver.parent.parent / "runtime"
+    if (runtime / "naxus_llvm.c").is_file() and (runtime / "naxus_clock.c").is_file():
+        return driver, dict(compiler=digest(driver), source="installed")
+    # The predecessor rejects nested workspaces. Build beside the current
+    # snapshot and keep the checked inputs under the stage sandbox's deny rule.
+    with TemporaryDirectory(dir=work.parent) as outside:
+        source = Path(outside) / "standard-source"
+        result = build_standard(driver, source, work / "standard-compiler", backend)
+        source.rename(work / "standard-source")
+        return result
+
+
+def build_standard(driver, source, out, backend):
+    snapshot(STANDARD, source, "compiler/src", "compiler/packages", "compiler/runtime",
+             "compiler/naxus.toml", "tooling", "naxus.workspace.toml", "cli/naxus.toml",
+             "tools/dev/naxus.toml", "tools/debug/naxus.toml", "tools/pm/naxus.toml")
+    sdk = source / "compiler"
+    (sdk / "lib").mkdir()
+    shutil.copyfile(backend, sdk / "lib/libnaxus_llvm.dylib")
+    subprocess.run([driver, "build", sdk / "src/main.nx", sdk, out, "--release"],
+                   cwd=source, check=True, timeout=600)
+    products = {key: digest(out / key) for key in ("main.ll", "main.o", "naxus")}
+    print("standard seed", STANDARD, products, flush=True)
+    return out / "naxus", dict(source=STANDARD, compiler=digest(driver), products=products)

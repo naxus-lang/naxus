@@ -81,9 +81,10 @@ def build(seed, destination, server):
         work = Path(folder)
         sdk = work / "sdk"
         # Stage 1 uses the source SDK, just like the isolated stage test.
-        # An older compiler expects the bootstrap bridge in the host archive.
+        standard = runpy.run_path(str(Path(__file__).with_name("seed.py")))["standard_seed"]
+        compiler, _ = standard(compiler, work, seed / "lib/libnaxus_llvm.dylib")
         shutil.copytree(seed, sdk, ignore=shutil.ignore_patterns(
-            "runtime", "packages", "SHA256SUMS", "naxus-syntax", "migrate", "libnaxus_*.a", "naxus_bootstrap*.o"))
+            "runtime", "packages", "SHA256SUMS", "naxus-syntax", "migrate", "libnaxus_*.a", "naxus_bootstrap*.o", "naxus-nx"))
         for name in ("runtime", "packages"):
             shutil.copytree(COMPILER / name, sdk / name, dirs_exist_ok=True)
         binary = sdk / "bin"

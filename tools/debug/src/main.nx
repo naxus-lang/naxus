@@ -1,7 +1,7 @@
+import { FileInfo } from '@naxus/io/file-info';
 import { Operation } from "./features/browser/operation.nx";
 import { Exchange } from './features/browser/exchange.nx';
 import { Manifest } from 'tooling';
-import { Host } from 'tooling';
 import { TraceLog } from './features/trace/trace-log.nx';
 import { TraceRow } from './features/trace/trace-row.nx';
 import { TraceAction } from './features/trace/trace-action.nx';
@@ -16,7 +16,7 @@ import { Session } from './features/session/session.nx';
 import { Protocol } from './features/session/protocol.nx';
 
 class App {
-  constructor(private host: Host, private config: Manifest, private commands: Commands, private process: Process, private cdp: Protocol) {}
+  constructor(private info: FileInfo, private config: Manifest, private commands: Commands, private process: Process, private cdp: Protocol) {}
 
   run() {
     let args = this.process.args();
@@ -53,17 +53,17 @@ class App {
     }
     if (integrated == 1) {
       let options = new List<string> {};
-      if (this.host.exists("naxus.toml") == false) { return 2.0; }
+      if (this.info.pointsToFile("naxus.toml") == false) { return 2.0; }
       if (this.config.read(".", options) == false) { return 2.0; }
       if (this.config.javascript(options) == false) { return 2.0; }
-      if (this.host.exists("index.html") == false) { return 2.0; }
+      if (this.info.pointsToFile("index.html") == false) { return 2.0; }
       trace = 1;
     }
     if (trace == 1) { components = 1; }
     let history = new TraceLog { enabled: trace, valid: 1, names: "", size: 0, count: 0, total: 0,
       finished: 0, lastStore: 0, lastSub: 0, rows: new List<TraceRow> {}, actions: new List<TraceAction> {}, live: new List<TraceRow> {} };
     let s = new Session { apiBase: api, interactive: integrated, isolatedWorld: "", mainFrame: "", pendingPacket: "", pendingRequest: "", pendingCommand: "",
-      inputStage: 0, inputArgument: "", timerStart: "", remainingMs: 0, lastOperation: 0, operationCount: 0, operations: new List<Operation> {},
+      inputStage: 0, inputArgument: "", timerStart: 0, remainingMs: 0, lastOperation: 0, operationCount: 0, operations: new List<Operation> {},
       requests: new List<Exchange> {}, requestCount: 0, inFlight: 0, waitingFor: 0, blocked: 0,
       networkGap: 0, traceCursor: 0, actionCursor: 0, requestCursor: 0,
       log: history, sequence: 0, target: "", base: "", script: "", mapUrl: "", generation: 0, pending: 0,

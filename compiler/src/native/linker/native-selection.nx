@@ -1,4 +1,5 @@
-import { Host, Manifest, PackageStore, ResolvedDependency, ResolvedEdge } from 'tooling';
+import { FileInfo } from '@naxus/io/file-info';
+import { Manifest, PackageStore, ResolvedDependency, ResolvedEdge } from 'tooling';
 import { TextCodecs } from '../../ir/text-codecs.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { CallTarget } from '../../ir/call-target.nx';
@@ -6,7 +7,7 @@ import { NativeFeature } from './native-feature.nx';
 import { NativeUsage } from './native-usage.nx';
 
 class NativeSelection {
-  constructor(private store: PackageStore, private manifest: Manifest, private targets: CallTarget, private host: Host, private codecs: TextCodecs) {}
+  constructor(private store: PackageStore, private manifest: Manifest, private targets: CallTarget, private info: FileInfo, private codecs: TextCodecs) {}
 
   // Resolve the selected call, not a library declaration or a type in
   // the overload suffix. Receiver prefixes include both fixed digests.
@@ -104,7 +105,6 @@ class NativeSelection {
       if (op.startsWith("native:nx_sha256_")) { usage.require(NativeFeature.Sha256); }
       if (op == "native:nx_path_canonical") { usage.require(NativeFeature.Path); }
       if (op.startsWith("native:nx_llvm_")) { usage.require(NativeFeature.Llvm); }
-      if (op.startsWith("native:nx_bootstrap_")) { usage.require(NativeFeature.Bootstrap); }
       if (op == "file field") { usage.require(NativeFeature.Io); }
       if (op.startsWith("c:call:nx_desktop_")) { usage.require(NativeFeature.Desktop); }
       if (op.startsWith("native:nx_io_")) {
@@ -151,7 +151,7 @@ class NativeSelection {
         let path = item.definition + ".o";
         if (path.startsWith("/") == false) { return false; }
         if (path.contains("|")) { return false; }
-        if (this.host.perform("regular", path, "", 0) != 0) { console.log("missing native object", item.name); return false; }
+        if (this.info.isFile(path) == false) { console.log("missing native object", item.name); return false; }
         paths.add(path);
         units.add(item.unit);
         if (item.needsList) { usage.require(NativeFeature.Lists); }

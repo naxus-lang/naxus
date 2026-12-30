@@ -1,23 +1,25 @@
+import { Interrupt } from '@naxus/process/interrupt';
+import { LoopbackSocket } from '@naxus/io/loopback-socket';
+import { LineEnding } from '@naxus/io/line-ending';
 import { LocalGet } from './local-get.nx';
-import { Host } from 'tooling';
 import { Numbers } from 'tooling';
 
-// The SDK host owns the socket. One complete GET is handled per connection.
+// The standard listener owns the socket. One complete GET is handled per connection.
 class Loopback {
-  constructor(private get: LocalGet, private host: Host, private numbers: Numbers) {}
+  constructor(private interrupt: Interrupt, private socket: LoopbackSocket, private get: LocalGet, private ending: LineEnding, private numbers: Numbers) {}
 
-  listen(port: int): int { return this.host.perform("listen", "", "", port); }
-  receive(timeout: int): int { return this.host.perform("receive", "", "", timeout); }
+  listen(port: int): int { if (this.interrupt.watch() != 0) { return -1; } return this.socket.listen(port); }
+  receive(timeout: int): int { return this.socket.receive(timeout, this.ending.crlf() + this.ending.crlf()); }
 
   target(port: string): string {
-    let request = this.host.info("request", "");
-    let end = this.host.info("crlf", "");
+    let request = this.socket.message();
+    let end = this.ending.crlf();
     return this.get.target(request, "127.0.0.1:" + port, end);
   }
 
   document(): boolean {
-    let request = this.host.info("request", "");
-    let end = this.host.info("crlf", "");
+    let request = this.socket.message();
+    let end = this.ending.crlf();
     if (request.contains(end + "Sec-Fetch-Dest: document" + end)) { return true; }
     if (request.contains(end + "Sec-Fetch-Dest: ")) { return false; }
     if (request.contains(end + "Accept: text/html")) { return true; }
@@ -25,12 +27,12 @@ class Loopback {
   }
 
   reply(status: string, mime: string, body: string, mapUrl: string): void {
-    let end = this.host.info("crlf", "");
+    let end = this.ending.crlf();
     let header = "HTTP/1.1 " + status + end + "Content-Type: " + mime + "; charset=utf-8" + end;
     if (mapUrl != "") { header = header + "SourceMap: " + mapUrl + end; }
     header = header + "Cache-Control: no-store" + end + "Connection: close" + end
       + "Cross-Origin-Resource-Policy: same-origin" + end + "X-Content-Type-Options: nosniff" + end
       + "Content-Length: " + this.numbers.decimal(body.byteOffset(body.length())) + end + end;
-    this.host.perform("send", header, body, 0);
+    this.socket.send(header, body);
   }
 }

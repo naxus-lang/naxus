@@ -1,6 +1,9 @@
+import { VerifiedFile } from '@naxus/io/verified-file';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
 import { Files } from '@naxus/io/files';
 import { Path } from '@naxus/path/path';
-import { Host, Manifest } from 'tooling';
+import { Manifest } from 'tooling';
 import { SourceGraph } from '../source/source-graph.nx';
 import { WebFile } from '../source/web-file.nx';
 import { ViewPlan } from '../template/view-plan.nx';
@@ -12,7 +15,7 @@ import { NodeKind } from '../syntax/ast/node-kind.nx';
 // Bind package files to URLs before native lowering. Never interpret a
 // request as a filesystem path or defer discovery until process startup.
 class PublicFiles {
-  constructor(private files: Files, private paths: Path, private host: Host, private config: Manifest,
+  constructor(private verified: VerifiedFile, private files: Files, private paths: Path, private info: FileInfo, private sha: Sha256, private config: Manifest,
               private routes: RouteSyntax, private decl: Declarations) {}
 
   bind(g: SourceGraph, packages: string): boolean {
@@ -112,7 +115,7 @@ class PublicFiles {
     let path = base + relative;
     // Only reserve a URL for a regular file with one link. Unsupported
     // extensions still participate in route checks, but are never bundled.
-    let hash = this.host.info("single-hash", path);
+    let hash = this.verified.exact(path, 1);
     if (hash == "") { return true; }
     if (url == "/") {
       if (plan.entry() >= 0) {
@@ -129,11 +132,11 @@ class PublicFiles {
     }
     if (mime == "") { return true; }
     let text = this.files.readText(path);
-    if (this.host.info("digest", text) != hash) {
+    if (this.sha.text(text) != hash) {
       // Files.readText consumes a leading UTF-8 BOM. Restore it only
       // when the resulting bytes match the original file exactly.
       text = "﻿" + text;
-      if (this.host.info("digest", text) != hash) { return this.routes.fail(g, 0, -1, "changed public file " + path); }
+      if (this.sha.text(text) != hash) { return this.routes.fail(g, 0, -1, "changed public file " + path); }
     }
     g.addWebFile(new WebFile { url: url, mime: mime, text: text });
     return true;
@@ -144,17 +147,17 @@ class PublicFiles {
     if (root == "") { root = this.config.discoverCanonical(this.paths.parent(g.path(0))); }
     if (root == "") { root = this.paths.parent(g.path(0)); }
     let base = root + "/public";
-    if (this.host.perform("directory", base, "", 0) != 0) { return true; }
+    if (this.info.isDirectory(base) == false) { return true; }
     let media = g.importedFile(g.listener(), "WebMedia");
     if (media < 0) { return this.routes.fail(g, 0, -1, "missing Web media types"); }
     return this.collect(g, plan, base, "", media, 0);
   }
 
   fingerprint(g: SourceGraph, context: string): string {
-    let stamp = this.host.info("digest", context + "public-v1");
+    let stamp = this.sha.text(context + "public-v1");
     for (let i = 0; i < g.webFileCount(); i = i + 1) {
       let file = g.webFile(i);
-      stamp = this.host.info("digest", stamp + this.host.info("digest", file.text) + file.url);
+      stamp = this.sha.text(stamp + this.sha.text(file.text) + file.url);
     }
     return stamp;
   }

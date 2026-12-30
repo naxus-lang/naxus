@@ -1,8 +1,8 @@
 # Browser development server
 
 Build the [self-hosted development SDK](../../README.md#self-hosted-development-workspace).
-Its `build_browser_tool` step links the Naxus tool with the private `NAXUS_DEV` host.
-A standalone workspace build without that host cannot listen on a socket.
+The server listens through [LoopbackSocket](../../compiler/packages/@naxus/io/loopback-socket.nx).
+The SDK builds the same Naxus entry point as the workspace.
 Run `naxus dev` from the [browser example](../../compiler/examples/browser/).
 Use `--port 0` for an available loopback port.
 

@@ -1,3 +1,4 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
 import { ValueStorage } from '../../ir/value-storage.nx';
 import { Numbers } from 'tooling';
 
@@ -7,6 +8,24 @@ class LlvmFormat {
   pairs(): string { return this.numbers.pairs(); }
 
   id(index: int): string { return this.numbers.decimal(index); }
+
+  // A typed method handler may appear after the throw. Keep the entry
+  // catch number when available, so unmatched failures can propagate.
+  errorTag(values: List<CheckedValue>, kind: string): int {
+    let entry = "catch:" + kind;
+    let suffix = ".error$." + kind;
+    let fallback = 0;
+    for (let j = 0; j < values.length(); j = j + 1) {
+      let op = values[j].op;
+      if (op == entry) { return j + 1; }
+      if (fallback == 0) {
+        if (op.startsWith("recover:")) {
+          if (op.endsWith(suffix)) { fallback = j + 1; }
+        }
+      }
+    }
+    return fallback;
+  }
 
   // The host and LP64 runtime use 64-bit status and index slots. Keep the
   // language value i32 on both sides of a runtime call.

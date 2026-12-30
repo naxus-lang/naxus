@@ -1,4 +1,4 @@
-import { Host } from 'tooling';
+import { LineEnding } from '@naxus/io/line-ending';
 import { Numbers } from 'tooling';
 import { NativeBuild } from '../native/native-build.nx';
 import { Files } from '@naxus/io/files';
@@ -6,14 +6,14 @@ import { CheckedValue } from '../ir/checked-value.nx';
 import { Emitter } from '../codegen/llvm/emitter.nx';
 
 class TestBuild {
-  constructor(private numbers: Numbers, private host: Host, private files: Files, private native: NativeBuild, private emitter: Emitter) {}
+  constructor(private numbers: Numbers, private ending: LineEnding, private files: Files, private native: NativeBuild, private emitter: Emitter) {}
 
   probes(dir: string, flags: string, values: List<CheckedValue>): void {
     if (flags.contains("coverage")) {
       let probes = "";
       for (let i = 0; i < values.length(); i = i + 1) {
         let op = values[i].op;
-        if (op.startsWith("method:")) { probes = probes + this.numbers.decimal(i) + " " + op + this.host.line(); }
+        if (op.startsWith("method:")) { probes = probes + this.numbers.decimal(i) + " " + op + this.ending.lf(); }
       }
       this.files.writeText(dir + "/probes", probes);
     }

@@ -1,5 +1,6 @@
 """Compare each edit with an independent invocation of the same SDK."""
 import os
+import method_recovery
 from pathlib import Path
 import shutil
 import signal
@@ -162,6 +163,14 @@ def check(sdk):
     for frame in [b"NX1 1 1 1\neditor\0NX1 1 2 1\neditor\0", b"NX2 1 0 1\neditor\0", b"NX1 1 0 1\nbuild\0", b"NX1 1 1 1\nedit"]:
         p = subprocess.run([sdk / "bin/naxus-daemon"], input=frame, capture_output=True, timeout=5)
         assert p.returncode == 2
+    largest = b"18446744073709551615"
+    frame = b"NX1 " + largest + b" " + largest + b" 1\neditor\0"
+    result = subprocess.run([sdk / "bin/naxus-daemon"], input=frame, capture_output=True, timeout=5)
+    assert result.returncode == 0 and b"\0NX1 " + largest + b" " + largest + b" " in result.stdout, result
+    for invalid in (b"NX1 18446744073709551616 1 1\neditor\0", b"NX1 1 0 4097\n",
+                    b"NX1 1 0 2\neditor\0\xff\0", b"NX1 1 0 1\n" + b"x" * 1048576 + b"\0"):
+        result = subprocess.run([sdk / "bin/naxus-daemon"], input=invalid, capture_output=True, timeout=5)
+        assert result.returncode == 2 and b"\0NX1" not in result.stdout, result
     with TemporaryDirectory() as tmp:
         generation(sdk, Path(tmp).resolve())
         recovery(sdk, Path(tmp).resolve())
@@ -171,4 +180,6 @@ def check(sdk):
 if __name__ == "__main__":
     signal.alarm(120)
     os.environ.pop("NAXUS_SDK", None)
-    check(Path(sys.argv[1]).resolve())
+    sdk = Path(sys.argv[1]).resolve()
+    method_recovery.check(sdk)
+    check(sdk)

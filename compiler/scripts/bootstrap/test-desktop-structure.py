@@ -31,7 +31,7 @@ def check(files):
     assert "this.projects.application(values, result, outcome.module)" in files[DRIVER], "direct bindings"
     plan = files[BUILD].split("  inputs(")[1].split("  linked(")[0]
     steps = ["this.selection.collect(", "this.selection.objects(", "this.runtime.select(",
-             "if (desktop)", "this.runtime.desktop(", "this.host.exists("]
+             "if (desktop)", "this.runtime.desktop(", "this.info.pointsToFile("]
     assert all(token in plan for token in steps), "plan composition"
     assert [plan.index(t) for t in steps] == sorted(plan.index(t) for t in steps), "plan composition"
     assert plan.count("desktop)") == 1 and "new NativePlan" not in plan, "plan replacement"
@@ -59,6 +59,7 @@ if __name__ == "__main__":
         (PROJECT, "this.application(values, result, bindings)", "bindings", "project bindings"),
         (DRIVER, "this.projects.application(values, result, outcome.module)", "outcome.module", "direct bindings"),
         (BUILD, "this.selection.collect(", "this.skip(", "plan composition"),
+        (BUILD, "this.info.pointsToFile(", "this.info.isMissing(", "plan composition"),
         (BUILD, "this.runtime.select(", "this.skip(", "plan composition"),
         (BUILD, "if (desktop)", "plan = new NativePlan {}; if (desktop)", "plan replacement"),
         (DRIVER, "class CompilerDriver", 'class CompilerDriver { name = "libnaxus_desktop"; }', "plan bypass"),
@@ -70,4 +71,4 @@ if __name__ == "__main__":
             assert str(error) == reason, error
         else:
             raise AssertionError((file, reason))
-    print("native method ownership, UI dispatch, link plan and 16 negative controls passed")
+    print("native method ownership, UI dispatch, link plan and 17 negative controls passed")

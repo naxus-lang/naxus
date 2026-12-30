@@ -73,9 +73,14 @@ def main(seed_sdk=None):
             bootstrap = work / "stage0"
             shutil.copy2(driver, bootstrap)
             assert digest(bootstrap) == origin["workspace-seed"]["naxus"]
+    initial = bootstrap
+    standard = runpy.run_path(str(Path(__file__).with_name("seed.py")))["standard_seed"]
+    bootstrap, origin["standard"] = standard(initial, work, sdk / "lib/libnaxus_llvm.dylib")
     profile = f'''(version 1)
 (allow default)
 (deny file-read* (subpath {json.dumps(str(ROOT.parent), ensure_ascii=False)}))
+(deny file-read* (literal {json.dumps(str(initial), ensure_ascii=False)}))
+(deny file-read* (subpath {json.dumps(str(work / "standard-source"), ensure_ascii=False)}))
 (deny file-read* (literal {json.dumps(str(bootstrap), ensure_ascii=False)}))
 (deny process-exec (regex #"/(cargo|rustc|rustup|syntax-dump|rust-analyzer)$"))
 '''
@@ -105,7 +110,10 @@ def main(seed_sdk=None):
         return p
 
     run("/usr/bin/true")
-    for path in (ROOT / "Cargo.toml", bootstrap):
+    forbidden = [ROOT / "Cargo.toml", initial, bootstrap]
+    if origin["standard"]["source"] != "installed":
+        forbidden.append(work / "standard-source/compiler/src/main.nx")
+    for path in forbidden:
         blocked = run("/bin/cat", path, status=1)
         assert "Operation not permitted" in blocked.stderr
     packages = [sdk / "packages"]
@@ -131,7 +139,10 @@ def main(seed_sdk=None):
             assert trace[1].split("\t") == ["link", "/usr/bin/clang", "-O" + level, "-Wl,-reproducible",
                 *(["-Wl,-dead_strip"] if flags else []), str(dest / "main.o"),
                 *[str(sdk / f"runtime/naxus_{unit}.c") for unit in
-                                       ("rt", "list", "io_binary", "io_text", "process", "path", "bootstrap", "threads")],
+                                       ("rt", "list", "io_binary", "io_text", "process", "file_kind", "path", "llvm",
+                                        "child", "environment", "entries", "lines", "temporary", "words", "batch",
+                                        "verified", "jobs",
+                                        "clock", "metadata", "streams", "scratch", "sha256", "threads")],
                 "-o", str(dest / "naxus")], trace
             driver = dest / "naxus"
             report["products"][name] = {key: digest(dest / key) for key in PRODUCTS}
@@ -174,6 +185,7 @@ def main(seed_sdk=None):
                         assert digest(work / (name + suffix) / key) == digest(work / (mode + "-2" + suffix) / key)
     assert {name: digest(work / name) for name in files} == files
     assert report["stage0"] == digest(bootstrap)
+    assert origin["standard"]["compiler"] == digest(initial)
     print("Stage 2 and 3 matched byte for byte in both profiles, shared cases passed")
     return work
 

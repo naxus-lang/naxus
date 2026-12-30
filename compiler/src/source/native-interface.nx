@@ -1,3 +1,4 @@
+import { LineEnding } from '@naxus/io/line-ending';
 import { MemberLocation } from './member-location.nx';
 import { PackageImports } from './package-imports.nx';
 import { Path } from '@naxus/path/path';
@@ -12,11 +13,11 @@ import { Node } from '../syntax/ast/node.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { Files } from '@naxus/io/files';
-import { Host, PackageStore } from 'tooling';
+import { PackageStore } from 'tooling';
 
 class NativeInterface {
   constructor(private imports: PackageImports, private paths: Path, private api: NativeSignatures, private parser: SourceParser, private format: AvailabilityText, private files: Files,
-              private store: PackageStore, private host: Host) {}
+              private store: PackageStore, private ending: LineEnding) {}
 
   recordPath(text: string, name: string): string {
     let path = "";
@@ -54,7 +55,7 @@ class NativeInterface {
     let target = -1;
     let route = "";
     let original = ty;
-    let lf = this.host.line();
+    let lf = this.ending.lf();
     let prefix = lf + "// type " + ty + " = ";
     let block = lf + uses;
     let pos = block.indexOf(prefix);
@@ -96,7 +97,7 @@ class NativeInterface {
   // Never accept method bodies from a definition file.
   load(g: SourceGraph, path: string, key: string, name: string, options: List<string>, syntax: SyntaxCache,
        masks: List<int>, positions: List<int>): int {
-    let lf = this.host.line();
+    let lf = this.ending.lf();
     let text = this.files.readText(path);
     if (text.startsWith(this.format.header() + lf) == false) { return -1; }
     let marker = lf + "// " + key + lf;

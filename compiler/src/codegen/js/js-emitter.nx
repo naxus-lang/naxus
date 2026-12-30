@@ -1,3 +1,5 @@
+import { LineEnding } from '@naxus/io/line-ending';
+import { Installation } from '@naxus/process/installation';
 import { JsonSyntax, JsonPolicy } from '@naxus/json';
 import { ReactivePolicy } from '@naxus/reactive';
 import { BinaryOp } from '../../ir/binary-op.nx';
@@ -16,10 +18,9 @@ import { Files } from '@naxus/io/files';
 import { JsScalar } from './js-scalar.nx';
 import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
-import { Host } from 'tooling';
 
 class JsEmitter {
-  constructor(private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar, private stateValues: StateValues, private json: JsonSyntax) {}
+  constructor(private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private ending: LineEnding, private location: Installation, private scalar: JsScalar, private stateValues: StateValues, private json: JsonSyntax) {}
 
   quote(text: string): string { return this.literal.quote(text); }
 
@@ -83,7 +84,7 @@ class JsEmitter {
         }
       }
     }
-    let lf = this.host.line();
+    let lf = this.ending.lf();
     let main = "function main() {" + lf;
     let end = "}" + lf + "main();" + lf + "export {};" + lf;
     if (values[root].typeName == "string") {
@@ -493,14 +494,14 @@ class JsEmitter {
         if (graph.hasServerRoutes()) { helpers = this.helper("nxHydrate") + helpers; }
         if (graph.guardCount() > 0) { helpers = this.helper("nxGuards") + helpers; }
         else { helpers = this.helper("nxNavigation") + helpers; }
-        helpers = this.helper("nxHistory") + this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/router/router.mjs") + helpers;
+        helpers = this.helper("nxHistory") + this.files.readText(this.location.root("NAXUS_SDK") + "/packages/@naxus/router/router.mjs") + helpers;
         if (positions) {
           for (let r = 0; r < graph.routeCount() - 1; r = r + 1) { console.log("route", graph.route(r).pattern); }
         }
       }
       if (controls) { helpers = this.helper("nxInput") + helpers; }
-      if (forms) { helpers = this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/forms/forms.mjs") + helpers; }
-      if (formStore) { helpers = this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/store-forms/connect.mjs") + helpers; }
+      if (forms) { helpers = this.files.readText(this.location.root("NAXUS_SDK") + "/packages/@naxus/forms/forms.mjs") + helpers; }
+      if (formStore) { helpers = this.files.readText(this.location.root("NAXUS_SDK") + "/packages/@naxus/store-forms/connect.mjs") + helpers; }
       if (bound) { helpers = this.helper("nxBound") + helpers; }
       if (children) { helpers = this.helper("nxChild") + helpers; }
       if (attribute) { helpers = this.helper("nxAttribute") + helpers; }
@@ -551,7 +552,7 @@ class JsEmitter {
       }
     }
     if (stores) {
-      let packages = this.host.info("sdk", "") + "/packages/@naxus/";
+      let packages = this.location.root("NAXUS_SDK") + "/packages/@naxus/";
       helpers = this.helper("nxValues") + helpers;
       if (kinds[0] == 1) {
         collections = true;
@@ -580,11 +581,11 @@ class JsEmitter {
     if (policy.deliver(true, false, false) == false) { selected = "if (handlers.has(handler)) "; }
     let order = "[...handlers]";
     if (policy.reverse(false)) { order = order + ".reverse()"; }
-    let loop = "for (const handler of " + order + ") {" + this.host.line() + "          " + selected + "handler(value);" + this.host.line() + "        }";
+    let loop = "for (const handler of " + order + ") {" + this.ending.lf() + "          " + selected + "handler(value);" + this.ending.lf() + "        }";
     return channel.substring(0, at) + loop + channel.substring(at + marker.length(), channel.length());
   }
 
   helper(name: string): string {
-    return this.files.readText(this.host.info("sdk", "") + "/runtime/js/" + name + ".mjs");
+    return this.files.readText(this.location.root("NAXUS_SDK") + "/runtime/js/" + name + ".mjs");
   }
 }

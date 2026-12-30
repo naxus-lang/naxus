@@ -152,9 +152,9 @@ discovery and arbitrary application graphs still have gaps.
 
 ### Development SDK
 
-The distribution still ships the Rust CLI. To exercise the self-hosted project
+To exercise the self-hosted project
 driver locally on macOS arm64, keep the evidence directories printed by
-`mise run check-bootstrap-stages` from revision `8ce4ef1` and the current
+`mise run check-bootstrap-stages` from revision `64b4074` and the current
 checkout. In a separate folder place the original .tar.gz archives from
 [Alpha](https://github.com/naxus-lang/naxus/releases/tag/v0.1.0-alpha.1)
 and [Preview](https://github.com/naxus-lang/naxus/releases/tag/v0.0.1-preview.1).
@@ -170,22 +170,23 @@ mise exec -- python3 -B -m scripts.compatibility.compat "$comparison" --strict -
 (cd demo && "$sdk/bin/naxus" test --all --jobs 2 --coverage && "$sdk/bin/naxus" run)
 ```
 
-The previous compiler builds an ABI bridge. That bridge builds the current
-compiler, which then recompiles itself with the current code generator. The
+The test checks the previous compiler sources against `64b4074` and the
+Release Stage 3 binary against its report. It uses that binary to build the
+current compiler, which then recompiles itself with the current code generator. The
 test compares its IR, object and executable against both Debug stages.
 The offline installation test uses a temporary home and private mise directories.
 The development SDK contains the Release Stage 3 executable, SDK runtime inputs,
 precompiled core, host and task archives for -O0 and -O2, templates and a matching LSP server.
 Stage 3 also builds the [one-shot editor](src/cli/editor/main.nx) from the same source
 snapshot. It shares [request handling](src/cli/editor-cli.nx) with `naxus editor`.
-The SDK links its object with a read-only host and records its digest in
+The SDK records the editor digest in
 `lib/naxus-editor-v2`. Installation checks both executables and compares editor responses.
 Stage 3 also builds [naxus-daemon](src/cli/daemon/main.nx) from that snapshot.
 The development SDK checks the digest in `lib/naxus-daemon-v1` during installation.
 The LSP uses the one-shot editor by default. Set `NAXUS_DAEMON=fresh` for a
 resident process or `NAXUS_DAEMON=reuse` to reuse syntax and [workspace bounds](src/driver/query-cache.nx).
 
-The private macOS [stdio protocol](runtime/naxus_daemon.h) uses
+The private macOS [stdio protocol](src/cli/daemon/frame.nx) uses
 `NX1 id revision argc` followed by LF and NUL-terminated UTF-8 arguments.
 IDs increase per process. The revision identifies the complete input snapshot.
 The payload limit is 1 MiB and 4096 arguments. The response is compiler text
@@ -229,7 +230,7 @@ Use this bundle only for local validation. The public packaging task is unchange
   builds and runs need the checked instructions to select linker inputs.
 - [DirectInputs](src/driver/direct-inputs.nx) records canonical paths and
   content hashes for simple named imports. On a subsequent incremental
-  compile, `syntax skipped inputs verified` means the host verified every
+  compile, `syntax skipped inputs verified` means [VerifiedFile](packages/@naxus/io/verified-file.nx) checked every
   file without rebuilding syntax trees. Directory imports, alternate paths,
   new symlinks or a failed check fall back to normal resolution.
 - [NativeCache](src/driver/native-cache.nx) can skip LLVM object generation
@@ -240,11 +241,10 @@ Use this bundle only for local validation. The public packaging task is unchange
   configurations require a new link. `--explain-cache` reports the executable
   hit separately from the IR hit. A cached `run` still starts the program.
 - The one-shot driver saves file-local tokens and syntax trees in
-  `.naxus/cache/self/syntax` after a successful check. Use an SDK built with
-  the current compiler host to enable this cache. Older hosts fall back to
-  parsing. [SyntaxImage](src/project/syntax-image.nx) matches the compiler,
+  `.naxus/cache/self/syntax` after a successful check. The compiler encodes
+  words through [Words](packages/@naxus/io/words.nx). [SyntaxImage](src/project/syntax-image.nx) matches the compiler,
   canonical path and text. A file with 131,072 or more tokens or nodes is
-  parsed normally. The host caps the packed output at 64 MiB. Failed decodes
+  parsed normally. The encoder caps the packed output at 64 MiB. Failed decodes
   retry with empty lists. `--explain-cache` reports the number of reused and
   parsed files. Import resolution runs on the current graph.
 - [SemanticStore](src/driver/semantic-store.nx) keeps its own input graph and
@@ -275,7 +275,7 @@ Use this bundle only for local validation. The public packaging task is unchange
   For modules with at least 8,192 checked values and eight method ends,
   [MethodOutput](src/codegen/llvm/method-output.nx) also uses the limit for
   independent text buffers. This phase can run without any analysis jobs.
-  `--timings` reports `IR methods` when the host assembles those buffers.
+  `--timings` reports `IR methods` when TextBatch assembles those buffers.
   Split output and methods that supply a shared body stay on the serial path.
   Diagnostics and IR retain source order. The option is independent of
   `--parse-jobs` and the generated program's thread pools.
@@ -316,10 +316,11 @@ Use `mise run structure -- load --package naxus-self` to locate files. The same 
 
 ## Building the next generation
 
-On macOS arm64 run `mise run check-bootstrap-stages` from the `compiler/` directory.
-The test builds Stage 1 with Rust, copies the source and SDK inputs into a new
-temporary tree, and uses macOS sandbox-exec to deny access to the checkout
-and Rust tools for subsequent builds. It also checks JSON list execution and HTTP linking. The printed evidence directory contains
+On macOS arm64 run `mise run check-bootstrap-stages` from the repository root.
+The test [restores the compiler](scripts/bootstrap/seed.py) from alpha.2 through
+`81f9c7f` and `64b4074`. It snapshots the source and SDK inputs in a new
+temporary tree. After Stage 1, macOS sandbox-exec denies access to the checkout,
+the seed, intermediate compiler and Rust tools. It also checks JSON list execution and HTTP linking. The printed evidence directory contains
 `report.json`, the original products and the output of the common test applications.
 
 For a single build use `naxus build <entry> <sdk-root> <new-directory> [--release]`
@@ -328,5 +329,4 @@ and `lib/libnaxus_llvm.dylib` from the same development SDK. The destination
 must be new. It contains `main.ll`, `main.o` and `naxus` on success.
 A failed build can leave intermediate files. Use a fresh destination on retry.
 The target is arm64 macOS with SDK LLVM 20.1.8 and Apple clang.
-The implementation covers the bootstrap subset. Production SDK and editor
-integration still use Rust.
+The LSP server uses Rust and runs the SDK editor or daemon as a separate process.

@@ -1,3 +1,5 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { LineEnding } from '@naxus/io/line-ending';
 import { MemberLocation } from './member-location.nx';
 import { DefinitionCursor } from './definition-cursor.nx';
 import { DefinitionStatus } from './definition-status.nx';
@@ -9,12 +11,11 @@ import { PackageImports } from './package-imports.nx';
 import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
 import { Manifest } from 'tooling';
 import { Files } from '@naxus/io/files';
-import { Host } from 'tooling';
 
 // Public signatures use declaration names. File names, private fields,
 // injected dependencies and implementation bodies are not part of the API.
 class PublicDefinition {
-  constructor(private format: AvailabilityText, private config: Manifest, private files: Files, private imports: PackageImports, private renderer: DiagnosticRenderer, private host: Host) {}
+  constructor(private format: AvailabilityText, private config: Manifest, private files: Files, private imports: PackageImports, private renderer: DiagnosticRenderer, private info: FileInfo, private ending: LineEnding) {}
 
   typeText(g: SourceGraph, file: int, index: int, route: string, edges: List<int>, options: List<string>, uses: List<string>): string {
     if (index < 0) { return ""; }
@@ -152,7 +153,7 @@ class PublicDefinition {
     let entry = g.path(g.publication(first).entry);
     let path = this.locate(entry, options);
     if (path == "") { return DefinitionStatus.Missing; }
-    if (this.host.exists(path) == false) { return DefinitionStatus.Missing; }
+    if (this.info.pointsToFile(path) == false) { return DefinitionStatus.Missing; }
     let positions = new List<int> {};
     let cursor = new DefinitionCursor { input: this.files.readText(path), comparing: 1, offset: 0, output: "" };
     if (this.project(g, first, end, options, positions, path, cursor)) {
@@ -271,7 +272,7 @@ class PublicDefinition {
     let pending = new List<MemberLocation> {};
     let edges = new List<int> {};
     for (let i = first; i < end; i = i + 1) { edges.add(g.publication(i).edge); }
-    let lf = this.host.line();
+    let lf = this.ending.lf();
     if (cursor.consume(this.format.header() + lf) == false) { return false; }
     if (first == end) { if (cursor.consume(this.format.noExports() + lf) == false) { return false; } }
     for (let i = end - 1; i >= first; i = i - 1) {

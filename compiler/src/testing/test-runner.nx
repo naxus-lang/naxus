@@ -1,3 +1,13 @@
+import { OutputFiles } from '../driver/output-files.nx';
+import { Jobs } from '@naxus/process/jobs';
+import { Environment } from '@naxus/process/environment';
+import { TestProcess } from './test-process.nx';
+import { StandardStreams } from '@naxus/io/standard-streams';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { FileEntries } from '@naxus/io/file-entries';
+import { LineEnding } from '@naxus/io/line-ending';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
 import { AnalysisInput } from '../driver/analysis-input.nx';
 import { TestCase } from './test-case.nx';
 import { CoverageReport } from './coverage-report.nx';
@@ -10,11 +20,10 @@ import { Lexer } from '../syntax/lexer/lexer.nx';
 import { SuiteSyntax } from './suite-syntax.nx';
 import { Numbers } from 'tooling';
 import { Files } from '@naxus/io/files';
-import { Host } from 'tooling';
 import { Declarations } from '../semantic/application/declarations.nx';
 
 class TestRunner {
-  constructor(private analysis: AnalysisInput, private report: CoverageReport, private inputs: TestInputs, private suites: SuiteSource, private manifest: Manifest, private driver: CompilerDriver, private lexer: Lexer, private syntax: SuiteSyntax, private numbers: Numbers, private files: Files, private host: Host, private decl: Declarations) {}
+  constructor(private outputs: OutputFiles, private processes: Jobs, private environment: Environment, private runner: TestProcess, private streams: StandardStreams, private analysis: AnalysisInput, private report: CoverageReport, private inputs: TestInputs, private suites: SuiteSource, private manifest: Manifest, private driver: CompilerDriver, private lexer: Lexer, private syntax: SuiteSyntax, private numbers: Numbers, private files: Files, private info: FileInfo, private sha: Sha256, private entries: FileEntries, private ending: LineEnding, private temporary: TemporaryDirectory, private decl: Declarations) {}
 
   discover(root: string, dir: string, suffix: string, filter: string, plan: List<TestCase>, depth: int): boolean {
     if (depth > 64) { return false; }
@@ -69,7 +78,7 @@ class TestRunner {
     request.add(dir);
     request.add(settings);
     if (this.driver.configured(request, sdk + "/packages", level, options) != 0) { return 1; }
-    return this.host.perform("test", dir + "/naxus", dir, timeout);
+    return this.runner.launch(dir, timeout, false);
   }
 
   spec(sdk: string, dir: string, root: string, options: List<string>, body: string, server: string, timeout: int, level: int): int {
@@ -83,7 +92,7 @@ class TestRunner {
     let stdout = "";
     let status = 0;
     if (server == "") {
-      status = this.host.perform("capture", dir + "/naxus", dir, timeout);
+      status = this.runner.launch(dir, timeout, true);
       if (status < 0) { return 1; }
       stdout = this.files.readText(dir + "/stdout");
       for (let n = stdout.length(); n > 0; n = n - 1) {
@@ -108,7 +117,7 @@ class TestRunner {
         let url = this.decl.literal(this.syntax.at(body, ts, i + 8));
         let port = this.manifest.number(server, 65535);
         if (port <= 0) { return 1; }
-        let code = this.host.perform("get", dir, url, port);
+        let code = this.runner.get(dir, url, port);
         if (code < 100) { return 1; }
         status = code;
         stdout = this.files.readText(dir + "/response");
@@ -193,12 +202,12 @@ class TestRunner {
     if (xml) { if (json) { return 2; } }
     let plan = new List<TestCase> {};
     if (units) {
-      if (this.host.perform("absent", root + "/src", "", 0) != 0) {
+      if (this.info.isMissing(root + "/src") == false) {
         if (this.discover(root, "src", ".test.nx", filter, plan, 0) == false) { return 1; }
       }
     }
     if (specs) {
-      if (this.host.perform("absent", root + "/spec", "", 0) != 0) {
+      if (this.info.isMissing(root + "/spec") == false) {
         if (this.discover(root, "spec", ".spec.nx", filter, plan, 0) == false) { return 1; }
       }
     }
@@ -206,7 +215,7 @@ class TestRunner {
     let failed = 0;
     let skipped = 0;
     let output = "";
-    let lf = this.host.line();
+    let lf = this.ending.lf();
     let probes = "";
     let fingerprint = "";
     let catalog = new List<Probe> {};
@@ -220,12 +229,18 @@ class TestRunner {
           let dir = "";
           let result = 0;
           if (plan[at].kind != "skip") { if (list == false) {
-            dir = this.host.info("stage", "");
+            dir = this.temporary.create("", ".naxus-stage-");
             if (dir == "") { return 1; }
             if (plan[at].kind == "unit") {
               this.files.writeText(dir + "/suite", plan[at].source);
               this.files.writeText(dir + "/settings", this.numbers.decimal(plan[at].timeout) + "|" + settings);
-              if (this.host.perform("start", dir, root, j) != 0) { return 1; }
+              let worker = new List<string> {};
+              worker.add(this.environment.executable());
+              worker.add("case");
+              worker.add(dir);
+              worker.add(root);
+              result = this.processes.start(this.processes.arguments(worker), "", "", dir + "/stdout", 1);
+              if (result == 0) { return 1; }
             } else { result = this.spec(sdk, dir, root, options, plan[at].source, plan[at].server, plan[at].timeout, level); }
           } }
           dirs.add(dir);
@@ -245,20 +260,20 @@ class TestRunner {
         } else { if (list == false) {
           let result = results[j];
           if (plan[pos].kind == "unit") {
-            result = this.host.perform("wait", "", "", j);
+            result = this.processes.wait(results[j], -1);
             if (coverage) {
-              if (this.host.exists(dirs[j] + "/catalog")) {
+              if (this.info.pointsToFile(dirs[j] + "/catalog")) {
                 let mapping = this.files.readText(dirs[j] + "/catalog");
-                let digest = this.host.info("digest", mapping);
+                let digest = this.sha.text(mapping);
                 if (fingerprint == "") {
                   fingerprint = digest;
                   if (this.report.decode(mapping, catalog, hits) == false) { return 1; }
                 }
                 if (digest != fingerprint) { console.log("source changed during coverage"); return 1; }
               }
-              if (this.host.exists(dirs[j] + "/probes")) {
+              if (this.info.pointsToFile(dirs[j] + "/probes")) {
                 probes = probes + name + lf + this.files.readText(dirs[j] + "/probes") + "hits" + lf;
-                if (this.host.exists(dirs[j] + "/coverage")) {
+                if (this.info.pointsToFile(dirs[j] + "/coverage")) {
                   let events = this.files.readText(dirs[j] + "/coverage");
                   if (this.report.merge(events, hits) == false) { return 1; }
                   probes = probes + events;
@@ -271,7 +286,7 @@ class TestRunner {
             failed = failed + 1;
             status = "failed";
             detail = "test failed";
-            if (this.host.exists(dirs[j] + "/stdout")) {
+            if (this.info.pointsToFile(dirs[j] + "/stdout")) {
               let reason = this.files.readText(dirs[j] + "/stdout");
               if (reason != "") { detail = reason; }
             }
@@ -297,15 +312,15 @@ class TestRunner {
     } } }
     console.log(output);
     if (coverage) { if (list == false) {
-      if (this.host.perform("stderr", this.report.render(catalog, hits), "", 0) != 0) { return 1; }
+      if (this.streams.write(this.report.render(catalog, hits), 2) != 0) { return 1; }
       let store = this.manifest.storage(options);
       let coverageDir = this.manifest.coverage(options);
-      if (this.host.perform("tree", store, coverageDir, 1) != 0) { return 1; }
+      if (this.entries.createTree(store, coverageDir) == false) { return 1; }
       let file = store + "/" + coverageDir + "/methods.txt";
-      let stage = this.host.info("stage", store + "/" + coverageDir);
+      let stage = this.temporary.create(store + "/" + coverageDir, ".naxus-stage-");
       if (stage == "") { return 1; }
       this.files.writeText(stage + "/naxus", probes);
-      if (this.host.perform("publish", file, stage, 0) != 0) { return 1; }
+      if (this.outputs.publish(file, stage, "naxus") == "") { return 1; }
     } }
     if (failed != 0) { return 1; }
     return 0;

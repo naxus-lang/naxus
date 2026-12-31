@@ -112,6 +112,25 @@ class App {
     reject(pg, "Factory<PgQuery>", "Factory<PgQuery?>", "Factory")
     original = reader.read_text()
     definition = query.read_text()
+    # The two signatures have the same arity. The descriptor's declared
+    # value type must select the method independently of declaration order.
+    swapped = """  select(name: Column<string, string>, id: Column<string, int>): PgQuery {
+    this.state = this.state + name._brand * 10 + id._brand;
+    return this;
+  }
+
+"""
+    mixed = original.replace("users.id, users.name", "Tables.users.name, users.id", 1)
+    for order, marker in (("first", "  select("), ("last", "  many(")):
+        assert marker in definition
+        label = "select(" if order == "first" else "project("
+        reader.write_text(mixed.replace("select(", label))
+        query.write_text(definition.replace(marker, swapped + marker).replace("select(", label))
+        ir = execute("overload-" + order, "40 31 1 Ada 40 31 1 Ada 2 40 31 3 Ada 2 Ada 4".split())
+        check_detach(ir, [1, 1])
+        reject(reader, "Tables.users.name, users.id", "users.id, users.id", "mapped field type mismatch")
+    reader.write_text(original)
+    query.write_text(definition)
     reader.write_text(original.replace(".many()", ".loadRows()"))
     query.write_text(definition.replace("many()", "loadRows()").replace('"Ada"', '"Grace"'))
     ir = execute("renamed", ["Grace" if x == "Ada" else x for x in expected])

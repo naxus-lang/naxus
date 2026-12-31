@@ -975,6 +975,12 @@ object BodyEvaluator {
       if (this.stack.hasConstants()) {
         if (step.action == EvaluationAction.Expression) {
           let expected = plan.expected(this.table, members, this.operators, out);
+          if (expected == "") {
+            if (nodes[step.index].kind == NodeKind.Field) {
+              let field = new ConstantAccess { index: step.index };
+              expected = field.mappedType(nodes, syntax, this.scope, this.table, members, out);
+            }
+          }
           if (expected.contains("$string$")) {
             let constant = new ConstantAccess { index: step.index };
             value = constant.argument(expected, nodes, syntax, this.scope, this.table, members, this.operators, out);

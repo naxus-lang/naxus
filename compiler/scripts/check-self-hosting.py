@@ -120,7 +120,10 @@ def check_group(base, programs, name, cases):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--generated", type=int, default=0)
-    parser.add_argument("--tokens-only", action="store_true")
+    part = parser.add_mutually_exclusive_group()
+    part.add_argument("--tokens-only", action="store_true")
+    part.add_argument("--driver-only", action="store_true")
+    part.add_argument("--cases-only", action="store_true")
     parser.add_argument("--compiler", type=Path,
                         help="compiler for both project profiles, e.g. the Alpha SDK bin/naxus")
     parser.add_argument("--project-only", action="store_true",
@@ -131,15 +134,22 @@ def main():
     compiler = args.compiler.resolve() if args.compiler else workspace_sdk() / "bin/naxus"
     with TemporaryDirectory() as tmp:
         base = Path(tmp)
+        if args.driver_only:
+            if args.project_only:
+                parser.error("the driver needs the separately instrumented runtime")
+            check_driver_memory(base)
+            return
         current = sources(base)
         baseline = alpha_sources() if args.alpha_inputs else {}
         files = current | {"alpha/" + name: src for name, src in baseline.items()}
-        check_tokens(compiler, base, files)
+        if not args.cases_only:
+            check_tokens(compiler, base, files)
         if args.tokens_only:
             return
         programs = {p: build(compiler, base, p) for p in ("debug", "release")}
         if not args.project_only:
-            check_driver_memory(base)
+            if not args.cases_only:
+                check_driver_memory(base)
             runtime = [f"runtime/naxus_{unit}.c" for unit in ("rt", "io", "map", "list", "json")]
             programs["asan"] = instrumented(base, PROJECT, runtime)
         for profile in ("debug", "release"):

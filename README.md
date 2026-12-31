@@ -347,18 +347,37 @@ Run the relevant tests for your changes before opening a pull request.
 
 Pushes to `main` and manual runs use the full macOS
 [SDK verification pipeline](.github/actions/verify-sdk/action.yml).
-After the packaged SDK passes `doctor` and `check`, the
-[regression runner](.github/actions/verify-sdk/regression.py) runs up to five
-checks on one Mac. The parser suite splits by fixture and profile. The two
-compatibility workers keep all compiler generations for one case together.
-They count toward the five slots and the limit of three for long compiler jobs.
-Only consumers of the comparison
+The [regression runner](.github/actions/verify-sdk/regression.py) starts
+source checks and legacy parser tests during the build. As soon as stage 1
+exists, the compatibility survey collects Rust and stage 1 results alongside
+the Debug and Release builds. These results belong to this run only. The
+survey checks their digests, inputs and case list before comparing both
+stage 3 compilers. JS fixtures still use the packaged SDK.
+On a push to `main`, the builder checks the candidate with `doctor` and
+`check`, finishes the survey and tests the examples and architecture.
+Five macOS jobs then share the verified archive from that run. Each checks
+the archive SHA-256 before extraction and runs two tests at a time, for
+up to ten in total. The groups cover compiler, comparison, generation,
+runtime and web. A failed group does not cancel the others. The archive
+is kept for one day. Manual and release runs use the same checks on one Mac
+with up to ten concurrent checks, five of them compilation-heavy.
+
+The Release parser tests run unit, compiler spec and sample project checks
+separately. The generation probe builds the compiler, editor and daemon
+independently before checking their traces. Checks needing the comparison
 SDK wait for its build. Each check has its own temporary directory and log.
 Failures and blocked checks fail the run even when other checks succeed.
-For a push limited to the listed self-hosted paths, it skips only the standalone
-Rust workspace tests, `check-frontend` and `check-build-id`. Both compiler generations,
-the SDK and LSP are still checked. Other changes, missing history, manual runs
-and releases include the standalone Rust tests.
+
+The SDK build runs the Rust tools alongside the self-hosted compiler, then
+builds Debug and Release independently from stage 1. Both must reproduce
+stage 2 byte for byte in stage 3. The isolated installation checks use the same archive and overlap with
+the survey.
+
+Pushes to `main` can reuse the LLVM backend and pinned Naxus predecessors
+when the toolchain fingerprint and file digests match. They still build the
+Rust reference compiler and check both generations, the SDK and the LSP.
+Manual runs and releases build from scratch and also run the
+[standalone Rust tests](.github/actions/verify-sdk/standalone-rust.sh).
 Run the Rust suite locally with `mise exec -- cargo test --manifest-path compiler/Cargo.toml --workspace --locked`.
 Use `mise run check-architecture` to check dependencies and test discovery,
 `mise run check-build-id` to test cache invalidation after an LLVM change, and

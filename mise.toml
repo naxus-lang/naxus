@@ -751,14 +751,19 @@ dir = "compiler"
 description = "macOS arm64 用の mise 配布物と SHA-256 を生成"
 run = "python3 -B ../.github/scripts/release/package-mise.py"
 
-[tasks.check-m25]
+[tasks.check-m25-seed]
 dir = "compiler"
-description = "隔離した mise で SDK を導入し、CLI、LSP と HTTP をリポジトリ外で検証"
 depends = ["package-mise"]
-run = """
-python3 -B ../.github/scripts/release/test-m25.py
-python3 -B ../.github/scripts/release/test-m25.py --self-hosted
-"""
+run = "python3 -B ../.github/scripts/release/test-m25.py"
+
+[tasks.check-m25-candidate]
+dir = "compiler"
+depends = ["package-mise"]
+run = "python3 -B ../.github/scripts/release/test-m25.py --self-hosted"
+
+[tasks.check-m25]
+description = "隔離した mise で SDK を導入し、CLI、LSP と HTTP をリポジトリ外で検証"
+depends = ["check-m25-seed", "check-m25-candidate"]
 
 [tasks.package-vsix]
 dir = "compiler"
@@ -775,6 +780,24 @@ depends = ["check-m25", "package-vsix"]
 run = """
 python3 -B ../.github/scripts/release/test-release.py
 python3 -B ../.github/scripts/release/release.py
+"""
+
+[tasks.check-source-regressions]
+description = "配布候補の完成を待たずに旧版パーサーと構造・互換性の単体試験を検査"
+run = "python3 -B .github/actions/verify-sdk/regression.py --source-only"
+
+[tasks.check-sdk-regressions]
+description = "同じ配布候補を使って世代間比較と SDK 回帰を検査"
+depends = ["package-mise", "check-source-regressions"]
+run = """
+set -eu
+sdk="$(cat compiler/out/self-hosted/stages)/candidate"
+"$sdk/bin/naxus" doctor
+"$sdk/bin/naxus" check
+python3 -B .github/actions/verify-sdk/test_regression.py
+selection=--candidate-only
+if [ "${NAXUS_DISTRIBUTE_SDK:-}" = 1 ]; then selection=--group=build; fi
+python3 -B .github/actions/verify-sdk/regression.py "$selection" "$sdk"
 """
 
 [tasks.check-compiler-current]
@@ -824,6 +847,9 @@ depends = ["build"]
 run = """
 set -eu
 stages=$(cat out/self-hosted/stages)
+if [ "${NAXUS_EARLY_SURVEY:-}" = 1 ]; then
+    set -- --references "$stages/references.json" "$@"
+fi
 python3 -B -m scripts.compatibility.compat --stages "$stages" "$@"
 """
 

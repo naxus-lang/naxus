@@ -1,5 +1,6 @@
 """Build a relocatable Apple Silicon SDK. No installer or changes to user config."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
 import json
@@ -61,13 +62,21 @@ env['CARGO_ENCODED_RUSTFLAGS'] = '\x1f'.join([
     f'--remap-path-prefix={lsp}=/src/naxus-lsp',
     '-Cstrip=symbols',
 ])
-subprocess.run(['cargo', 'build', '--release', '--locked', '--bin', 'naxus'], env=env, check=True)
 exe = Path(env['CARGO_TARGET_DIR']) / 'release/naxus'
-assert subprocess.check_output([exe, '--version'], text=True).strip() == f'naxus {version}'
-subprocess.run(['cargo', 'build', '--release', '--locked', '--bin', 'naxus-lsp'],
-               cwd=lsp, env=env, check=True)
 server = exe.with_name('naxus-lsp')
-assert subprocess.check_output([server, '--version'], text=True).strip() == f'naxus-lsp {version}'
+
+
+def build_rust_tools():
+    # Both release builds share Cargo's target directory and its lock.
+    subprocess.run(['cargo', 'build', '--release', '--locked', '--bin', 'naxus'], env=env, check=True)
+    assert subprocess.check_output([exe, '--version'], text=True).strip() == f'naxus {version}'
+    subprocess.run(['cargo', 'build', '--release', '--locked', '--bin', 'naxus-lsp'],
+                   cwd=lsp, env=env, check=True)
+    assert subprocess.check_output([server, '--version'], text=True).strip() == f'naxus-lsp {version}'
+    if not seed:
+        subprocess.run(['cargo', 'build', '--locked', '--bin', 'naxus'], check=True)
+
+
 files = {
     'bin/naxus-lsp': server,
     'licenses/naxus-lsp/LICENSE': lsp/'LICENSE',
@@ -125,13 +134,21 @@ def pack(archive, files):
     print(archive, digest)
 
 
-pack(archive, files)
+def check_references(stages):
+    subprocess.run(["python3", "-B", "-m", "scripts.compatibility.compat",
+                    "--prepare-references", "--stages", stages, stages / "references.json"],
+                   check=True)
+    return hashlib.sha256((stages / "references.json").read_bytes()).hexdigest()
 
-# Only the self-hosted SDK goes to out/dist. Keep the Rust seed for
-# regression tests and compare the two self-hosted stages before packaging.
-if not seed:
-    subprocess.run(['cargo', 'build', '--locked', '--bin', 'naxus'], check=True)
-work = runpy.run_path('scripts/bootstrap/test-stages.py')['main'](seed)
+
+# The self-hosted stages start from a pinned Naxus compiler, independent of
+# the Rust reference tools. Never assemble a package until both have passed.
+with ThreadPoolExecutor(max_workers=1) as worker:
+    rust = worker.submit(build_rust_tools)
+    early = check_references if os.getenv("NAXUS_EARLY_SURVEY") == "1" else None
+    work = runpy.run_path('scripts/bootstrap/test-stages.py')['main'](seed, early)
+    rust.result()
+pack(archive, files)
 sdk_tools = runpy.run_path('scripts/bootstrap/test-sdk.py')
 with TemporaryDirectory(dir=ROOT/'out') as folder:
     sdk = Path(folder)/'sdk'

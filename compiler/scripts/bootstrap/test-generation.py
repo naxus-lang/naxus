@@ -1,4 +1,5 @@
 """Trace real compiler, editor and daemon calls in an isolated SDK copy."""
+import argparse
 from collections import Counter
 from itertools import groupby
 import json
@@ -8,7 +9,6 @@ import runpy
 import shutil
 import signal
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
@@ -63,7 +63,7 @@ STAGES = {
 }
 
 
-def instrument(seed, top):
+def prepare(seed, top):
     for source, dest in [("compiler", "naxus-compiler"), ("tooling", "tooling")]:
         shutil.copytree(ROOT / source / "src", top / dest / "src")
         shutil.copy(ROOT / source / "naxus.toml", top / dest)
@@ -120,15 +120,28 @@ def instrument(seed, top):
     if not (sdk / "lib/libnaxus_desktop_debug.a").is_file():
         workspace = runpy.run_path(str(HERE / "build-workspace.py"))
         workspace["build_desktop"](top, sdk, ROOT / "compiler/runtime")
-    binary = sdk / "bin"
-    subprocess.run([seed / "bin/naxus-compiler", "build", src / "main.nx", sdk, top / "probe", "--release"],
-                   cwd=top / "naxus-compiler", check=True, timeout=180)
-    shutil.copyfile(seed / "bin/naxus-compiler", binary / "naxus")
-    for kind in ("editor", "daemon"):
-        SDK["build_" + kind](top, sdk)
-    shutil.copyfile(seed / "bin/naxus", binary / "naxus")
-    shutil.copyfile(top / "probe/naxus", binary / "naxus-compiler")
-    return sdk
+    shutil.copyfile(seed / "bin/naxus-compiler", sdk / "bin/naxus")
+
+
+def phase(seed, top, part):
+    sdk = top / "sdk"
+    if part == "prepare":
+        runpy.run_path(str(HERE / "test-desktop-structure.py"), run_name="__main__")
+        prepare(seed, top)
+    elif part == "compiler":
+        entry = top / "naxus-compiler/src/main.nx"
+        subprocess.run([seed / "bin/naxus-compiler", "build", entry, sdk, top / "probe", "--release"],
+                       cwd=top / "naxus-compiler", check=True, timeout=180)
+    elif part in ("editor", "daemon"):
+        SDK["build_" + part](top, sdk)
+    elif part == "verify":
+        # The three builders have disjoint outputs. Restore the CLI and
+        # publish the probe only after all of them have finished.
+        shutil.copyfile(seed / "bin/naxus", sdk / "bin/naxus")
+        shutil.copyfile(top / "probe/naxus", sdk / "bin/naxus-compiler")
+        verify(sdk, top.parent / "cases")
+    else:
+        raise ValueError(part)
 
 
 def observe(sdk, label, run, *, route="", expected=(), stop="Validate", passes=1, signatures=None):
@@ -357,8 +370,18 @@ def verify(sdk, work):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Python assertions required")
-    runpy.run_path(str(HERE / "test-desktop-structure.py"), run_name="__main__")
+    parts = ("prepare", "compiler", "editor", "daemon", "verify")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sdk", type=Path)
+    parser.add_argument("--part", choices=parts)
+    parser.add_argument("--work", type=Path)
+    args = parser.parse_args()
+    if bool(args.part) != bool(args.work):
+        parser.error("a generation phase needs its own work directory")
     signal.alarm(480)
-    with TemporaryDirectory() as tmp:
-        base = Path(tmp).resolve()
-        verify(instrument(Path(sys.argv[1]).resolve(), base / "probe"), base / "cases")
+    if args.part:
+        phase(args.sdk.resolve(), args.work.resolve() / "probe", args.part)
+    else:
+        with TemporaryDirectory() as tmp:
+            for part in parts:
+                phase(args.sdk.resolve(), Path(tmp).resolve() / "probe", part)

@@ -1,4 +1,5 @@
 """Build in a fresh SDK tree and compare unmodified Stage 2 and 3 artifacts."""
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import argparse
 import json
@@ -9,6 +10,7 @@ import runpy
 import shutil
 import subprocess
 import tempfile
+from threading import Lock
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -65,7 +67,7 @@ def snapshot(work):
     return sdk
 
 
-def main(seed_sdk=None):
+def main(seed_sdk=None, stage1_check=None):
     if not __debug__:
         raise SystemExit("Enable assertions")
     assert platform.system() == "Darwin" and platform.machine() == "arm64"
@@ -110,6 +112,8 @@ def main(seed_sdk=None):
               "llvm": (ROOT / "backend/llvm/VERSION").read_text().strip(), "input": files, "profile": profile,
               "commands": [], "products": {}}
 
+    report_lock = Lock()
+
     def save():
         (work / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
 
@@ -118,9 +122,11 @@ def main(seed_sdk=None):
         start = time.monotonic()
         p = subprocess.run((sandbox if isolated else []) + argv, cwd=cwd, env=env if isolated else None,
                            capture_output=True, text=True, timeout=600 if "--release" in argv else 240)
-        report["commands"].append(dict(argv=argv, cwd=str(cwd), isolated=isolated, elapsed=time.monotonic()-start,
-                                       code=p.returncode, stdout=p.stdout, stderr=p.stderr))
-        save()
+        result = dict(argv=argv, cwd=str(cwd), isolated=isolated, elapsed=time.monotonic()-start,
+                      code=p.returncode, stdout=p.stdout, stderr=p.stderr)
+        with report_lock:
+            report["commands"].append(result)
+            save()
         assert p.returncode == status, (argv, p.returncode, p.stdout[:500], p.stderr[:1000])
         return p
 
@@ -139,7 +145,10 @@ def main(seed_sdk=None):
     run(bootstrap, "build", entry, sdk, work / "stage1", "--release", isolated=False)
     seed = work / "stage1/naxus"
     report["stage1"] = digest(seed)
-    for mode in ("debug", "release"):
+
+    def build_profile(mode):
+        # Each profile starts at the same stage 1 and owns all its outputs.
+        # Within one profile the next compiler must be built by its predecessor.
         flags = ["--release"] if mode == "release" else []
         level = "2" if flags else "0"
         driver = seed
@@ -165,12 +174,14 @@ def main(seed_sdk=None):
             symbols = subprocess.check_output(["/usr/bin/nm", dest / "main.o", driver])
             for old in (b"nx_bootstrap_", b"nx_daemon_main"):
                 assert b"@" + old not in ir and b"_" + old not in symbols, (name, old)
-            report["products"][name] = {key: digest(dest / key) for key in PRODUCTS}
-            save()
+            products = {key: digest(dest / key) for key in PRODUCTS}
+            with report_lock:
+                report["products"][name] = products
+                save()
             if stage == 3:
                 for key in PRODUCTS:
                     assert (dest / key).read_bytes() == (work / f"{mode}-2" / key).read_bytes(), (name, key)
-            print(name, report["products"][name], flush=True)
+            print(name, products, flush=True)
             bad = work / (name + "-bad")
             p = run(driver, "build", invalid, sdk, bad, *flags, status=1)
             assert not bad.exists() and p.stdout.splitlines() == [str(invalid), "1", "28", "未定義の変数です: unknown（class App.run()）"]
@@ -203,6 +214,15 @@ def main(seed_sdk=None):
                 for suffix in ("-hello", "-copy", "-kv", "-json", "-http"):
                     for key in PRODUCTS:
                         assert digest(work / (name + suffix) / key) == digest(work / (mode + "-2" + suffix) / key)
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        if stage1_check:
+            references = worker.submit(stage1_check, work)
+        debug = worker.submit(build_profile, "debug")
+        build_profile("release")
+        debug.result()
+        if stage1_check:
+            report["references"] = references.result()
+            save()
     assert {name: digest(work / name) for name in files} == files
     assert report["stage0"] == digest(bootstrap)
     assert origin["standard"]["compiler"] == digest(initial)

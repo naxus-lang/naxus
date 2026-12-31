@@ -1,0 +1,97 @@
+import { PgSchema } from '@naxus/schema/pg-schema';
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { SchemaKey } from '@naxus/schema/schema-key';
+import { RowTypes } from '@naxus/schema/row-types';
+import { SchemaChecks } from '@naxus/schema/schema-checks';
+import { PgDescriptors } from '@naxus/orm/generate/pg-descriptors';
+import { PgSelect } from '@naxus/orm/generate/pg-select';
+import { PgQueries } from '@naxus/orm/generate/pg-queries';
+import { SelectPart } from '@naxus/orm/generate/select-part';
+import { PgSql } from '@naxus/orm/pg-sql';
+
+class App {
+  constructor(private schema: PgSchema, private queries: PgQueries, private select: PgSelect,
+              private descriptors: PgDescriptors, private rows: RowTypes, private checks: SchemaChecks) {}
+
+  // Each declaration generates its SQL, result row, expression child and select overload.
+  projection(columns: List<SchemaColumn>, keys: List<SchemaKey>, tables: List<string>,
+             names: List<string>, name: string, fields: List<string>): string {
+    let sql = new PgSql { args: new List<string> {} };
+    let args = "";
+    let params = "";
+    let parts = new List<SelectPart> {};
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let key = fields[i];
+      parts.add(this.select.field("u", key, key));
+      let marker = this.descriptors.marker("User", key, tables);
+      let arg = "p" + sql.integer(i);
+      if (i > 0) { args = args + ", "; params = params + ", "; }
+      args = args + arg;
+      params = params + arg + ": UserColumn<string, " + marker + ">";
+    }
+    if (this.select.emit("Order", columns, keys, "User", "u", name, parts, "generated", true) == false) { return ""; }
+    names.add(name);
+    return "  select(" + params + "): " + name + "Selection {|" +
+      "    return this.make" + name + ".create().check(" + args + ");|  }|";
+  }
+
+  run() {
+    let columns = new List<SchemaColumn> {};
+    columns.add(this.schema.column("User", "id", "integer", false, ""));
+    columns.add(this.schema.column("User", "name", "text", false, ""));
+    columns.add(this.schema.column("User", "city", "text", false, ""));
+    let keys = new List<SchemaKey> {};
+    keys.add(this.schema.key("User", "user_pk", "primary", "id", ""));
+    let tables = new List<string> {};
+    if (this.checks.validate("Order", columns, keys, tables) != "") { return 1.0; }
+    if (this.schema.emit("Order", columns, keys, "generated") == false) { return 2.0; }
+    if (this.queries.emit("Order", columns, keys, "generated", true) == false) { return 3.0; }
+    let names = new List<string> {};
+    let first = new List<string> {};
+    first.add("id"); first.add("name");
+    let second = new List<string> {};
+    second.add("id"); second.add("city");
+    let single = new List<string> {};
+    single.add("city");
+    let forward = new List<string> {};
+    forward.add("name"); forward.add("city");
+    let reverse = new List<string> {};
+    reverse.add("city"); reverse.add("name");
+    let all = new List<string> {};
+    all.add("city"); all.add("id"); all.add("name");
+    let methods = this.projection(columns, keys, tables, names, "User", first);
+    methods = methods + this.projection(columns, keys, tables, names, "City", second);
+    methods = methods + this.projection(columns, keys, tables, names, "Place", single);
+    methods = methods + this.projection(columns, keys, tables, names, "Forward", forward);
+    methods = methods + this.projection(columns, keys, tables, names, "Reverse", reverse);
+    methods = methods + this.projection(columns, keys, tables, names, "Detail", all);
+    if (names.length() != 6) { return 4.0; }
+    let imports = "import { Scoped } from '@naxus/di/scoped';|" +
+      "import { Factory } from '@naxus/di/factory';|" +
+      "import { PgTransaction } from '@naxus/orm/pg-transaction';|" +
+      "import { PgIndexError } from '@naxus/orm/pg-index-error';|" +
+      this.descriptors.include("UserTable") + this.descriptors.include("UserColumn") +
+      this.descriptors.include("UserFields");
+    let users = this.descriptors.include("UserSchema") +
+      'namespace Tables {|  const users = UserSchema.table("User", {|';
+    for (let i = 0; i < columns.length(); i = i + 1) {
+      let key = columns[i].name;
+      imports = imports + this.descriptors.include(this.descriptors.marker("User", key, tables));
+      users = users + "    " + key + ": UserSchema.field_" + key + "(),|";
+    }
+    this.rows.source("generated/tables.nx", users + "  });|}|");
+    let params = "";
+    for (let i = 0; i < names.length(); i = i + 1) {
+      let child = names[i] + "Selection";
+      imports = imports + this.descriptors.include(child);
+      if (i > 0) { params = params + ", "; }
+      params = params + "private make" + names[i] + ": Factory<" + child + ">";
+    }
+    this.rows.source("generated/pg.nx", imports + "|@Scoped(PgTransaction)|class Pg {|" +
+      "  constructor(" + params + ") {}||" +
+      "  from(table: UserTable<string, UserFields>): Pg {|" +
+      '    if (table.sqlIdentifier != "User") { throw new PgIndexError { phase: "table", offset: 0 }; }|' +
+      "    return this;|  }||" + methods + "}|");
+    return 0.0;
+  }
+}

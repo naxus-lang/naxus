@@ -1,0 +1,26 @@
+import { Scoped } from '@naxus/di/scoped';
+import { PgTransaction } from '@naxus/orm/pg-transaction';
+import { Pg } from './generated/pg.nx';
+import { Tables } from './generated/tables.nx';
+import { CityRow } from './generated/city-row.nx';
+import { ForwardRow } from './generated/forward-row.nx';
+import { ReverseRow } from './generated/reverse-row.nx';
+
+@Scoped(PgTransaction)
+class Operations {
+  constructor(private pg: Pg) {}
+
+  read(): string {
+    let users = Tables.users;
+    let names = this.pg.from(users).select(users.id, users.name).many();
+    let cities: List<CityRow> = this.pg.from(users).select(users.id, users.city).many();
+    let single = this.pg.from(users).select(users.city).many();
+    let forward: List<ForwardRow> = this.pg.from(users).select(users.name, users.city).many();
+    let reverse: List<ReverseRow> = this.pg.from(users).select(users.city, users.name).many();
+    let all = this.pg.from(users).select(users.city, users.id, users.name).many();
+    if (all[0].id != names[0].id) { return "wrong id"; }
+    return names[0].name + " " + cities[0].city + " " + single[0].city + " " +
+      forward[0].name + "/" + forward[0].city + " " + reverse[0].city + "/" + reverse[0].name +
+      " " + all[0].city + "/" + all[0].name;
+  }
+}

@@ -155,6 +155,13 @@ def query_parameters(execute, cli, work, target):
   has(a: string, b: string): boolean { return a.contains(b); }
   size(a: string): int { return a.byteLength(); }
   count(a: string): int { return a.length(); }
+  offset(a: string, n: int): int { return a.byteOffset(n); }
+  position(a: string, n: int): int { return a.scalarIndex(n); }
+  reposition(a: string, b: string): int {
+    let before = a.byteOffset(2);
+    a = b;
+    return before + a.scalarIndex(3);
+  }
   recount(a: string, b: string): int {
     let before = a.length();
     a = b;
@@ -180,6 +187,11 @@ def query_parameters(execute, cli, work, target):
     if (this.has(s, "")) { console.log(4); }
     console.log(this.size(s));
     console.log(this.count(s));
+    console.log(this.offset(s, 2));
+    console.log(this.offset(s, 5));
+    console.log(this.position(s, 7));
+    console.log(this.position(s, 1));
+    console.log(this.reposition(s, "日"));
     console.log(this.recount(s, "日"));
     if (this.same(s, "𐐀日A日")) { console.log(5); }
     if (this.different(s, "𐐀日A月")) { console.log(6); }
@@ -191,7 +203,7 @@ def query_parameters(execute, cli, work, target):
     console.log(s);
     return 0.0;
   }
-}""", "1\n2\n3\n4\n11\n4\n5\n5\n6\n𐐀日A日\n7\n4\n𐐀日A日\n")
+}""", "1\n2\n3\n4\n11\n4\n7\n-1\n2\n-1\n8\n5\n5\n6\n𐐀日A日\n7\n4\n𐐀日A日\n")
     if target == "native":
         path = work / "queries.ll"
         run(work, cli, "compile", "main.nx", "-o", path)
@@ -200,12 +212,14 @@ def query_parameters(execute, cli, work, target):
                                ("suffix", "ends_with"), ("has", "index_of"),
                                ("size", "bytes"), ("change", "index_of"),
                                ("count", "length"), ("recount", "length"),
+                               ("offset", "byte_offset"), ("position", "scalar_index"),
+                               ("reposition", "byte_offset"), ("reposition", "scalar_index"),
                                ("same", "eq"), ("different", "eq"), ("replace", "eq")):
             body = ir.split(" @App." + method + "$", 1)[1].split("}", 1)[0]
             kind = "double" if symbol == "eq" else "i64"
             assert f"call {kind} @naxus_string_{symbol}(" in body, method
             for name in ("naxus_string_dup", "naxus_string_free", "nx.text.replace"):
-                assert ("@" + name + "(" in body) == (method in ("change", "replace", "recount")), (method, name)
+                assert ("@" + name + "(" in body) == (method in ("change", "replace", "recount", "reposition")), (method, name)
 
 
 def run(work, *args, status=0, env=None):

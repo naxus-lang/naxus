@@ -71,6 +71,10 @@ GUARDS = [
     (VIEWS, ['@ui_bind_output(ptr %c, i32 " + owner + ", i32 %owner', 'step.source'], "output"),
     (BINDINGS, ['"subscribe", "i32 %owner', '@ui_owner(ptr %c)'], "subscription"),
     (UI, ["@ui_detach(ptr %c, i32 %owner)", "@ui_prune(ptr %c, ptr @dispose)"], "disposal"),
+    (UI, ['this.sym.method(v, p, root, "onClose")', "targets.add(close)",
+          'this.call(v, p, root, "onClose")', 'i32 -5, label %close i32 -7, label %close',
+          'br i1 %aborted, label %statusCheck, label %decide',
+          'br i1 %allow, label %accept, label %stay'], "root close decision"),
     (INSTANCES, ["row.parent == parent", "row.site == site", "row.key == key"], "identity"),
     # Never intercept a same-named application or server HTTP client.
     (BINDINGS, ['g.uiDeclaration(i, "desktop/http-client")', 'g.symbol(i, "HttpClient")',

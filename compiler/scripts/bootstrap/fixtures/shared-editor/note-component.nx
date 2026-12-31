@@ -214,6 +214,8 @@ class NoteComponent {
     if (choice == 2) { return true; } return false;
   }
 
+  onClose(): boolean { return this.guard(); }
+
   save(): void { if (int(nx_desktop_composing()) == 0) { this.store(); } }
   saveAs(): void { if (int(nx_desktop_composing()) == 0) { this.write(this.choose(1)); } }
   open(): void {

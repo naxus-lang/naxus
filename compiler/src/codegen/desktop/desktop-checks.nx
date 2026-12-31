@@ -288,7 +288,39 @@ class DesktopChecks {
     return false;
   }
 
+  // Only the registered root owns the decision. Never silently fall back to
+  // allowing a close when the app supplied a hook with the wrong signature.
+  closeHook(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>): boolean {
+    let file = p.entry();
+    let nodes = g.nodes(file);
+    let root = g.declarationRoot(file);
+    if (nodes[root].kind == NodeKind.Decorated) { root = nodes[root].right; }
+    for (let i = nodes[root].left; i >= 0; i = nodes[i].left) {
+      let id = nodes[i].right;
+      let method = nodes[id];
+      let candidate = method.kind == NodeKind.Method;
+      if (method.kind == NodeKind.AsyncMethod) { candidate = true; }
+      if (method.kind == NodeKind.Generator) { candidate = true; }
+      if (candidate) {
+        if (g.wordAt(file, id) == "onClose") {
+          let valid = false;
+          if (method.kind == NodeKind.Method) {
+            if (this.types.signature(g.source(file), g.tokens(file), nodes, nodes[method.left]) == "boolean") {
+              if (this.sym.method(v, p, file, "onClose") >= 0) { valid = true; }
+            }
+          }
+          if (valid == false) {
+            this.diagnostics.error(g, file, g.tokenAt(file, method.token).start, "expected synchronous desktop root method onClose(): boolean");
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
   program(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, result: int): boolean {
+    if (this.closeHook(g, p, v) == false) { return false; }
     let window = this.sym.window(g);
     if (window == "") { return this.fail(g, "window registration"); }
     let mounted = false;

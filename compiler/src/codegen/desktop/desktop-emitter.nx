@@ -132,6 +132,8 @@ class DesktopEmitter {
         if (destroy >= 0) { targets.add(destroy); }
       }
     }
+    let close = this.sym.method(v, p, root, "onClose");
+    if (close >= 0) { targets.add(close); }
     let roots = new List<string> {};
     for (let i = 0; i < targets.length(); i = i + 1) { roots.add(v[targets[i]].op); }
     for (let i = 0; i < v.length(); i = i + 1) {
@@ -185,7 +187,16 @@ class DesktopEmitter {
     code = code + "define internal i32 @desktop_event(ptr %c, i32 %event, ptr %arg) uwtable { call void @ui_begin(ptr %c) %owner = call i32 @ui_owner(ptr %c) %paint = icmp eq i32 %event, -6 ";
     code = code + "switch i32 %event, label %invalid [ i32 -1, label %mount i32 -2, label %attach i32 -3, label %detach i32 -4, label %destroy i32 -5, label %close i32 -7, label %close i32 -6, label %propagate " + cases + "] ";
     code = code + "mount: " + mount + init + "br label %propagate attach: call void @ui_mute(ptr %c, ptr %arg, i1 false) br label %propagate detach: call void @ui_mute(ptr %c, ptr %arg, i1 true) br label %propagate ";
-    code = code + "destroy: " + destroy + "br label %statusCheck close: ret i32 12 ";
+    code = code + "destroy: " + destroy + "br label %statusCheck close: ";
+    if (close >= 0) {
+      // Close and quit use the same ordinary callback. A failed call vetoes
+      // teardown. On a normal veto, propagate any new status before repaint.
+      code = code + "%decision = " + this.call(v, p, root, "onClose");
+      code = code + "%aborted = call i1 @ui_cancelled(ptr %c) br i1 %aborted, label %statusCheck, label %decide ";
+      code = code + "decide: %allow = call i1 @ui_positive(ptr %decision) br i1 %allow, label %accept, label %stay ";
+      code = code + "stay: call void @ui_schedule(ptr %c, i32 0) br label %propagate accept: ";
+    }
+    code = code + "ret i32 12 ";
     code = code + actions + "propagate: " + visit + "br label %statusCheck statusCheck: %failed = call i1 @ui_cancelled(ptr %c) %status = zext i1 %failed to i32 ret i32 %status invalid: ret i32 1 } ";
     if (this.bindings.lower(g, v, p, targets, data) == false) { return this.fail(g, "value binding"); }
     if (this.bindings.directory(g) != "") {

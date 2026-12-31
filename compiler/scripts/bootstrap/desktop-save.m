@@ -51,7 +51,19 @@ static NSData *bytes(NSString *path) {
 #include <signal.h>
 #include <sys/resource.h>
 
-static void interruptedWrite(NXScreen *screen, NSString *path, NSData *original, NSString *text) {
+static void requestEnd(NXScreen *screen, int event) {
+  NXApplication *app = (id)NSApp.delegate;
+  CHECK(app.screens.count == 1 && app.screens.firstObject == screen);
+  if (event == NXClose) {
+    CHECK(![screen windowShouldClose:screen.window]);
+  } else {
+    CHECK(event == NXQuit && [app applicationShouldTerminate:NSApp] == NSTerminateCancel);
+  }
+  [screen flush];
+  CHECK(!screen.failed);
+}
+
+static void interruptedWrite(NXScreen *screen, NSString *path, NSData *original, NSString *text, int event) {
   // Affect only the hidden test process. A short file limit exercises the
   // real temporary-file and rename path, including cleanup after a partial write.
   struct rlimit saved;
@@ -66,7 +78,10 @@ static void interruptedWrite(NXScreen *screen, NSString *path, NSData *original,
   NSSet *before = [NSSet setWithArray:[fm contentsOfDirectoryAtPath:folder error:NULL]];
   CHECK(setrlimit(RLIMIT_FSIZE, &limited) == 0);
   @try {
-    click(screen, @"保存");
+    if (event)
+      requestEnd(screen, event);
+    else
+      click(screen, @"保存");
   } @finally {
     CHECK(setrlimit(RLIMIT_FSIZE, &saved) == 0);
     CHECK(sigaction(SIGXFSZ, &previous, NULL) == 0);
@@ -75,6 +90,36 @@ static void interruptedWrite(NXScreen *screen, NSString *path, NSData *original,
   CHECK([before isEqual:after] && [bytes(path) isEqual:original]);
   CHECK([field(screen, 2, 0).text hasPrefix:@"保存できません"]);
   CHECK([field(screen, 4, 1).text isEqual:text]);
+}
+
+static void closeEdited(NXScreen *screen, NSString *path, NSData *original, NSString *edited,
+                        NXTextArea *area, int event) {
+  NXEditBuffer *buffer = area.row.buffer;
+  NSUInteger cursor = buffer.cursor;
+  CHECK([field(screen, 2, 0).text isEqual:@"未保存"]);
+  answer = 2;
+  [area setMarkedText:@"へん" selectedRange:NSMakeRange(2, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+  requestEnd(screen, event);
+  CHECK(!screen.closing && area.hasMarkedText && !confirmations);
+  [area cancelComposition];
+  answer = 0;
+  requestEnd(screen, event);
+  CHECK(!screen.closing && confirmations == 1 && screen.directories.count == 1);
+  CHECK([area.stringValue isEqual:edited] && [bytes(path) isEqual:original]);
+  CHECK(buffer.cursor == cursor && buffer.past.count == 1);
+  answer = 1;
+  interruptedWrite(screen, path, original, edited, event);
+  CHECK(!screen.closing && confirmations == 2 && buffer.cursor == cursor && buffer.past.count == 1);
+  [area insertText:@"復旧" replacementRange:NSMakeRange(NSNotFound, 0)];
+  [screen flush];
+  CHECK([area.stringValue isEqual:[edited stringByAppendingString:@"復旧"]]);
+  requestEnd(screen, event);
+  NSMutableData *saved = [NSMutableData dataWithData:original];
+  [saved appendData:[@"追記復旧" dataUsingEncoding:NSUTF8StringEncoding]];
+  CHECK([bytes(path) isEqual:saved] && confirmations == 3);
+  CHECK(screen.closing && !screen.window && !screen.parts.count && !screen.pending.count);
+  CHECK(!screen.watches.count && !screen.directories.count && !buffer.document);
+  puts("PASS close guard: composition, cancel, failed write, edit, saved before teardown");
 }
 
 static void exercise(NXScreen *screen) {
@@ -86,15 +131,49 @@ static void exercise(NXScreen *screen) {
   CHECK([area isKindOfClass:NXTextArea.class]);
   NSData *original = bytes(path);
   NSString *before = area.stringValue;
-  CHECK([before hasPrefix:@"京都"]);
   NSRange implicit = NSMakeRange(NSNotFound, 0);
+  if (getenv("NX_END") && strcmp(getenv("NX_END"), "untitled") == 0) {
+    CHECK(!original && !before.length);
+    [area insertText:@"新規" replacementRange:implicit];
+    [screen flush];
+    picked = nil;
+    answer = 1;
+    requestEnd(screen, NXQuit);
+    CHECK(!screen.closing && confirmations == 1 && area.row.buffer.past.count == 1);
+    CHECK([area.stringValue isEqual:@"新規"] && !bytes(path));
+    CHECK([field(screen, 2, 0).text isEqual:@"保存を取り消しました"]);
+    [area insertText:@"文書" replacementRange:implicit];
+    [screen flush];
+    picked = @"documents/new.txt";
+    requestEnd(screen, NXClose);
+    CHECK(screen.closing && confirmations == 2 && !bytes(path));
+    CHECK([bytes(picked) isEqual:[@"新規文書" dataUsingEncoding:NSUTF8StringEncoding]]);
+    puts("PASS save panel cancelled on quit, edited and saved on close");
+    return;
+  }
+  CHECK([before hasPrefix:@"京都"]);
   [area.row.buffer move:before.length extend:NO];
   [area insertText:@"追記" replacementRange:implicit];
   [screen flush];
   NSString *edited = [before stringByAppendingString:@"追記"];
   CHECK([edited isEqual:area.stringValue]);
   NSUInteger cursor = area.row.buffer.cursor;
-  interruptedWrite(screen, path, original, edited);
+  if (getenv("NX_END")) {
+    if (strcmp(getenv("NX_END"), "error") == 0) {
+      CHECK(![screen windowShouldClose:screen.window]);
+      CHECK(screen.cancelled && !screen.failed && !screen.closing);
+      CHECK(screen.directories.count == 1 && [area.stringValue isEqual:edited]);
+      CHECK(area.row.buffer.cursor == cursor && area.row.buffer.past.count == 1);
+      CHECK([@"yes" writeToFile:@"permit" atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
+      requestEnd(screen, NXQuit);
+      CHECK(screen.closing && !screen.directories.count && !screen.parts.count);
+      puts("PASS error veto and retry");
+      return;
+    }
+    closeEdited(screen, path, original, edited, area, strcmp(getenv("NX_END"), "quit") == 0 ? NXQuit : NXClose);
+    return;
+  }
+  interruptedWrite(screen, path, original, edited, 0);
   CHECK(area.row.buffer.cursor == cursor && area.row.buffer.anchor == cursor);
   CHECK(area.row.buffer.past.count == 1 && !area.row.buffer.future.count);
   picked = nil;
@@ -164,7 +243,8 @@ static void exercise(NXScreen *screen) {
   CHECK([bytes(path) isEqual:original]);
   click(screen, @"再読込");
   CHECK(confirmations == 4 && [area.stringValue isEqual:@"復旧別の本文"]);
-  [screen send:NXClose part:nil value:nil];
+  requestEnd(screen, NXClose);
+  CHECK(confirmations == 4);
   CHECK(screen.closing && !screen.parts.count && !screen.queue.count && !screen.pending.count);
   puts("PASS save cancellation, failure, retry, BOM, external change, reload");
 }
@@ -307,7 +387,9 @@ static void updated(NXScreen *s, NXPart *obsolete, NXPart *kept, int remaining) 
     CHECK([field(s, 4, 1).text isEqual:@"大阪"]);
     click(s, @"kyoto.txt");
     CHECK([field(s, 4, 1).text hasPrefix:@"京都"]);
+    int beforeMove = confirmations;
     split(s);
+    CHECK(confirmations == beforeMove);
     NXEditBuffer *left = ((NXTextArea *)field(s, 4, 1).control).row.buffer;
     NXEditBuffer *right = ((NXTextArea *)field(s, 4, 2).control).row.buffer;
     paneA = left;
@@ -320,7 +402,8 @@ static void updated(NXScreen *s, NXPart *obsolete, NXPart *kept, int remaining) 
     // Queue a genuine read immediately before teardown. Its delivery takes
     // the main queue and therefore cannot run until after disconnection.
     [(NXDirectory *)[watch valueForKey:@"directory"] refresh];
-    [s send:NXClose part:nil value:nil];
+    requestEnd(s, NXQuit);
+    CHECK(confirmations == beforeMove + 1);
     CHECK(s.closing && !s.parts.count && !s.queue.count && !s.pending.count);
     CHECK(!left.document && !right.document && !left.text.length && !right.text.length);
     CHECK(!left.past.count && !right.past.count && !left.future.count && !right.future.count);

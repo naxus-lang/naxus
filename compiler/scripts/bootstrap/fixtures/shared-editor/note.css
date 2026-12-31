@@ -1,0 +1,4 @@
+textarea { height: 160px; flex-grow: 1; }
+.commands { display: flex; flex-direction: row; gap: 6px; }
+.panes { display: flex; flex-direction: row; gap: 8px; }
+input { flex-grow: 1; }

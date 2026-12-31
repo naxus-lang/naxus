@@ -80,6 +80,8 @@ NX_BIND(layer, int32_t, "Paint.layer$.int.int.int.int.boolean.boolean.boolean.do
 NX_BIND(bold, _Bool, "Paint.bold$.int.boolean.boolean", int32_t, _Bool, _Bool);
 NX_BIND(size, double, "Paint.size$.int.double", int32_t, double);
 NX_BIND(open, void *, "Editor.open$.string", const NaxusString *);
+NX_BIND(join, void *, "Editor.join$.int.int", int32_t, int32_t);
+NX_BIND(follow, _Bool, "Editor.follow$.List$Selection.List$Change.int.double", void *, void *, int32_t, double);
 NX_BIND(view, void *, "Editor.view$.int", int32_t);
 NX_BIND(insert, int32_t, "Editor.insert$.List$Selection.List$Change.string.double",
         void *, void *, const NaxusString *, double);

@@ -5,6 +5,9 @@
 @class NXCanvas;
 @interface NXPart : NXElement
 @property(strong) NSControl *control;
+@property(strong) NSWindow *auxiliary;
+@property(weak) NSView *container;
+@property NSUInteger connection;
 @property(strong) NSView *viewport;
 @property(copy) void (^invalidatePaint)(void);
 @property BOOL customPaint;
@@ -292,6 +295,7 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
 @property NXEntry entry;
 @property(strong) NSWindow *window;
 @property(strong) NSMutableDictionary *parts;
+@property(strong) NSMutableDictionary<NSNumber *, NXEditJournal *> *journals;
 @property(strong) NSMutableArray *queue;
 @property(copy) NSArray *layoutKeys;
 @property(copy) NSArray<NSControl *> *focusOrder;
@@ -301,18 +305,112 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
 - (void)start;
 - (void)flush;
 - (void)send:(int)event part:(NXPart *)part value:(id)value;
+- (void)movePane:(NXPart *)part;
 @end
 
 @interface NXTextArea : NXMultilineInput
+- (void)refreshViewport;
 @property(weak) NXPart *part;
 @end
 @implementation NXTextArea
-- (NSRect)accessibilityFrame { return accessibleRect(self, self.part); }
+- (void)togglePane:(id)sender {
+  (void)sender;
+  [(NXScreen *)self.target movePane:self.part];
+}
+// Replacing a model starts a fresh journal. An echo of an input event,
+// a style change or a window move must leave the journal intact.
+- (void)bindModel:(NXPart *)part {
+  NXScreen *screen = (id)self.target;
+  NSNumber *slot = part.editorSlot;
+  if (slot.intValue < 0)
+    return;
+  if (!screen.journals)
+    screen.journals = [NSMutableDictionary new];
+  NSNumber *key = nxSlot(part.owner, slot.intValue);
+  NXEditJournal *document = screen.journals[key];
+  NSString *identity = part.attribute ?: @"";
+  if (!document || ![identity isEqual:document.identity] ||
+      ![document.committed isEqual:part.text]) {
+    if (document.composition)
+      return;
+    document = [NXEditJournal new];
+    document.identity = identity;
+    document.committed = part.text;
+    NaxusString text = nxUTF8(part.text);
+    document.changes = NX_UI_CALL(open, &text);
+    screen.journals[key] = document;
+  } else if (self.row.buffer.document != document) {
+    document.shared = YES;
+  }
+  if (self.row.buffer.document != document) {
+    [self.row.buffer connect:document];
+    [self refresh];
+  }
+}
+
+- (void)publish:(BOOL)changed {
+  NXEditBuffer *buffer = self.row.buffer;
+  NXEditJournal *document = buffer.document;
+  if (document) {
+    if (document.composition && document.composition != buffer)
+      return;
+    if (self.hasMarkedText)
+      document.composition = buffer;
+    else if (document.composition == buffer)
+      document.composition = nil;
+    if (changed) {
+      document.past = buffer.state.past;
+      document.committed = buffer.text;
+      NXScreen *screen = (id)self.target;
+      for (NXPart *peer in screen.parts.allValues) {
+        if (!peer.editorSlot || peer.control == self)
+          continue;
+        NXTextArea *other = (id)peer.control;
+        if (other.row.buffer.document != document)
+          continue;
+        [other.row.buffer followCommit];
+        [other refreshViewport];
+      }
+    }
+  }
+  [super publish:changed];
+}
+- (void)cancelComposition {
+  NXEditJournal *document = self.row.buffer.document;
+  if (document.composition == self.row.buffer)
+    document.composition = nil;
+  [super cancelComposition];
+}
+- (void)refreshViewport {
+  BOOL browsing = self.layoutText.browsing;
+  self.layoutText.browsing = YES;
+  [self refresh];
+  self.layoutText.browsing = browsing;
+}
+- (void)setFrameSize:(NSSize)size {
+  BOOL browsing = self.layoutText.browsing;
+  self.layoutText.browsing = YES;
+  [super setFrameSize:size];
+  self.layoutText.browsing = browsing;
+}
+- (void)viewDidChangeBackingProperties {
+  BOOL browsing = self.layoutText.browsing;
+  self.layoutText.browsing = YES;
+  [super viewDidChangeBackingProperties];
+  self.layoutText.browsing = browsing;
+}
+- (NSRect)accessibilityFrame {
+  if (self.part.auxiliary)
+    return [self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]];
+  return accessibleRect(self, self.part);
+}
 - (NSSize)fittingSize {
   NSSize size = super.fittingSize;
   return NSMakeSize(size.width, size.height * 4);
 }
 - (void)disconnectInput {
+  if (self.hasMarkedText)
+    [self cancelComposition];
   self.part = nil;
   [super disconnectInput];
 }
@@ -439,6 +537,9 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
 }
 - (void)detach:(int)owner {
   [super detach:owner];
+  for (NSNumber *key in self.journals.allKeys)
+    if ((key.longLongValue >> 32) == owner)
+      [self.journals removeObjectForKey:key];
   if (!self.closing) {
     NSMutableArray *remaining = [NSMutableArray new];
     for (NSControl *control in self.focusOrder)
@@ -469,6 +570,12 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
     [(id<NXEditing>)control disconnectInput];
   }
   [control removeFromSuperview];
+  if (p.auxiliary) {
+    p.auxiliary.delegate = nil;
+    p.auxiliary.initialFirstResponder = nil;
+    [p.auxiliary close];
+    p.auxiliary = nil;
+  }
   if ([p.viewport isKindOfClass:NSScrollView.class]) {
     NSScrollView *scroll = (id)p.viewport;
     [NSNotificationCenter.defaultCenter removeObserver:scroll.documentView
@@ -622,7 +729,7 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
       [(container ?: content) addSubview:p.control];
     }
     NSControl *c = p.control;
-    if (NX_UI_CALL(focusable, p.kind))
+    if (!p.auxiliary && NX_UI_CALL(focusable, p.kind))
       [focus addObject:c];
     BOOL styleChanged = created;
     if (p.kind == 5) {
@@ -631,6 +738,8 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
         button.title = p.text;
         styleChanged = YES;
       }
+    } else if (p.editorSlot && p.editorSlot.intValue >= 0) {
+      [(NXTextArea *)c bindModel:p];
     } else if (![c.stringValue isEqual:p.text]) {
       if (p.kind == 4) {
         if ([(id<NXEditing>)c applyModel:p.text])
@@ -687,6 +796,7 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
     [self.canvas.graphics stop];
     self.canvas = nil;
     [self clearTree];
+    self.journals = nil;
     [self clearBindings];
     [self.outputs removeAllObjects];
     self.current = 0;
@@ -706,7 +816,7 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
     return;
   // Snapshot text now, even when the same editor changes again before delivery.
   [self.queue
-      addObject:@[ @(event), part ?: NSNull.null, [value copy] ?: @"" ]];
+      addObject:@[ @(event), part ?: NSNull.null, [value copy] ?: @"", @(part.connection) ]];
   if (self.delivering)
     return;
   self.delivering = YES;
@@ -717,6 +827,8 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
       int kind = [frame[0] intValue];
       if (frame[1] != NSNull.null) {
         NXPart *p = frame[1];
+        if (p.connection != [frame[3] unsignedIntegerValue])
+          continue;
         if (!NX_UI_CALL(live, [self.owners[@(p.owner)] longLongValue],
                         p.generation.longLongValue, self.parts[p.key] == p))
           continue;
@@ -759,7 +871,81 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
     self.delivering = NO;
   }
 }
+// Rebinding a pane preserves its native selection and journal. AppKit
+// clients, focus chains and pending input belong to one connection only.
+- (void)movePane:(NXPart *)part {
+  if (self.closing || !part || !part.editorSlot || self.parts[part.key] != part)
+    return;
+  NXTextArea *old = (id)part.control;
+  if (old.hasMarkedText || !old.row)
+    return;
+  NXEditBuffer *buffer = old.row.buffer;
+  double scroll = buffer.scroll;
+  NSWindow *from = part.auxiliary;
+  NSWindow *to = self.window;
+  if (!from) {
+    part.container = old.superview;
+    to = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, MAX(320, NSWidth(old.bounds)),
+                                                         MAX(160, NSHeight(old.bounds)))
+                                     styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                               NSWindowStyleMaskResizable
+                                       backing:NSBackingStoreBuffered defer:NO];
+    to.releasedWhenClosed = NO;
+    to.title = self.window.title;
+    [to center];
+  }
+  NXTextArea *next = (id)[self make:part];
+  [next useBuffer:buffer];
+  ++part.connection;
+  old.target = nil;
+  old.action = NULL;
+  old.nextKeyView = nil;
+  // Only a move transfers the live buffer. Ordinary retirement must
+  // detach its journal even if AppKit still retains the old view.
+  [old useBuffer:nil];
+  [old disconnectInput];
+  [old removeFromSuperview];
+  part.control = next;
+  if (from) {
+    from.delegate = nil;
+    from.initialFirstResponder = nil;
+    [from close];
+    part.auxiliary = nil;
+    [(part.container ?: self.window.contentView) addSubview:next];
+    part.container = nil;
+  } else {
+    part.auxiliary = to;
+    to.delegate = self;
+    next.frame = to.contentView.bounds;
+    next.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [to.contentView addSubview:next];
+    to.initialFirstResponder = next;
+  }
+  applyStyle(part);
+  NSMutableArray *focus = [NSMutableArray new];
+  for (id key in self.layoutKeys) {
+    NXPart *p = self.parts[key];
+    if (!p.auxiliary && NX_UI_CALL(focusable, p.kind))
+      [focus addObject:p.control];
+  }
+  [self updateFocusOrder:focus];
+  [self place];
+#ifndef NX_UI_OFFSCREEN
+  [to makeKeyAndOrderFront:nil];
+#endif
+  [to makeFirstResponder:next];
+  buffer.scroll = scroll;
+  [next refreshViewport];
+}
 - (BOOL)windowShouldClose:(NSWindow *)sender {
+  if (sender != self.window) {
+    for (NXPart *part in self.parts.allValues)
+      if (part.auxiliary == sender) {
+        [self movePane:part];
+        break;
+      }
+    return NO;
+  }
   [self send:NXClose part:nil value:nil];
   return NO;
 }
@@ -877,6 +1063,8 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
   [edit addItemWithTitle:@"コピー" action:@selector(copy:) keyEquivalent:@"c"];
   [edit addItemWithTitle:@"貼り付け" action:@selector(paste:) keyEquivalent:@"v"];
   [edit addItemWithTitle:@"すべてを選択" action:@selector(selectAll:) keyEquivalent:@"a"];
+  [edit addItem:NSMenuItem.separatorItem];
+  [edit addItemWithTitle:@"ペインを分離・再結合" action:@selector(togglePane:) keyEquivalent:@""];
   NSApp.mainMenu = bar;
   self.screens = [NSMutableArray new];
   [self open];
@@ -891,6 +1079,19 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
   return NSTerminateCancel;
 }
 @end
+
+// The application decides whether an action may interrupt composition.
+// Auxiliary windows share the same screen as the event's originating view.
+int nx_desktop_composing(void) {
+  if (!NSThread.isMainThread || ![NSApp.delegate isKindOfClass:NXApplication.class])
+    return 0;
+  for (NXScreen *screen in [(NXApplication *)NSApp.delegate screens])
+    if (screen.delivering)
+      for (NXEditJournal *journal in screen.journals.allValues)
+        if (journal.composition)
+          return 1;
+  return 0;
+}
 
 int ui_run(NXEntry entry) {
   @autoreleasepool {

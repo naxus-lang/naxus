@@ -1,0 +1,19 @@
+<div class="commands">
+  <button (click)="open()">開く</button>
+  <button (click)="save()">保存</button>
+  <button (click)="saveAs()">別名で保存</button>
+  <button (click)="reload()">再読込</button>
+</div>
+<p>{{ status }}</p>
+<div class="commands">
+  <input #term [value]="query" (input)="search(term.value)">
+  <button (click)="previousPage()">前へ</button>
+  <button (click)="nextPage()">次へ</button>
+</div>
+@for (file of rows; track file.id) {
+  <app-file [name]="file.name" (picked)="select($event)"></app-file>
+} @empty {<p>該当なし</p>}
+<div class="panes">
+  <textarea #left [value]="body" [attr.data-document]="key" (input)="edit(left.value)"></textarea>
+  <textarea #right [value]="body" [attr.data-document]="key" (input)="edit(right.value)"></textarea>
+</div>

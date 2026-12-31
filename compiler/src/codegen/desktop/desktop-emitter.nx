@@ -188,6 +188,14 @@ class DesktopEmitter {
     code = code + "destroy: " + destroy + "br label %statusCheck close: ret i32 12 ";
     code = code + actions + "propagate: " + visit + "br label %statusCheck statusCheck: %failed = call i1 @ui_cancelled(ptr %c) %status = zext i1 %failed to i32 ret i32 %status invalid: ret i32 1 } ";
     if (this.bindings.lower(g, v, p, targets, data) == false) { return this.fail(g, "value binding"); }
+    if (this.bindings.directory(g) != "") {
+      code = code + "declare ptr @ui_directory_name(ptr, i32, ptr) ";
+      if (this.sym.find(v, "invoke:.directory") >= 0) {
+        if (this.sym.find(v, "rx:subscribe:desktop") < 0) { return this.fail(g, "directory subscription"); }
+        code = code + "declare ptr @ui_directory(ptr, ptr, ptr, ptr) ";
+        code = code + "define internal ptr @.directory(ptr %c, ptr %path, ptr %failed) { %channel = call ptr @ui_directory(ptr %c, ptr %path, ptr @nx_rx_emit, ptr @nx_rx_close) ret ptr %channel } ";
+      }
+    }
     if (this.bindings.client(g) != "") {
       code = code + "declare i32 @ui_request(ptr, ptr, ptr, ptr, ptr) declare void @ui_abort_request(ptr, i32, ptr) declare i32 @ui_status(ptr, i32, ptr) declare ptr @ui_body(ptr, i32, ptr) ";
       if (this.sym.find(v, "invoke:.completed") >= 0) {

@@ -401,6 +401,10 @@ WORKSPACE = {
         "accepted": False,
         "diagnostics": [str(ROOT / "packages/@naxus/orm/pg-data.nx"), "19", "43", ";"],
     },
+    "fixtures/shared-editor": {
+        "accepted": False,
+        "diagnostics": ["$DIR/note-component.nx", "15", "22", ";"],
+    },
     "fixtures/desktop-edit": {
         "accepted": False,
         "diagnostics": ["$DIR/note-component.nx", "10", "7", "("],

@@ -1,0 +1,9 @@
+@Component({ selector: "app-file", templateUrl: "./file.html" })
+class FileComponent {
+  @Input({ required: true })
+  name: string;
+  @Output()
+  picked: EventEmitter<string> = new EventEmitter<string>();
+
+  choose(): void { this.picked.emit(this.name); }
+}

@@ -141,8 +141,18 @@ class DesktopBindings {
     return "";
   }
 
+  directory(g: SourceGraph): string {
+    for (let i = 0; i < g.size(); i = i + 1) {
+      if (g.uiDeclaration(i, "desktop/desktop-directory")) {
+        return "invoke:" + g.symbol(i, "DesktopDirectory") + ".";
+      }
+    }
+    return "";
+  }
+
   mount(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>): boolean {
     let window = this.sym.window(g);
+    let directory = this.directory(g);
     let client = this.client(g);
     let definition = -1;
     for (let i = 0; i < v.length(); i = i + 1) {
@@ -152,6 +162,18 @@ class DesktopBindings {
       }
       if (op.startsWith("method:")) { definition = this.sym.definition(g, p, op); }
       if (op == "finish") { definition = -1; }
+      if (directory != "") {
+        if (op.startsWith(directory)) {
+          if (definition < 0) { return false; }
+          let target = "";
+          if (op == directory + "watch$.string") { target = ".directory"; }
+          if (op == directory + "name$.int") { target = "ui_directory_name"; }
+          if (target == "") { return false; }
+          let receiver = v[i].left;
+          v[receiver] = this.instruction("void", "self", -1, -1);
+          v[i] = this.instruction(v[i].typeName, "invoke:" + target, receiver, v[i].right);
+        }
+      }
       if (client != "") {
         if (op.startsWith(client)) {
           if (definition < 0) { return false; }

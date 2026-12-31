@@ -1,0 +1,17 @@
+import { NativeResource } from '@naxus/io/native-resource';
+
+// Synchronous OS dialogs and file metadata only. The client owns reads,
+// writes, their order, and the decision to discard a pending edit.
+@NativeResource("nx_desktop_result_free")
+extern type PanelResult;
+
+extern "C" function nx_desktop_result_free(value: NativeHandle<PanelResult>): void;
+extern "C" function nx_desktop_pick(writing: CInt, current: CStr): NativeHandle<PanelResult>?;
+extern "C" function nx_desktop_inspect(path: CStr, writing: CInt): NativeHandle<PanelResult>?;
+@BorrowedFrom("result")
+extern "C" function nx_desktop_value(result: NativeHandle<PanelResult>): CStr;
+extern "C" function nx_desktop_size(result: NativeHandle<PanelResult>): CInt;
+extern "C" function nx_desktop_confirm(): CInt;
+@BorrowedFrom("result")
+extern "C" function nx_desktop_location(result: NativeHandle<PanelResult>): CStr;
+extern "C" function nx_desktop_composing(): CInt;

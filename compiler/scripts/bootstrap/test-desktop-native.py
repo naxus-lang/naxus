@@ -274,6 +274,23 @@ static void observe(id owner) {
               'minWidth: 720, maxWidth: 720, resizable: false });')
     observe("dynamic", 13, "文書|720 460 720 0 720 0 0 0\n")
 
+    for resize in (False, True):
+        for full in (False, True):
+            options = ("width: 720, height: 490, minWidth: 520, minHeight: 490, "
+                       "maxWidth: 820, maxHeight: 490, resizable: " + str(resize).lower() +
+                       ", fullscreen: " + str(full).lower())
+            set_entry("return this.desktop.open({ " + options + " });")
+            observe(f"window-{resize}-{full}", 13,
+                    f"store-search|720 490 520 490 820 490 {int(resize)} {int(full)}\n")
+    for index, (options, expected) in enumerate((
+        ('title: "文書"', "文書|460 460 0 0 0 0 1 0"),
+        ("width: 720", "store-search|720 460 0 0 0 0 1 0"),
+        ("height: 490", "store-search|460 490 0 0 0 0 1 0"),
+        ("minHeight: 490, maxHeight: 490", "store-search|460 490 0 490 0 490 1 0"),
+    )):
+        set_entry("return this.desktop.open({ " + options + " });")
+        observe(f"axis-{index}", 13, expected + "\n")
+
     # Keep an actual call behind a dynamic early exit.
     set_entry('console.log("before"); let answer = 7; if (answer > 0) { return 7.0; } ' + open_window)
     observe("early", 7, "before\n")

@@ -135,6 +135,7 @@ class DesktopChecks {
   }
 
   checkAttribute(h: HtmlPart, parent: UiRole): string {
+    if (parent == UiRole.TextInput) { if (h.name == "data-document") { return "attribute"; } }
     if (parent == UiRole.Paragraph) { if (h.name == "data-query") { return "attribute"; } }
     return "";
   }
@@ -351,6 +352,11 @@ class DesktopChecks {
       if (n.owner >= 0) { parent = p.node(base + n.owner).role; }
       let action = this.action(p, i, parent);
       if (action == "") { return this.reject(g, p, i); }
+      if (action == "attribute") {
+        if (parent == UiRole.TextInput) {
+          if (p.htmlPart(base + n.owner).name != "textarea") { return this.reject(g, p, i); }
+        }
+      }
       if (parent == UiRole.Element) {
         if ("|class|space|button|textInput|paragraph|".contains("|" + action + "|") == false) { return this.reject(g, p, i); }
       }

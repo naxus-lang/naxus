@@ -51,7 +51,7 @@ def build_desktop(work, sdk, runtime):
         if not imports or missing:
             raise RuntimeError(f"Desktop module bindings do not match Native exports: {sorted(missing)}")
         objects = [module, binding]
-        for unit in ("desktop", "desktop_requests", "platform_macos", "graphics_macos",
+        for unit in ("desktop", "desktop_requests", "desktop_panels", "directory", "desktop_directory", "platform_macos", "graphics_macos",
                      "document/bridge", "document/window", "document/directory",
                      "document/folder", "document/rows", "document/dock"):
             obj = work / (unit.replace("/", "_") + ".o")

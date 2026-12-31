@@ -13,10 +13,24 @@ STORE = "runtime/naxus_desktop_store.h"
 DELIVERIES = "desktop-core/src/deliveries.nx"
 REQUESTS = "runtime/naxus_desktop_requests.m"
 TREE = "runtime/naxus_ui_tree.h"
+SCREEN = "runtime/naxus_desktop.m"
+DIRECTORY = "runtime/naxus_desktop_directory.m"
+ADAPTERS = (SCREEN, DIRECTORY, "runtime/naxus_desktop_panels.m", "runtime/naxus_directory.m",
+            "runtime/naxus_desktop_input.h", "runtime/naxus_ui_edit.h")
 CHECK = "codegen/desktop/desktop-checks.nx"
 METHODS = "semantic/body/object-methods.nx"
 PROJECT = "driver/project-build.nx"
 DRIVER = "driver/compiler-driver.nx"
+
+
+def check_loop(files):
+    # Panels can be modal. Delegate installation and fetching application
+    # events belong exclusively to the common macOS loop.
+    for path in ADAPTERS:
+        text = re.sub(r"//[^\n]*|/\*.*?\*/", "", files[path], flags=re.S)
+        assert not re.search(r"\b(?:NSApp|sharedApplication\])\s*(?:\.\s*delegate\s*=(?!=)|setDelegate\s*:|run\s*\])"
+                             r"|\b(?:nextEventMatchingMask|sendEvent)\s*:|\bNSApplicationMain\s*\(", text), path
+        assert text.count("nx_mac_run(") == int(path == SCREEN), path
 
 
 def check(files):
@@ -67,6 +81,12 @@ GUARDS = [
     (STORE, ["watch.generation, true", "watch.owner = s.current", "[watch cancel]"], "observer"),
     (STORE, ["nxSlot(s.current, slot)", "s.current = b.receiver", "s.current = b.owner"], "delivery"),
     (STORE, ["b.receiverGeneration, true", "b.generation, true", "invalidate, s.owners.rows"], "generation"),
+    (BINDINGS, ['g.uiDeclaration(i, "desktop/desktop-directory")', 'g.symbol(i, "DesktopDirectory")',
+                'if (op.startsWith(directory))'], "directory source"),
+    (DIRECTORY, ["watch.owner = s.current", "watch.generation, true", "[directory stop]"], "directory lifetime"),
+    (SCREEN, ["++part.connection", "@(part.connection)", "p.connection != [frame[3] unsignedIntegerValue]",
+              "[old useBuffer:nil]", "[old disconnectInput]", "nxSlot(part.owner, slot.intValue)"], "pane lifetime"),
+    (VIEWS, ['p.htmlPart(i).name == "textarea"', '@ui_multiline(ptr %c, i32 " + this.sym.id(binding)'], "editor binding"),
     (TREE, ["nxSlot(s.current, index)", "nxSlot(receiver, parent)"], "control"),
 ]
 
@@ -76,8 +96,20 @@ if __name__ == "__main__":
         raise SystemExit("enable assertions")
     files = {str(p.relative_to(SRC)): re.sub(r"//[^\n]*", "", p.read_text())
              for p in SRC.rglob("*.nx") if not p.name.endswith(".test.nx")}
-    for path in (INSTANCES, DELIVERIES, STORE, TREE, REQUESTS):
+    for path in (INSTANCES, DELIVERIES, STORE, TREE, REQUESTS, *ADAPTERS):
         files[path] = (SRC.parent / path).read_text()
+    check_loop(files)
+    violations = ["NSApp.delegate = self;", "[NSApp setDelegate:self];",
+                  "[[NSApplication sharedApplication] setDelegate:self];",
+                  "[NSApp nextEventMatchingMask:mask];", "[NSApp run];", "nx_mac_run(self);"]
+    for violation in violations:
+        try:
+            check_loop({**files, DIRECTORY: files[DIRECTORY] + "\n" + violation})
+        except AssertionError as err:
+            assert str(err) == DIRECTORY
+        else:
+            raise AssertionError(violation)
+    print(len(violations), "additional application loop mutations detected")
     check(files)
     mutations = 0
     for path, terms, reason in GUARDS:

@@ -1,0 +1,25 @@
+import { IoFile, nx_io_text, nx_io_error, nx_io_close } from '@naxus/io/io-ffi';
+
+// Files.readText and Files.replaceText use the same primitives. Return the
+// status to the editor so an I/O failure never unwinds its event loop.
+object Transfer {
+  private handle: NativeHandle<IoFile>;
+
+  read(): string {
+    if (nx_io_error(this.handle) != 0) { return ""; }
+    let value = nx_io_text(this.handle, false);
+    return value;
+  }
+
+  finishRead(): int {
+    // Closing resets the previous operation's status, even on failure.
+    let error = nx_io_error(this.handle);
+    nx_io_close(this.handle);
+    if (error != 0) { return error; }
+    return nx_io_error(this.handle);
+  }
+
+  status(): int {
+    return nx_io_error(this.handle);
+  }
+}

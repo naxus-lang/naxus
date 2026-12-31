@@ -1,0 +1,228 @@
+import { DesktopDirectory } from '@naxus/desktop/desktop-directory';
+import { DocumentFile } from './document-file.nx';
+import { FileComponent } from './file-component.nx';
+import { Note } from './note.nx';
+import { Transfer } from './transfer.nx';
+import { nx_io_open_text, nx_io_write_text } from '@naxus/io/io-ffi';
+import { nx_desktop_pick, nx_desktop_confirm, nx_desktop_inspect, nx_desktop_value, nx_desktop_size, nx_desktop_location, nx_desktop_composing } from '@naxus/desktop/file-panel';
+
+@Component({
+  selector: "app-note",
+  templateUrl: "./note.html",
+  styleUrl: "./note.css"
+})
+class NoteComponent {
+  private note: Note = new Note {};
+  body: string = "";
+  status: string = "変更なし";
+  private nextId: int = 0;
+  private files: List<DocumentFile> = new List<DocumentFile> {};
+  rows: List<DocumentFile> = new List<DocumentFile> {};
+  query: string = "";
+  key: string = "a";
+  start: int = 0;
+  more: boolean = false;
+  constructor(private directory: DesktopDirectory) {}
+
+  search(value: string): void {
+    this.query = value;
+    this.page(this.files, 0);
+  }
+
+  page(files: List<DocumentFile>, start: int): void {
+    let result = new List<DocumentFile> {};
+    let count = 0;
+    for (let i = 0; i < files.length(); i = i + 1) {
+      let file = files[i];
+      let match = true;
+      if (this.query != "") { match = file.name.contains(this.query); }
+      if (match) {
+        if (count >= start) {
+          if (count < start + 4) { result.add(file); }
+        }
+        count = count + 1;
+      }
+    }
+    this.start = start;
+    this.more = false;
+    if (count > start + 4) { this.more = true; }
+    this.rows = result;
+  }
+
+  nextPage(): void {
+    if (this.more) { this.page(this.files, this.start + 4); }
+  }
+
+  previousPage(): void {
+    if (this.start > 0) { this.page(this.files, this.start - 4); }
+  }
+
+  // nx_io_list returns regular names in UTF-8 order. Walk the old and new
+  // snapshots together so insertion of a name does not reassign row keys.
+  earlier(a: string, b: string): boolean {
+    let length = a.length();
+    let end = b.length();
+    for (let i = 0; i < length; i = i + 1) {
+      if (i >= end) { return false; }
+      let left = a.codePointAt(i);
+      let right = b.codePointAt(i);
+      if (left < right) { return true; }
+      if (left > right) { return false; }
+    }
+    if (length < end) { return true; }
+    return false;
+  }
+
+  locate(old: List<DocumentFile>, index: int, name: string): int {
+    for (let j = index; j < old.length(); j = j + 1) {
+      if (this.earlier(old[j].name, name) == false) { return j; }
+    }
+    return old.length();
+  }
+
+  listed(count: int): void {
+    if (count < 0) { this.status = "一覧を取得できません"; }
+    else { this.update(count); }
+  }
+
+  update(count: int): void {
+    let next = new List<DocumentFile> {};
+    let at = 0;
+    for (let i = 0; i < count; i = i + 1) {
+      let name = this.directory.name(i);
+      if (name.startsWith(".") == false) {
+        if (this.allowed(name)) {
+          let id = 0;
+          at = this.locate(this.files, at, name);
+          if (at < this.files.length()) {
+            if (this.files[at].name == name) { id = this.files[at].id; }
+          }
+          if (id == 0) {
+            this.nextId = this.nextId + 1;
+            id = this.nextId;
+          }
+          next.add(new DocumentFile { id: id, name: name });
+        }
+      }
+    }
+    this.files = next;
+    this.page(this.files, this.start);
+    if (this.start > 0) {
+      if (this.rows.length() == 0) { this.page(this.files, 0); }
+    }
+  }
+
+  select(name: string): void {
+    if (this.guard()) { this.load("documents/" + name); }
+  }
+
+  allowed(path: string): boolean {
+    let n = path.length();
+    if (n < 4) { return false; }
+    if (path.codePointAt(n - 4) != 46) { return false; }
+    for (let i = n - 3; i < n; i = i + 1) {
+      let upper = 84;
+      if (i == n - 2) { upper = 88; }
+      let c = path.codePointAt(i);
+      if (c != upper) { if (c != upper + 32) { return false; } }
+    }
+    return true;
+  }
+
+  onInit(): void {
+    this.load("documents/kyoto.txt");
+    this.directory.watch("documents").subscribe(this, count => this.listed(count));
+  }
+
+  edit(text: string): void {
+    this.body = text;
+    this.note.edit(text);
+    this.status = "変更なし";
+    if (this.note.dirty()) { this.status = "未保存"; }
+  }
+
+  valid(text: string): boolean {
+    let length = text.length();
+    for (let i = 0; i < length; i = i + 1) {
+      if (text.codePointAt(i) == 0) { return false; }
+    }
+    return true;
+  }
+
+  load(path: string): boolean {
+    this.status = "開けません";
+    if (this.allowed(path) == false) { return false; }
+    let before = nx_desktop_inspect(path, CInt(0));
+    if (before == null) { return false; }
+    let input = new Transfer { handle: nx_io_open_text(path, 0) };
+    let text = input.read();
+    if (input.finishRead() != 0) { return false; }
+    if (this.valid(text) == false) { return false; }
+    let after = nx_desktop_inspect(path, CInt(0));
+    if (after == null) { return false; }
+    let version = cCopy(nx_desktop_value(after));
+    if (version != cCopy(nx_desktop_value(before))) { return false; }
+    let extra = int(nx_desktop_size(after)) - text.byteLength();
+    if (extra != 0) { if (extra != 3) { return false; } }
+    this.note.loaded(cCopy(nx_desktop_location(after)), version, text, extra == 3);
+    this.body = text;
+    if (this.key == "a") { this.key = "b"; }
+    else { this.key = "a"; }
+    this.status = "開きました";
+    return true;
+  }
+
+  write(path: string): boolean {
+    if (path == "") { this.status = "保存を取り消しました"; return false; }
+    this.status = "保存できません。編集内容を保持しています";
+    if (this.allowed(path) == false) { return false; }
+    if (this.valid(this.note.text()) == false) { return false; }
+    let previous = nx_desktop_inspect(path, CInt(1));
+    if (previous == null) { return false; }
+    if (cCopy(nx_desktop_location(previous)) == this.note.location()) {
+      if (cCopy(nx_desktop_value(previous)) != this.note.version()) {
+        this.status = "原本が変わりました。別名で保存してください";
+        return false;
+      }
+    }
+    let output = new Transfer { handle: nx_io_write_text(path, this.note.bytes(), 0, true) };
+    if (output.status() != 0) { return false; }
+    let current = nx_desktop_inspect(path, CInt(0));
+    if (current == null) { return false; }
+    this.note.written(cCopy(nx_desktop_location(current)), cCopy(nx_desktop_value(current)));
+    this.status = "保存しました";
+    return true;
+  }
+
+  choose(writing: int): string {
+    let choice = nx_desktop_pick(CInt(writing), this.note.location());
+    if (choice == null) { return ""; }
+    return cCopy(nx_desktop_value(choice));
+  }
+
+  store(): boolean {
+    let path = this.note.location();
+    if (path == "") { path = this.choose(1); }
+    return this.write(path);
+  }
+
+  guard(): boolean {
+    if (int(nx_desktop_composing()) != 0) { return false; }
+    if (this.note.dirty() == false) { return true; }
+    let choice = int(nx_desktop_confirm());
+    if (choice == 1) { return this.store(); }
+    if (choice == 2) { return true; } return false;
+  }
+
+  save(): void { if (int(nx_desktop_composing()) == 0) { this.store(); } }
+  saveAs(): void { if (int(nx_desktop_composing()) == 0) { this.write(this.choose(1)); } }
+  open(): void {
+    if (this.guard()) {
+      let path = this.choose(0);
+      if (path != "") { this.load(path); }
+    }
+  }
+  reload(): void {
+    if (this.guard()) { this.load(this.note.location()); }
+  }
+}

@@ -77,6 +77,10 @@
   [self refresh];
   return YES;
 }
+- (void)useBuffer:(NXEditBuffer *)buffer {
+  _row.buffer = buffer;
+  edit = buffer;
+}
 - (void)disconnectInput {
   [edit reset:@""];
   edit = nil;

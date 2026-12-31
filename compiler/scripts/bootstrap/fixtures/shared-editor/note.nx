@@ -1,0 +1,29 @@
+// The document outlives each view. A failed operation never advances the
+// saved revision, even when the proposed path differs from the current one.
+object Note {
+  private path: string = "";
+  private revision: string = "";
+  private saved: string = "";
+  private body: string = "";
+  private prefix: string = "";
+
+  text(): string { return this.body; }
+  location(): string { return this.path; }
+  version(): string { return this.revision; }
+  dirty(): boolean { if (this.body == this.saved) { return false; } return true; }
+  bytes(): string { return this.prefix + this.body; }
+  edit(value: string): void { this.body = value; }
+
+  written(path: string, revision: string): void {
+    this.path = path;
+    this.revision = revision;
+    this.saved = this.body;
+  }
+
+  loaded(path: string, revision: string, text: string, bom: boolean): void {
+    this.prefix = "";
+    if (bom) { this.prefix = "﻿"; }
+    this.body = text;
+    this.written(path, revision);
+  }
+}

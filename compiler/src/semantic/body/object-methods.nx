@@ -874,6 +874,20 @@ class ObjectMethods {
         }
       }
     }
+    // App helpers have their own member table. A scoped service reached
+    // via resolve<T>() has no constructor dependency in that table. Reuse
+    // only the scoped receivers already collected for this entry file.
+    if (entryIndex >= 0) {
+      for (let i = 0; i < members.length(); i = i + 1) {
+        let field = members[i];
+        if (field.owner == "scope") {
+          if (this.hasOwner(fields, field.name) == false) {
+            if (this.read(graph, signatures, cache, field.position, field.name, fields, values) == false) { return false; }
+          }
+        }
+      }
+      if (this.serviceObjects(graph, signatures, cache, fields, values) == false) { return false; }
+    }
     // A generated child is initialized by its caller, which may itself
     // be a method. Supply the same private object layouts as at entry.
     for (let k = 0; k < signatures.ownedCount(); k = k + 1) {

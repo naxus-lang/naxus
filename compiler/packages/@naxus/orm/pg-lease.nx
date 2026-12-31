@@ -1,0 +1,99 @@
+import { PgData } from '@naxus/orm/pg-data';
+import { PgColumn } from '@naxus/orm/pg-column';
+import { PgCell } from '@naxus/orm/pg-cell';
+import { PgStatement } from '@naxus/orm/pg-statement';
+import { PgSync } from './pg-sync.nx';
+import { PgProtocol } from './pg-protocol.nx';
+import { nx_resource_claim } from '@naxus/io/resource-pool';
+import { nx_resource_take, nx_resource_store, PQstatus, PQtransactionStatus } from './pg-ffi.nx';
+
+// Transaction-local state. Never store a native address or a borrowed handle.
+// Once a step fails, the only allowed operation is rollback on the same lease.
+object PgLease {
+  private ticket: i64;
+  private info: string;
+  private phase: string;
+
+  begin(ticket: i64, info: string, schema: string): string {
+    if (this.phase != "new") { return "invalid"; }
+    this.phase = "failed";
+    let permit = nx_resource_claim(ticket);
+    if (permit == null) { return "busy"; }
+    let db = nx_resource_take(permit, info);
+    if (db == null) { return "connect"; }
+    let data = new PgData { steps: new List<PgStatement> {}, columns: new List<PgColumn> {}, cells: new List<PgCell> {}, elements: new List<PgCell> {}, state: "", constraintName: "", outcome: "" };
+    let protocol = new PgProtocol { finish: data.finish(schema), rollback: false };
+    let failure = protocol.configure(db, data, schema);
+    if (failure != "") { return failure; }
+    if (int(PQtransactionStatus(db)) != 0) { return "dirty"; }
+    let driver = new PgSync { info: info };
+    failure = driver.exchange(db, protocol, data, schema, 0, false);
+    if (failure != "") { return failure; }
+    this.ticket = ticket;
+    this.info = info;
+    this.phase = "rollback";
+    if (schema != "") { failure = driver.exchange(db, protocol, data, schema, 1, false); }
+    nx_resource_store(permit, db);
+    if (failure == "") { this.phase = "open"; }
+    return failure;
+  }
+
+  execute(data: PgData): string {
+    if (this.phase != "open") { return "invalid"; }
+    this.phase = "rollback";
+    if (data.beginInteractive() == false) { return "invalid"; }
+    let permit = nx_resource_claim(this.ticket);
+    if (permit == null) { return "busy"; }
+    let db = nx_resource_take(permit, this.info);
+    if (db == null) { return "connect"; }
+    if (int(PQtransactionStatus(db)) != 2) { return "failed"; }
+    let finish = data.finish("");
+    let protocol = new PgProtocol { finish: finish, rollback: false };
+    let driver = new PgSync { info: this.info };
+    let failure = "";
+    for (let step = 1; step < finish; step = step + 1) {
+      if (failure == "") { failure = driver.exchange(db, protocol, data, "", step, false); }
+    }
+    if (int(PQstatus(db)) != 0) { return "failed"; }
+    nx_resource_store(permit, db);
+    if (failure != "") { return failure; }
+    if (data.readable() == false) { return "columns"; }
+    this.phase = "open";
+    return "";
+  }
+
+  finish(ticket: i64, rollback: boolean): string {
+    if (this.ticket != ticket) { return "invalid"; }
+    let undo = rollback;
+    if (this.phase == "rollback") { undo = true; }
+    else { if (this.phase != "open") { return "invalid"; } }
+    this.phase = "failed";
+    let permit = nx_resource_claim(ticket);
+    if (permit == null) { return "busy"; }
+    let db = nx_resource_take(permit, this.info);
+    if (db == null) { return "failed"; }
+    let state = int(PQtransactionStatus(db));
+    if (state == 3) { undo = true; }
+    else { if (state != 2) { return "failed"; } }
+    let data = new PgData { steps: new List<PgStatement> {}, columns: new List<PgColumn> {}, cells: new List<PgCell> {}, elements: new List<PgCell> {}, state: "", constraintName: "", outcome: "" };
+    if (data.beginBoundary() == false) { return "invalid"; }
+    let finish = data.finish("");
+    let protocol = new PgProtocol { finish: finish, rollback: undo };
+    let driver = new PgSync { info: this.info };
+    let outcome = driver.exchange(db, protocol, data, "", finish, undo);
+    if (outcome != "") { return outcome; }
+    let reset = driver.exchange(db, protocol, data, "", finish + 1, undo);
+    if (reset == "") {
+      nx_resource_store(permit, db);
+      this.phase = "clean";
+    }
+    return data.outcomeFor(undo);
+  }
+
+  returnable(ticket: i64): boolean {
+    if (ticket != this.ticket) { return false; }
+    if (this.phase != "clean") { return false; }
+    this.phase = "ended";
+    return true;
+  }
+}

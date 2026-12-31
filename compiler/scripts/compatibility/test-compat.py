@@ -246,6 +246,15 @@ class Compatibility(unittest.TestCase):
         entry = compat.ROOT / "scripts/bootstrap" / name / "main.nx"
         self.assert_checked_example(name, entry, ["$DIR/pg.nx", "10", "37", ")"])
 
+    def test_lease_examples_require_generated_ir_and_exact_rust_rejection(self):
+        packages = compat.ROOT / "packages/@naxus"
+        for name, diag in (
+            ("fixtures/pg-lease", [str(packages / "orm/pg-session.nx"), "9", "25", ";"]),
+            ("fixtures/resource-pool", [str(packages / "io/resource-pool.nx")
+                                      + ": !> extern 専用ファイル名は `*-self.ffi.nx` にしてください"]),
+        ):
+            self.assert_checked_example(name, compat.ROOT / "scripts/bootstrap" / name / "main.nx", diag)
+
     def test_pg_queries_requires_generated_ir_and_exact_rust_rejection(self):
         name = "fixtures/pg-queries"
         entry = compat.ROOT / "scripts/bootstrap" / name / "main.nx"

@@ -105,6 +105,7 @@ runs:
           python3 -B "compiler/scripts/bootstrap/test-$suite.py" "$comparison"
         done
         python3 -B compiler/scripts/bootstrap/test-expression-scope.py "$sdk"
+        python3 -B compiler/scripts/bootstrap/test-resource-pool.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-reactive.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-static-web.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-public-get.py "$sdk"

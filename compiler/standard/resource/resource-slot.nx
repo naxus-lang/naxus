@@ -1,0 +1,10 @@
+struct ResourceSlot {
+  pool: i64;
+  next: i64;
+  ticket: i64;
+  value: i64;
+  active: i64;
+  checkedOut: i64;
+  ready: i64;
+  ended: i64;
+}

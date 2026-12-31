@@ -1,3 +1,4 @@
+import { ResourceUse } from '@naxus/io/resource-pool';
 import { RequestPermit } from '@naxus/http/request-io';
 import { NativeResource } from '@naxus/io/native-resource';
 
@@ -38,6 +39,10 @@ extern "C" function PQcancelSocket(cancel: NativeHandle<Cancel>): CInt;
 extern "C" function PQcancelFinish(cancel: NativeHandle<Cancel>): void;
 
 extern "C" function PQconnectdb(s: CStr): NativeHandle<Conn>?;
+@TakeOrOpen("PQconnectdb")
+extern "C" function nx_resource_take(use: NativeHandle<ResourceUse>, settings: CStr): NativeHandle<Conn>?;
+@Store("nx_resource_take")
+extern "C" function nx_resource_store(use: NativeHandle<ResourceUse>, db: NativeHandle<Conn>): void;
 extern "C" function PQstatus(c: NativeHandle<Conn>): CUInt;
 extern "C" function PQfinish(c: NativeHandle<Conn>): void;
 extern "C" function PQexec(c: NativeHandle<Conn>, sql: CStr): NativeHandle<Result>?;

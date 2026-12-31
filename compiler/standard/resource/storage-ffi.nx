@@ -1,0 +1,13 @@
+// Private LP64 ABI. The root is the head of live reservations, protected
+// by the same mutex. No application ever sees a slot address as a ticket.
+extern "C" function nx_slot_lock(): i64;
+extern "C" function nx_slot_unlock(): void;
+extern "C" function nx_slot_token(): i64;
+extern "C" function nx_slot_alloc(bytes: int): i64;
+extern "C" function nx_slot_free(value: i64): void;
+extern "C" function nx_slot_read(base: i64, offset: int): i64;
+extern "C" function nx_slot_write(base: i64, offset: int, value: i64): void;
+extern "C" function nx_slot_copy(key: i64): i64;
+extern "C" function nx_slot_equal(left: i64, right: i64): int;
+extern "C" function nx_slot_open(callback: i64, key: i64): i64;
+extern "C" function nx_slot_drop(callback: i64, value: i64): void;

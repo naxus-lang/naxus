@@ -384,6 +384,17 @@ WORKSPACE = {
         "accepted": False,
         "diagnostics": ["$DIR/pg.nx", "10", "37", ")"],
     },
+    # The Rust service parser stops at the owned initializer. Its extern
+    # file convention also predates the current IO package.
+    "fixtures/pg-lease": {
+        "accepted": False,
+        "diagnostics": [str(ROOT / "packages/@naxus/orm/pg-session.nx"), "9", "25", ";"],
+    },
+    "fixtures/resource-pool": {
+        "accepted": False,
+        "diagnostics": [str(ROOT / "packages/@naxus/io/resource-pool.nx")
+                        + ": !> extern 専用ファイル名は `*-self.ffi.nx` にしてください"],
+    },
     "fixtures/graph": "class SourceGraph.locatePublication(): 引数への代入はできません",
     # The Rust compiler supports scalar returns but requires MutRef for field writes.
     "fixtures/js-structs": "$DIR/main.nx\n22\n5\nclass App.change(): 書き込みには MutRef が必要です",

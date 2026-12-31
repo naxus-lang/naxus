@@ -106,6 +106,7 @@ def candidate_checks(sdk, work):
     for name in ("resolved-dependencies", "retired-requires", "js-structs", "js-enums"):
         yield test(name, comparison)
     yield test("expression-scope", sdk)
+    yield test("resource-pool", sdk)
     yield test("reactive", sdk)
     yield test("static-web", sdk)
     yield test("public-get", sdk)
@@ -147,7 +148,7 @@ def group_for(check):
         return "generation"
     if check.command[0] == "mise" or check.name in (
             "array-results", "json-list-integers", "auth-crypto", "reactive", "expression-scope",
-            "native-plan-probe", "native-plan", "public-condition-probe"):
+            "resource-pool", "native-plan-probe", "native-plan", "public-condition-probe"):
         return "runtime"
     return "web"
 

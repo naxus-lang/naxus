@@ -1,0 +1,17 @@
+import { NativeResource } from '@naxus/io/native-resource';
+
+@NativeResource("nx_resource_close")
+extern type ResourcePool;
+@NativeResource("nx_resource_release")
+extern type ResourceLease;
+@NativeResource("nx_resource_end_use")
+extern type ResourceUse;
+
+extern "C" function nx_resource_pool(capacity: i64): NativeHandle<ResourcePool>?;
+extern "C" function nx_resource_close(pool: NativeHandle<ResourcePool>): void;
+extern "C" function nx_resource_reserve(pool: NativeHandle<ResourcePool>): NativeHandle<ResourceLease>?;
+extern "C" function nx_resource_release(lease: NativeHandle<ResourceLease>): void;
+extern "C" function nx_resource_ticket(lease: NativeHandle<ResourceLease>): i64;
+extern "C" function nx_resource_accept(lease: NativeHandle<ResourceLease>): CInt;
+extern "C" function nx_resource_claim(ticket: i64): NativeHandle<ResourceUse>?;
+extern "C" function nx_resource_end_use(use: NativeHandle<ResourceUse>): void;

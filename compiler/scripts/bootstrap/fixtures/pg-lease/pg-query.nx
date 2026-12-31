@@ -1,0 +1,54 @@
+import { PgSession } from '@naxus/orm/pg-session';
+import { PgIndexError } from '@naxus/orm/pg-index-error';
+import { Column } from '@naxus/orm/column';
+import { UserRow } from './user-row.nx';
+import { PgData } from '@naxus/orm/pg-data';
+import { PgColumn } from '@naxus/orm/pg-column';
+import { PgCell } from '@naxus/orm/pg-cell';
+import { PgStatement } from '@naxus/orm/pg-statement';
+
+// A fixed schema for the lifetime regression. Only this layer knows UserRow.
+class PgQuery {
+  private state: int;
+  constructor(private session: PgSession) {}
+
+  from(table: string): PgQuery {
+    if (table == "users") { this.state = 1; }
+    return this;
+  }
+
+  select(left: Column<string, int>, right: Column<string, string>): PgQuery {
+    this.state = this.state * 100 + (left._brand + 2) * 10 + right._brand + 2;
+    return this;
+  }
+
+  many(): List<UserRow> {
+    if (this.state != 123) { throw new PgIndexError { offset: 0, phase: "shape" }; }
+    return this.users("SELECT id,name FROM users ORDER BY id", "", false);
+  }
+
+  upsert(value: string): List<UserRow> {
+    return this.users("INSERT INTO users(id,name) VALUES (1,$1) ON CONFLICT(id) DO UPDATE SET name=excluded.name RETURNING id,name", value, true);
+  }
+
+  update(value: string): List<UserRow> {
+    return this.users("UPDATE users SET name=$1 WHERE id=1 RETURNING id,name", value, true);
+  }
+
+  users(sql: string, value: string, bind: boolean): List<UserRow> {
+    let data = new PgData { steps: new List<PgStatement> {}, columns: new List<PgColumn> {}, cells: new List<PgCell> {}, elements: new List<PgCell> {}, state: "", constraintName: "", outcome: "" };
+    if (bind) { data.single(sql, value); }
+    else { data.command(sql); }
+    data.expect("id", 23, false);
+    data.expect("name", 25, false);
+    let problem = this.session.execute(data);
+    if (problem != "") { console.log(problem); throw new PgIndexError { offset: 0, phase: "execute" }; }
+    let result = new List<UserRow> {};
+    for (let i = 0; i < data.rows(); i = i + 1) {
+      let id = data.cell(i, 0);
+      let name = data.cell(i, 1);
+      result.add(new UserRow { id: int(id.integer), name: name.text });
+    }
+    return result;
+  }
+}

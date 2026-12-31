@@ -70,6 +70,12 @@ def verify(sdk, work):
     # A query observes the send in many(), never the sends in the following
     # statements. Re-entering the outer transaction resumes the first session.
     expected = "31 31 1 Ada 31 31 1 Ada 2 31 31 3 Ada 2 Ada 4".split()
+    # The same imported scopes must be available in App helper methods.
+    entry = app.read_text()
+    app.write_text(entry.replace("  run() {", "  run() { this.work(); return 0.0; }\n  work(): void {")
+                   .replace("    return 0.0;\n", ""))
+    execute("helper", expected)
+    app.write_text(entry)
     ir = execute("transaction", expected)
     for call in ("@Pg.from$", "@PgQuery.select$", "@PgQuery.many$", "@nx_unbind_owner"):
         assert call in ir, call

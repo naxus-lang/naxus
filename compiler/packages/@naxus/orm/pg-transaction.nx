@@ -1,0 +1,2 @@
+// DI marker. The connection reservation is local to the scope owner.
+class PgTransaction {}

@@ -1,0 +1,11 @@
+import { NativeResource } from '@naxus/io/native-resource';
+import { ResourceUse } from '@naxus/io/resource-pool';
+
+@NativeResource("free")
+extern type TextBlock;
+extern "C" function free(value: NativeHandle<TextBlock>): void;
+extern "C" function strdup(value: CStr): NativeHandle<TextBlock>?;
+@TakeOrOpen("strdup")
+extern "C" function nx_resource_take(permit: NativeHandle<ResourceUse>, key: CStr): NativeHandle<TextBlock>?;
+@Store("nx_resource_take")
+extern "C" function nx_resource_store(permit: NativeHandle<ResourceUse>, value: NativeHandle<TextBlock>): void;

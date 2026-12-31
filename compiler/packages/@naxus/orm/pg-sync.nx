@@ -1,7 +1,7 @@
 import { PgData } from '@naxus/orm/pg-data';
 import { PgStatement } from '@naxus/orm/pg-statement';
 import { PgProtocol } from '@naxus/orm/pg-protocol';
-import { PQconnectdb, PQgetResult } from '@naxus/orm/pg-ffi';
+import { Conn, PQconnectdb, PQgetResult } from '@naxus/orm/pg-ffi';
 
 object PgSync {
   private info: string;
@@ -16,22 +16,34 @@ object PgSync {
     if (error != "") { return error; }
     let outcome = data.outcomeFor(rollback);
     for (let step = 0; step <= finish; step = step + 1) {
-      let op = data.operation(step, schema, rollback);
-      let command = op.sql;
-      let failure = data.failureAt(step, finish, rollback);
-      if (protocol.send(db, op, step) == false) { return failure; }
-      let done = false;
-      for (; done == false; ) {
-        let result = PQgetResult(db);
-        if (result == null) {
-          done = true;
-        } else {
-          let problem = protocol.receive(result, data, schema, step, command, failure);
-          if (problem != "") { return problem; }
-        }
-      }
-      if (protocol.drained(db, data, step) == false) { return failure; }
+      let problem = this.exchange(db, protocol, data, schema, step, rollback);
+      if (problem != "") { return problem; }
     }
     return outcome;
+  }
+
+  // Always drain a submitted command before the transaction owner attempts
+  // rollback. Keep the first error even if later results arrive.
+  exchange(db: NativeHandle<Conn>, protocol: PgProtocol, data: PgData,
+           schema: string, step: int, rollback: boolean): string {
+    let op = data.operation(step, schema, rollback);
+    let command = op.sql;
+    let failure = data.failureAt(step, data.finish(schema), rollback);
+    if (protocol.send(db, op, step) == false) { return failure; }
+    let problem = "";
+    let done = false;
+    for (; done == false; ) {
+      let result = PQgetResult(db);
+      if (result == null) {
+        done = true;
+      } else {
+        if (problem == "") {
+          problem = protocol.receive(result, data, schema, step, command, failure);
+        }
+      }
+    }
+    if (problem != "") { return problem; }
+    if (protocol.drained(db, data, step) == false) { return failure; }
+    return "";
   }
 }

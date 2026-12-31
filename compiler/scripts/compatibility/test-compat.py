@@ -11,6 +11,43 @@ from scripts.compatibility.compat import compare, diagnostics, measure, regressi
 
 
 class Compatibility(unittest.TestCase):
+    def test_early_references_preserve_each_profile_and_failures(self):
+        args = "compiler/self", Path("input"), Path("out"), Path("stages")
+        first = [{"accepted": False, "diagnostics": [compat.WORKSPACE["compiler/self"]]}, {"accepted": True}]
+        late = [{"accepted": True}, {"error": "invalid-ir"}]
+        with patch.object(compat, "measure", side_effect=first + late):
+            serial = compat.survey(*args)
+        with patch.object(compat, "measure", side_effect=first + late) as probe:
+            prepared = compat.survey(*args, prepare=True)
+            self.assertEqual(list(prepared), ["rust", "stage1"])
+            self.assertEqual(compat.survey(*args, prepared=prepared), serial)
+            self.assertEqual([c.args[1] for c in probe.call_args_list], ["rust", "stage1", "debug", "release"])
+            with self.assertRaises(ValueError):
+                compat.survey(*args, prepared={"stage1": first[1]})
+        self.assertEqual(serial["status"]["release"], "invalid-ir")
+
+    def test_early_references_verify_inputs_and_contents(self):
+        with TemporaryDirectory() as tmp, patch.object(compat, "compiler", return_value=Path(__file__)):
+            stages = Path(tmp)
+            entry = stages / "input"
+            entry.write_text("test")
+            entries = [("probe", entry)]
+            rows = {"probe": {"rust": {"accepted": True}}}
+            data = {"inputs": compat.reference_inputs(entries, stages), "references": rows}
+            report = stages / "references.json"
+            report.write_text(compat.json.dumps(data))
+            digest = compat.sha256(report.read_bytes()).hexdigest()
+            self.assertEqual(compat.read_references(report, digest, entries, stages), rows)
+            for invalid in ([], entries * 2):
+                with self.assertRaises(ValueError):
+                    compat.read_references(report, digest, invalid, stages)
+            entry.write_text("changed")
+            with self.assertRaises(ValueError):
+                compat.read_references(report, digest, entries, stages)
+            report.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "failed verification"):
+                compat.read_references(report, digest, entries, stages)
+
     def test_parallel_js_fixtures_publish_one_complete_driver_per_generation(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

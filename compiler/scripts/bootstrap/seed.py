@@ -2,11 +2,13 @@
 from hashlib import sha256
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[3]
+cached_build = runpy.run_path(str(Path(__file__).with_name("ci_cache.py")))["cached_build"]
 ALPHA = "0b1fa4f43937f1ba898e8dbcd52502c8b4771338"
 WORKSPACE = "81f9c7f17ac5655ef5a8bfa32aaa362ecf04aae7"
 URL = ("https://github.com/naxus-lang/naxus/releases/download/v0.1.0-alpha.2/"
@@ -86,8 +88,9 @@ def restore(work):
     bridge(source, staging)
     for name, src in (("bridge", staging), ("workspace-seed", sdk / "src")):
         out = work / name
-        subprocess.run([driver, "build", src / "main.nx", sdk, out, "--release"],
-                       cwd=work, check=True, timeout=600)
+        cached_build(name, [WORKSPACE, ARCHIVE, digest(driver)], out, ("main.ll", "main.o", "naxus"),
+                     lambda: subprocess.run([driver, "build", src / "main.nx", sdk, out, "--release"],
+                                            cwd=work, check=True, timeout=600))
         products = {key: digest(out / key) for key in ("main.ll", "main.o", "naxus")}
         if products["main.ll"] != IR or (name != "bridge" and products != origin["bridge"]):
             raise ValueError(f"{name}: unexpected transition products: {products}")
@@ -125,8 +128,10 @@ def build_standard(driver, source, out, backend):
     sdk = source / "compiler"
     (sdk / "lib").mkdir()
     shutil.copyfile(backend, sdk / "lib/libnaxus_llvm.dylib")
-    subprocess.run([driver, "build", sdk / "src/main.nx", sdk, out, "--release"],
-                   cwd=source, check=True, timeout=600)
+    cached_build("standard", [STANDARD, digest(driver), digest(backend)], out,
+                 ("main.ll", "main.o", "naxus"),
+                 lambda: subprocess.run([driver, "build", sdk / "src/main.nx", sdk, out, "--release"],
+                                        cwd=source, check=True, timeout=600))
     products = {key: digest(out / key) for key in ("main.ll", "main.o", "naxus")}
     print("standard seed", STANDARD, products, flush=True)
     return out / "naxus", dict(source=STANDARD, compiler=digest(driver), products=products)

@@ -449,11 +449,21 @@ def js_fixture(entry, profile, dest, stages):
     return {"accepted": True, "js": sha256(module.read_bytes()).hexdigest()}
 
 
-def survey(name, entry, folder, stages=None):
+def survey(name, entry, folder, stages=None, *, prepare=False, prepared=None):
     results = {}
     ref = "stage1" if stages and name in WORKSPACE else "rust"
     js = ref == "stage1" and name.startswith("fixtures/") and example_target(entry, entry.parent) == "js"
     profiles = ("rust", "stage1", *PROFILES[1:]) if ref == "stage1" else PROFILES
+    # The JS comparison driver needs the packaged SDK. Its check stays
+    # entirely in the second phase. All other references need only stage 1.
+    first = () if js else profiles[:-2]
+    if prepare:
+        profiles = first
+    if prepared is not None:
+        if set(prepared) != set(first):
+            raise ValueError(f"incomplete references: {name}")
+        results.update(prepared)
+        profiles = profiles[len(first):]
     for profile in profiles:
         dest = folder / profile
         try:
@@ -471,6 +481,8 @@ def survey(name, entry, folder, stages=None):
         except subprocess.TimeoutExpired:
             result = {"error": "timeout"}
         results[profile] = result
+    if prepare:
+        return results
     status = {p: compare(results[ref], results[p]) for p in PROFILES[1:]}
     if name in INTEGER_REJECTIONS:
         legacy, diagnostic = INTEGER_REJECTIONS[name]
@@ -521,13 +533,18 @@ def regression(name, status):
     return False
 
 
-def survey_cases(entries, stages, jobs):
+def survey_cases(entries, stages, jobs, *, prepare=False, references=None):
     # Each case owns its output. Keep all profiles of one case together:
     # executing a program depends on what its reference compiler accepted.
     def check(pair):
         name, entry = pair
         with TemporaryDirectory() as out:
-            return name, survey(name, entry, Path(out).resolve(), stages)
+            folder = Path(out).resolve()
+            if prepare:
+                return name, survey(name, entry, folder, stages, prepare=True)
+            if references is not None:
+                return name, survey(name, entry, folder, stages, prepared=references[name])
+            return name, survey(name, entry, folder, stages)
 
     if jobs == 1:
         return dict(map(check, entries))
@@ -535,8 +552,33 @@ def survey_cases(entries, stages, jobs):
         return dict(workers.map(check, entries))
 
 
+def reference_inputs(entries, stages):
+    return {
+        "stages": str(stages),
+        "binaries": {p: sha256(compiler(p, stages).read_bytes()).hexdigest() for p in ("rust", "stage1")},
+        "entries": {name: sha256(entry.read_bytes()).hexdigest() for name, entry in entries},
+    }
+
+
+def read_references(path, digest, entries, stages):
+    raw = path.read_bytes()
+    if sha256(raw).hexdigest() != digest:
+        raise ValueError("reference report failed verification")
+    prepared = json.loads(raw)
+    references = prepared["references"]
+    if (prepared["inputs"] != reference_inputs(entries, stages)
+            or not isinstance(references, dict)
+            or list(references) != [name for name, _ in entries]
+            or not all(isinstance(row, dict) for row in references.values())):
+        raise ValueError("reference inputs or cases changed")
+    return references
+
+
 def main():
     parser = argparse.ArgumentParser()
+    phase = parser.add_mutually_exclusive_group()
+    phase.add_argument("--prepare-references", action="store_true")
+    phase.add_argument("--references", type=Path)
     parser.add_argument("report", type=Path)
     parser.add_argument("--filter", default="")
     parser.add_argument("--jobs", type=int, default=1, help="independent cases in parallel")
@@ -548,8 +590,23 @@ def main():
         parser.error("--jobs must be positive")
     if args.report.exists():
         parser.error("use a fresh report path")
+    if args.prepare_references or args.references:
+        if not args.stages or args.filter or args.strict or args.compare_cases:
+            parser.error("split execution requires the full staged survey")
     if args.stages:
         args.stages = args.stages.resolve()
+    if args.prepare_references:
+        with TemporaryDirectory() as d:
+            entries = list(cases(Path(d).resolve()))
+            inputs = reference_inputs(entries, args.stages)
+            rows = survey_cases(entries, args.stages, args.jobs, prepare=True)
+            if len(rows) != len(entries) or not rows:
+                parser.error("missing or repeated reference cases")
+            with args.report.open("x", encoding="utf-8") as output:
+                json.dump({"inputs": inputs, "references": rows}, output)
+            print(f"Prepared references for {sum(bool(row) for row in rows.values())} cases")
+            return 0
+    if args.stages:
         evidence = json.loads((args.stages / "report.json").read_text())
         if sha256(compiler("stage1", args.stages).read_bytes()).hexdigest() != evidence["stage1"]:
             parser.error("Stage 1 executable failed verification")
@@ -560,7 +617,11 @@ def main():
                     parser.error(f"{profile} Stage 3 executable failed verification")
     with TemporaryDirectory() as d:
         entries = ((name, entry) for name, entry in cases(Path(d).resolve()) if args.filter in name)
-        rows = survey_cases(entries, args.stages, args.jobs)
+        references = None
+        if args.references:
+            entries = list(entries)
+            references = read_references(args.references, evidence["references"], entries, args.stages)
+        rows = survey_cases(entries, args.stages, args.jobs, references=references)
     for name in (*INTEGER_REJECTIONS, "numeric/overflow-u64", CONVERTED_CASE):
         if args.filter in name and name not in rows:
             parser.error(f"missing integer probe: {name}")

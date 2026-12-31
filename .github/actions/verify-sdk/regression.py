@@ -1,12 +1,13 @@
 """Run the packaged SDK regression suite from the repository root."""
+import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 import os
 from pathlib import Path
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from time import monotonic
+from typing import Union
 
 
 @dataclass(frozen=True)
@@ -14,11 +15,43 @@ class Check:
     name: str
     command: tuple
     cwd: str = "."
-    requires: str = ""
+    requires: Union[str, tuple[str, ...]] = ""
     compile_slots: int = 0
+
+    def dependencies(self):
+        if isinstance(self.requires, tuple):
+            return self.requires
+        return (self.requires,) if self.requires else ()
+
+
+def parser_checks(fixture):
+    for profile in ("release", "debug"):
+        name = f"parser-{fixture}-{profile}"
+        command = ("mise", "run", "check-parser-project", "--", "--fixture", fixture, "--profile", profile)
+        if (fixture, profile) == ("workspace", "release"):
+            for part in ("unit", "compiler-spec", "project-spec"):
+                yield Check(f"{name}-{part}", (*command, "--part", part), compile_slots=1)
+        else:
+            yield Check(name, command, compile_slots=1)
+
+
+def source_checks():
+    # Only these checks can run with the reference compiler and backend
+    # before the current compiler or its package exists.
+    yield from parser_checks("legacy")
+    yield Check("test-compat", ("python3", "-B", "-m", "scripts.compatibility.test-compat"), "compiler")
+    for suite in ("analysis", "integer", "layout", "public-condition", "retired-requires",
+                  "navigation", "reference", "entry-navigation"):
+        name = suite + "-structure"
+        yield Check(name, ("python3", "-B", Path("compiler/scripts/bootstrap") / f"test-{name}.py"))
 
 
 def checks(sdk, work):
+    yield from candidate_checks(sdk, work)
+    yield from source_checks()
+
+
+def candidate_checks(sdk, work):
     # Start long checks and the only producer early. The SDK was extracted
     # and verified by package-mise. Each consumer uses its own test project.
     comparison = work / "comparison"
@@ -29,15 +62,19 @@ def checks(sdk, work):
                 compile_slots=1)
     yield Check("survey-compat", ("mise", "run", "survey-compat", "--", work / "compat.json",
                                   "--jobs", "2"), compile_slots=2)
-    for fixture in ("legacy", "workspace"):
-        for profile in ("release", "debug"):
-            yield Check(f"parser-{fixture}-{profile}",
-                        ("mise", "run", "check-parser-project", "--", "--fixture", fixture,
-                         "--profile", profile), compile_slots=1)
-    yield Check("check-self-hosting", ("mise", "run", "check-self-hosting"), compile_slots=1)
+    builders = ("compiler", "editor", "daemon")
+    for part in ("prepare", *builders, "verify"):
+        requires = "generation-prepare" if part in builders else ""
+        if part == "verify":
+            requires = tuple("generation-" + name for name in builders)
+        command = (*python, scripts / "test-generation.py", sdk, "--part", part, "--work", work / "generation")
+        yield Check("generation-" + part, command, requires=requires, compile_slots=1)
+    yield from parser_checks("workspace")
+    for part in ("driver", "tokens", "cases"):
+        yield Check(f"check-self-hosting-{part}",
+                    ("mise", "run", "check-self-hosting", "--", f"--{part}-only"), compile_slots=1)
     for name in ("check-examples", "check-architecture"):
         yield Check(name, ("mise", "run", name))
-    yield Check("test-compat", (*python, "-m", "scripts.compatibility.test-compat"), "compiler")
 
     def test(name, *args, tools=False, compile_slots=0):
         prefix = mise if tools else ()
@@ -45,30 +82,21 @@ def checks(sdk, work):
         return Check(name, command, requires="build-comparison" if comparison in args else "",
                      compile_slots=compile_slots)
 
-    yield test("analysis-structure")
-    yield test("generation", sdk, compile_slots=1)
     yield test("text-storage", sdk, "--from-package", tools=True)
     yield test("strings", comparison)
     yield test("decimal", comparison, "--track", "--from-package", tools=True)
-    yield test("integer-structure")
     yield test("integer-literals", sdk, comparison)
     yield test("struct-init", sdk, comparison)
     yield test("json-list-integers", sdk)
-    yield test("layout-structure")
     yield test("layout-abi", sdk, tools=True)
     yield test("map", sdk, comparison, "--from-package", tools=True)
     yield test("layout-cli", sdk, tools=True)
     yield Check("auth-crypto", ("bash", scripts / "test-auth-crypto.sh", sdk))
     yield test("list-storage", sdk, tools=True)
     yield test("array-results", sdk)
-    yield test("public-condition-structure")
-    yield test("retired-requires-structure")
     yield test("availability-diagnostics", sdk)
-    yield test("navigation-structure")
     yield test("workspace-navigation", sdk)
-    yield test("reference-structure")
     yield test("overload-navigation", sdk)
-    yield test("entry-navigation-structure")
     yield test("entry-navigation", sdk)
     for name in ("public-guarantees", "public-conditions", "public-condition-probe",
                  "resolved-calls", "public-modules", "native-requirements", "standalone",
@@ -95,6 +123,34 @@ def checks(sdk, work):
     yield test("entry-diagnostics", sdk)
 
 
+GROUPS = ("compiler", "comparison", "generation", "runtime", "web")
+
+
+def group_for(check):
+    # These checks use the original stage binaries or Rust build tree.
+    if check.name in ("survey-compat", "check-architecture", "check-examples"):
+        return "build"
+    if check.name == "build-comparison" or "build-comparison" in check.dependencies():
+        return "comparison"
+    if check.name.startswith(("parser-workspace-", "check-self-hosting-")):
+        return "compiler"
+    if check.name.startswith("generation-") or check.name in (
+            "entry-navigation", "workspace-navigation", "overload-navigation",
+            "availability-diagnostics", "entry-diagnostics", "private-libraries"):
+        return "generation"
+    if check.command[0] == "mise" or check.name in (
+            "array-results", "json-list-integers", "auth-crypto", "reactive", "expression-scope",
+            "native-plan-probe", "native-plan", "public-condition-probe"):
+        return "runtime"
+    return "web"
+
+
+def group_checks(sdk, work, group):
+    # Partition the same plan used locally, including future checks. A
+    # missing producer must fail rather than silently skipping its consumers.
+    return [check for check in candidate_checks(sdk, work) if group_for(check) == group]
+
+
 def run(check, log):
     start = monotonic()
     # Keep socket paths short on macOS. Never change the process-wide cwd or env.
@@ -108,7 +164,7 @@ def run(check, log):
     return status, monotonic() - start
 
 
-def verify(plan, work, workers=5):
+def verify(plan, work, workers=10):
     pending = list(plan)
     if not pending or len({c.name for c in pending}) != len(pending):
         raise ValueError("empty or duplicate regression check")
@@ -118,14 +174,14 @@ def verify(plan, work, workers=5):
             # Leave room for shorter checks during the expensive compiler
             # builds. Count both survey workers against the same limits.
             free = workers - sum(max(1, c.compile_slots) for c, _ in running.values())
-            builds = 3 - sum(c.compile_slots for c, _ in running.values())
+            builds = 5 - sum(c.compile_slots for c, _ in running.values())
             for check in pending.copy():
                 if not free:
                     break
                 slots = max(1, check.compile_slots)
                 if slots > free or check.compile_slots > builds:
                     continue
-                if check.requires and check.requires not in passed:
+                if not passed.issuperset(check.dependencies()):
                     continue
                 pending.remove(check)
                 free -= slots
@@ -150,13 +206,29 @@ def verify(plan, work, workers=5):
                 else:
                     passed.add(check.name)
     for check in pending:
-        print(f"::error::{check.name} blocked by {check.requires}")
+        missing = ", ".join(dep for dep in check.dependencies() if dep not in passed)
+        print(f"::error::{check.name} blocked by {missing}")
     if failed or pending:
         raise SystemExit(f"Failed: {failed}, blocked: {[c.name for c in pending]}")
     print(f"All {len(passed)} SDK regression checks passed")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    phase = parser.add_mutually_exclusive_group()
+    phase.add_argument("--source-only", action="store_true")
+    phase.add_argument("--candidate-only", action="store_true")
+    phase.add_argument("--group", choices=("build", *GROUPS))
+    parser.add_argument("sdk", nargs="?", type=Path)
+    args = parser.parse_args()
+    if args.source_only != (args.sdk is None):
+        parser.error("provide an SDK unless running --source-only")
     with TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder:
         work = Path(folder)
-        verify(checks(Path(sys.argv[1]), work), work)
+        if args.source_only:
+            verify(source_checks(), work, workers=2)
+        elif args.group:
+            verify(group_checks(args.sdk, work, args.group), work, workers=4 if args.group == "build" else 2)
+        else:
+            plan = candidate_checks if args.candidate_only else checks
+            verify(plan(args.sdk, work), work)

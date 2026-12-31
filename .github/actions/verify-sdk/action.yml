@@ -1,9 +1,5 @@
 name: Verify Naxus SDK
 description: Build and test the source preview and the exact macOS archive for mise
-inputs:
-  preview-base:
-    description: Base commit for a preview push or pull request. Empty runs all checks.
-    default: ''
 runs:
   using: composite
   steps:
@@ -11,62 +7,72 @@ runs:
       with:
         node-version: '24'
         package-manager-cache: false
-    - name: Install locked extension dependencies
-      shell: bash
-      working-directory: naxus/tools/lsp/editors/vscode
-      run: npm ci --ignore-scripts --no-audit --no-fund
-    - name: Install prerequisites
+    - name: Install prerequisites and locked extension dependencies
       working-directory: naxus
       shell: bash
       run: |
         test "$(uname -m)" = arm64
-        brew install mise openssl@3 zstd
-        mise trust
-        mise install
-        mise run doctor
-    - name: Build the Rust reference compiler and select its standalone tests
-      id: rust
+        (
+          set -e
+          brew install mise openssl@3 zstd
+          mise trust
+          mise install
+          mise run doctor
+        ) &
+        tools=$!
+        result=0
+        (cd tools/lsp/editors/vscode && npm ci --ignore-scripts --no-audit --no-fund) || result=$?
+        wait "$tools" || result=$?
+        exit "$result"
+    - name: Test toolchain reuse and invalidation
+      working-directory: naxus
+      shell: bash
+      run: python3 -B .github/actions/verify-sdk/test_toolchain.py
+    - name: Identify pinned toolchain inputs
+      id: tools
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      working-directory: naxus
+      shell: bash
+      run: |
+        key="$(mise exec -- python3 -B compiler/scripts/build-llvm.py --cache-key)"
+        [[ "$key" =~ ^key=[0-9a-f]{64}$ ]]
+        echo "$key" >> "$GITHUB_OUTPUT"
+        echo "directory=$RUNNER_TEMP/naxus-${key#key=}" >> "$GITHUB_OUTPUT"
+    - name: Reuse the LLVM backend and pinned Naxus predecessors
+      if: steps.tools.outputs.key != ''
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ${{ steps.tools.outputs.directory }}
+        key: naxus-macos-arm64-${{ steps.tools.outputs.key }}
+    - name: Build the Rust reference compiler and LLVM backend
       working-directory: naxus
       shell: bash
       env:
-        BASE: ${{ inputs.preview-base }}
+        NAXUS_CI_TOOLCHAIN: ${{ steps.tools.outputs.directory }}
       run: |
-        mise exec -- cargo build --manifest-path compiler/Cargo.toml --locked
-        # Only skip for known self-hosted paths. Check both sides of renames.
-        if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != "$GITHUB_SHA" ]] &&
-           git rev-parse --verify --quiet "$BASE^{commit}" > /dev/null &&
-           git merge-base --is-ancestor "$BASE" HEAD &&
-           git diff --quiet --no-renames "$BASE" HEAD -- . \
-             ':(exclude)compiler/src/' ':(exclude)compiler/spec/' \
-             ':(exclude)compiler/scripts/bootstrap/' ':(exclude)compiler/scripts/compatibility/' \
-             ':(exclude)tooling/src/' ':(exclude)cli/src/' \
-             ':(exclude)tools/pm/src/' ':(exclude)tools/dev/src/' ':(exclude)tools/debug/src/'
-        then
-          echo 'skip=true' >> "$GITHUB_OUTPUT"
-        fi
+        mise exec -- python3 -B compiler/scripts/build-llvm.py &
+        backend=$!
+        result=0
+        mise exec -- cargo build --manifest-path compiler/Cargo.toml --locked || result=$?
+        wait "$backend" || result=$?
+        exit "$result"
     - name: Standalone Rust compiler, diagnostics and cache tests
-      if: steps.rust.outputs.skip != 'true'
+      if: github.event_name != 'push' || github.ref != 'refs/heads/main'
       working-directory: naxus
       shell: bash
-      run: |
-        mise exec -- cargo test --manifest-path compiler/Cargo.toml --workspace --locked
-        mise run check-frontend
-        mise run check-build-id
-    - name: Install the packaged SDK with isolated mise and test project commands
+      run: bash .github/actions/verify-sdk/standalone-rust.sh
+    - name: Verify the packaged SDK, isolated installation and regressions
       working-directory: naxus
       shell: bash
+      env:
+        NAXUS_CI_TOOLCHAIN: ${{ steps.tools.outputs.directory }}
       run: |
+        export NAXUS_EARLY_SURVEY=1
+        if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+          export NAXUS_DISTRIBUTE_SDK=1
+        fi
         rustup component add rust-docs --toolchain 1.88.0
-        mise run check-release
-    - name: Compare both generations and check the packaged workspace SDK
-      working-directory: naxus
-      shell: bash
-      run: |
-        sdk="$(cat compiler/out/self-hosted/stages)/candidate"
-        "$sdk/bin/naxus" doctor
-        "$sdk/bin/naxus" check
-        python3 -B .github/actions/verify-sdk/test_regression.py
-        python3 -B .github/actions/verify-sdk/regression.py "$sdk"
+        mise run --jobs 3 --output interleave check-release ::: check-sdk-regressions
     - name: Source preview
       working-directory: naxus
       shell: bash

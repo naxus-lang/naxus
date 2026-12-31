@@ -12,18 +12,55 @@ import regression
 
 
 class Scheduling(unittest.TestCase):
+    def test_source_checks_need_no_candidate(self):
+        sdk = Path("/candidate")
+        early = list(regression.source_checks())
+        later = list(regression.candidate_checks(sdk, self.work))
+        expected = {"parser-legacy-debug", "parser-legacy-release", "test-compat"}
+        expected.update(suite + "-structure" for suite in (
+            "analysis", "integer", "layout", "public-condition", "retired-requires",
+            "navigation", "reference", "entry-navigation"))
+        self.assertCountEqual([c.name for c in early], expected)
+        for check in early:
+            self.assertFalse(check.requires)
+            self.assertNotIn(sdk, check.command)
+        self.assertFalse(expected.intersection(c.name for c in later))
+        self.assertCountEqual(early + later, regression.checks(sdk, self.work))
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name)
 
+    def test_distributed_checks_are_complete_and_self_contained(self):
+        sdk = Path("/candidate")
+        assigned = []
+        for group in ("build", *regression.GROUPS):
+            plan = regression.group_checks(sdk, self.work, group)
+            self.assertTrue(plan)
+            names = {c.name for c in plan}
+            for check in plan:
+                self.assertTrue(names.issuperset(check.dependencies()))
+                self.assertLessEqual(check.compile_slots, 2)
+                if group in ("web", "generation"):
+                    self.assertNotEqual(check.command[0], "mise")
+            assigned.extend(plan)
+        self.assertCountEqual(assigned, regression.candidate_checks(sdk, self.work))
+        # The producer must run all checks needing the original stage paths.
+        build = regression.group_checks(sdk, self.work, "build")
+        self.assertCountEqual([c.name for c in build], ["survey-compat", "check-examples", "check-architecture"])
+        workflow = Path(__file__).resolve().parents[2] / "workflows/preview.yml"
+        self.assertIn("group: [" + ", ".join(regression.GROUPS) + "]", workflow.read_text())
+
     def test_real_plan(self):
         # Require real overlap without relying on a timing threshold.
         plan = list(regression.checks(Path("/candidate"), self.work))
         comparison = self.work / "comparison"
-        # The survey occupies two slots. The other two compilation-heavy
-        # checks must wait, but both smaller checks can start immediately.
-        first = {"build-comparison", "survey-compat", "check-examples", "check-architecture"}
+        # The survey occupies two slots. Four compiler jobs use five
+        # slots, leaving another five for shorter jobs.
+        first = {"build-comparison", "survey-compat", "generation-prepare",
+                 "parser-workspace-release-unit", "check-examples", "check-architecture",
+                 "text-storage", "json-list-integers", "layout-abi"}
         barrier = Barrier(len(first), timeout=10)
         seen = []
 
@@ -37,6 +74,12 @@ class Scheduling(unittest.TestCase):
             elif comparison in check.command:
                 self.assertTrue(comparison.is_dir())
                 self.assertEqual(check.requires, "build-comparison")
+            elif check.name.startswith("generation-"):
+                self.assertEqual(check.command[-3], check.name.removeprefix("generation-"))
+                self.assertEqual(check.command[-1], self.work / "generation")
+                for dep in check.dependencies():
+                    self.assertTrue((self.work / dep).exists())
+                (self.work / check.name).touch()
             else:
                 self.assertFalse(check.requires)
             return 0, 0
@@ -45,9 +88,31 @@ class Scheduling(unittest.TestCase):
             regression.verify(plan, self.work)
         self.assertCountEqual(seen, [c.name for c in plan])
         self.assertEqual(set(seen[:len(first)]), first)
-        parsers = [c.command[-4:] for c in plan if "check-parser-project" in c.command]
-        self.assertCountEqual(parsers, [("--fixture", f, "--profile", p)
-                                        for f in ("legacy", "workspace") for p in ("debug", "release")])
+        parsers = [c.command[4:] for c in plan if "check-parser-project" in c.command]
+        expected = [("--fixture", f, "--profile", p) for f in ("legacy", "workspace")
+                    for p in ("debug", "release") if (f, p) != ("workspace", "release")]
+        expected.extend(("--fixture", "workspace", "--profile", "release", "--part", part)
+                        for part in ("unit", "compiler-spec", "project-spec"))
+        self.assertCountEqual(parsers, expected)
+        self.assertCountEqual([c.command[-1] for c in plan if "check-self-hosting" in c.command],
+                              ["--driver-only", "--tokens-only", "--cases-only"])
+
+    def test_generation_needs_each_builder(self):
+        plan = [c for c in regression.candidate_checks(Path("/sdk"), self.work)
+                if c.name.startswith("generation-")]
+        self.assertCountEqual([c.name for c in plan], ["generation-" + p for p in
+                              ("prepare", "compiler", "editor", "daemon", "verify")])
+        seen = []
+
+        def run(check, log):
+            log.touch()
+            seen.append(check.name)
+            return int(check.name == "generation-editor"), 0
+
+        with patch.object(regression, "run", run), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(SystemExit, "blocked: .*generation-verify"):
+                regression.verify(plan, self.work)
+        self.assertCountEqual(seen, [c.name for c in plan if c.name != "generation-verify"])
 
     def test_waiting_consumer_does_not_occupy_a_slot(self):
         ready = Barrier(2, timeout=10)

@@ -33,25 +33,28 @@ def reference_env(work, release):
     return dict(os.environ, CC=str(wrapper))
 
 
-def exercise(compiler, compiler_project, project, profile, reference=None):
+def exercise(compiler, compiler_project, project, profile, reference=None, part=None):
     for mode in ([profile] if profile else ("debug", "release")):
         flags = ["--release"] if mode == "release" else []
         env = reference_env(reference, bool(flags)) if reference else None
-        subprocess.run([compiler, "test", *flags], cwd=compiler_project, check=True, env=env)
-        subprocess.run([compiler, "spec", *flags], cwd=compiler_project, check=True, env=env)
-        subprocess.run([compiler, "spec", *flags], cwd=project, check=True)
+        if part in (None, "unit"):
+            subprocess.run([compiler, "test", *flags], cwd=compiler_project, check=True, env=env)
+        if part in (None, "compiler-spec"):
+            subprocess.run([compiler, "spec", *flags], cwd=compiler_project, check=True, env=env)
+        if part in (None, "project-spec"):
+            subprocess.run([compiler, "spec", *flags], cwd=project, check=True)
 
 
-def legacy(tmp, profile):
+def legacy(tmp, profile, part=None):
     old = rust_fixture(tmp / "legacy")
     (old / "lib").mkdir()
     shutil.copy2(root / "target/backend/libnaxus_llvm.dylib", old / "lib")
     reference = tmp.resolve() / "reference"
     snapshot(ALPHA, reference, "compiler/runtime")
-    exercise(old / "bin/naxus", old, old / "examples/compiler-mini/self", profile, reference)
+    exercise(old / "bin/naxus", old, old / "examples/compiler-mini/self", profile, reference, part)
 
 
-def workspace(tmp, profile):
+def workspace(tmp, profile, part=None):
     project = parser_fixture(tmp)
     compiler_project = tmp / "compiler"
     shutil.copytree(root / "src", compiler_project / "src")
@@ -59,7 +62,7 @@ def workspace(tmp, profile):
         manifest.write('compiler="compiler"\n')
     shutil.copyfile(root / "naxus.toml", compiler_project / "naxus.toml")
     shutil.copytree(root / "spec", compiler_project / "spec")
-    exercise(workspace_sdk() / "bin/naxus", compiler_project, project, profile)
+    exercise(workspace_sdk() / "bin/naxus", compiler_project, project, profile, part=part)
 
 
 if __name__ == "__main__":
@@ -67,8 +70,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fixture", choices=fixtures)
     parser.add_argument("--profile", choices=("debug", "release"))
+    parser.add_argument("--part", choices=("unit", "compiler-spec", "project-spec"))
     args = parser.parse_args()
     for name, run in fixtures.items():
         if args.fixture is None or args.fixture == name:
             with tempfile.TemporaryDirectory() as folder:
-                run(Path(folder), args.profile)
+                run(Path(folder), args.profile, args.part)

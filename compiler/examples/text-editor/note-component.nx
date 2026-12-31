@@ -130,7 +130,9 @@ class NoteComponent {
   }
 
   onInit(): void {
-    this.load("documents/kyoto.txt");
+    let sample = "documents/kyoto.txt";
+    let initial = nx_desktop_inspect(sample, CInt(0));
+    if (initial != null) { this.load(sample); }
     this.directory.watch("documents").subscribe(this, count => this.listed(count));
   }
 

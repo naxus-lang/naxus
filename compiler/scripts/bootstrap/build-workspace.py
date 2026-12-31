@@ -51,11 +51,9 @@ def build_desktop(work, sdk, runtime):
         if not imports or missing:
             raise RuntimeError(f"Desktop module bindings do not match Native exports: {sorted(missing)}")
         objects = [module, binding]
-        for unit in ("desktop", "desktop_requests", "desktop_panels", "directory", "desktop_directory", "platform_macos", "graphics_macos",
-                     "document/bridge", "document/window", "document/directory",
-                     "document/folder", "document/rows", "document/dock"):
-            obj = work / (unit.replace("/", "_") + ".o")
-            source = unit if "/" in unit else "naxus_" + unit
+        for unit in ("desktop", "desktop_requests", "desktop_panels", "directory", "desktop_directory", "platform_macos", "graphics_macos"):
+            obj = work / f"{unit}.o"
+            source = "naxus_" + unit
             subprocess.run(["/usr/bin/clang", "-fobjc-arc", "-fmodules",
                             f"-fmodules-cache-path={work / 'modules'}", f"-O{opt}",
                             "-c", runtime / f"{source}.m", "-o", obj], check=True)

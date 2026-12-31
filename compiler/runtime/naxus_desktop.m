@@ -157,7 +157,7 @@ static NSRect accessibleRect(NSView *view, NXPart *part) {
 @end
 
 #import "naxus_desktop_input.h"
-#import "document/editor.inc"
+#import "naxus_desktop_multiline.h"
 
 @interface NXInput : NSTextField <NSDraggingDestination, NXEditing>
 @property(weak) NXPart *part;

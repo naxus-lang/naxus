@@ -133,7 +133,7 @@ static void exercise(NXScreen *screen) {
   NSString *before = area.stringValue;
   NSRange implicit = NSMakeRange(NSNotFound, 0);
   if (getenv("NX_END") && strcmp(getenv("NX_END"), "untitled") == 0) {
-    CHECK(!original && !before.length);
+    CHECK(!original && !before.length && [field(screen, 2, 0).text isEqual:@"変更なし"]);
     [area insertText:@"新規" replacementRange:implicit];
     [screen flush];
     picked = nil;

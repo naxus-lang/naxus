@@ -138,9 +138,28 @@ static void cancelAfterWrite(NXScreen *s, NXRequest *r) {
   [s flush];
 }
 
+// Standard fields use the field editor while the painted input is its
+// own AppKit text client. Keep the same controls and steps in both cases.
+static NSResponder<NSTextInputClient> *focusInput(NXScreen *s, NSControl *field) {
+  REQUIRE(field && [s.window makeFirstResponder:field]);
+  NSResponder *client = s.window.firstResponder;
+  NSString *stage = NSProcessInfo.processInfo.environment[@"NX_UI_PAINT_STAGE"];
+  if ([stage isEqual:@"4"]) {
+    REQUIRE(s.canvas.stage == 4);
+    REQUIRE([field isKindOfClass:NXLineInput.class] && client == field);
+  } else {
+    REQUIRE([stage isEqual:@"0"] && !s.canvas);
+    REQUIRE([field isKindOfClass:NXInput.class] && client == field.currentEditor);
+    REQUIRE([client isKindOfClass:NXFieldEditor.class]);
+  }
+  REQUIRE([client conformsToProtocol:@protocol(NSTextInputClient)]);
+  return (id)client;
+}
+
 static void exercise(NXScreen *s) {
   static NSArray<NXPart *> *before;
-  static NXLineInput *selected;
+  static NSControl *selected;
+  static NSResponder<NSTextInputClient> *selection;
   static NXPart *stale, *removed;
   static NSNumber *generation;
   static NXWatch *queued;
@@ -152,26 +171,25 @@ static void exercise(NXScreen *s) {
       NSArray<NXPart *> *inputs = controls(s, side, 4);
       if ([op isEqual:@"edit"] || [op isEqual:@"pick"]) {
         NSUInteger target = [op isEqual:@"edit"] ? 0 : [step[@"row"] unsignedIntegerValue] + 1;
-        NXLineInput *field = (id)inputs[target].control;
-        REQUIRE([field isKindOfClass:NXLineInput.class]);
-        REQUIRE([s.window makeFirstResponder:field]);
+        NSResponder<NSTextInputClient> *field = focusInput(s, inputs[target].control);
         [field selectAll:nil];
         [field insertText:step[@"value"] replacementRange:NSMakeRange(NSNotFound, 0)];
         [s flush];
       } else if ([op isEqual:@"select"]) {
         before = inputs;
+        selected = nil;
         NSArray *range = step[@"selection"];
         for (NXPart *part in inputs) {
           if (part != inputs.firstObject && [part.control.stringValue isEqual:range[0]])
-            selected = (id)part.control;
+            selected = part.control;
         }
-        REQUIRE(selected && [s.window makeFirstResponder:selected]);
+        selection = focusInput(s, selected);
         NSUInteger start = [range[1] unsignedIntegerValue];
-        [selected moveToBeginningOfLine:nil];
+        [selection moveToBeginningOfLine:nil];
         for (NSUInteger i = 0; i < start; ++i)
-          [selected moveRight:nil];
+          [selection moveRight:nil];
         for (NSUInteger i = start; i < [range[2] unsignedIntegerValue]; ++i)
-          [selected moveRightAndModifySelection:nil];
+          [selection moveRightAndModifySelection:nil];
       } else if (step[@"hold"]) {
         NSUInteger prior = s.issued;
         click(s, side, step[@"title"]);
@@ -263,10 +281,11 @@ static void exercise(NXScreen *s) {
       }
       if (step[@"selection"]) {
         NSArray *range = step[@"selection"];
-        REQUIRE(selected && s.window.firstResponder == selected);
+        REQUIRE(selected && selection && s.window.firstResponder == selection);
+        REQUIRE(selected == (id)selection || selected.currentEditor == (id)selection);
         REQUIRE([selected.stringValue isEqual:range[0]]);
-        REQUIRE(selected.selectedRange.location == [range[1] unsignedIntegerValue]);
-        REQUIRE(NSMaxRange(selected.selectedRange) == [range[2] unsignedIntegerValue]);
+        REQUIRE(selection.selectedRange.location == [range[1] unsignedIntegerValue]);
+        REQUIRE(NSMaxRange(selection.selectedRange) == [range[2] unsignedIntegerValue]);
       }
       sample(s, indexOfStep++);
     }

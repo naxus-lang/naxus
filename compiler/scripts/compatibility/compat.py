@@ -381,7 +381,6 @@ WORKSPACE = {
     "examples/web-screens/src/main.nx": WEB_SERVER_REJECTION,
     "examples/web-pg/main.nx": "@Available",
     "examples/store-desktop/main.nx": "search-component.nx\n14\n8\n(",
-    "examples/text-editor/main.nx": "extern 専用ファイル名",
     # Rust expects a class body at the first implements clause.
     "fixtures/class-parameters": "$DIR/editor.nx\n2\n14\n{",
     # The legacy parser requires ')' at the first constructor type argument.
@@ -417,7 +416,7 @@ WORKSPACE = {
         "accepted": False,
         "diagnostics": [str(ROOT / "packages/@naxus/orm/pg-data.nx"), "19", "43", ";"],
     },
-    "fixtures/shared-editor": {
+    "examples/text-editor/main.nx": {
         "accepted": False,
         "diagnostics": ["$DIR/note-component.nx", "15", "22", ";"],
     },

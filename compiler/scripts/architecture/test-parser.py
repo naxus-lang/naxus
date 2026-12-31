@@ -1,4 +1,5 @@
 """Run both profiles without creating executables or caches in example sources."""
+import argparse
 from pathlib import Path
 import os
 import shlex
@@ -32,28 +33,42 @@ def reference_env(work, release):
     return dict(os.environ, CC=str(wrapper))
 
 
-def exercise(compiler, compiler_project, project, reference=None):
-    for flags in ([], ["--release"]):
+def exercise(compiler, compiler_project, project, profile, reference=None):
+    for mode in ([profile] if profile else ("debug", "release")):
+        flags = ["--release"] if mode == "release" else []
         env = reference_env(reference, bool(flags)) if reference else None
         subprocess.run([compiler, "test", *flags], cwd=compiler_project, check=True, env=env)
         subprocess.run([compiler, "spec", *flags], cwd=compiler_project, check=True, env=env)
         subprocess.run([compiler, "spec", *flags], cwd=project, check=True)
 
 
-with tempfile.TemporaryDirectory() as tmp:
-    old = rust_fixture(Path(tmp) / "legacy")
+def legacy(tmp, profile):
+    old = rust_fixture(tmp / "legacy")
     (old / "lib").mkdir()
     shutil.copy2(root / "target/backend/libnaxus_llvm.dylib", old / "lib")
-    reference = Path(tmp).resolve() / "reference"
+    reference = tmp.resolve() / "reference"
     snapshot(ALPHA, reference, "compiler/runtime")
-    exercise(old / "bin/naxus", old, old / "examples/compiler-mini/self", reference)
+    exercise(old / "bin/naxus", old, old / "examples/compiler-mini/self", profile, reference)
 
-with tempfile.TemporaryDirectory() as tmp:
-    project = parser_fixture(Path(tmp))
-    compiler_project = Path(tmp) / "compiler"
+
+def workspace(tmp, profile):
+    project = parser_fixture(tmp)
+    compiler_project = tmp / "compiler"
     shutil.copytree(root / "src", compiler_project / "src")
-    with (Path(tmp) / "naxus.workspace.toml").open("a") as workspace:
-        workspace.write('compiler="compiler"\n')
+    with (tmp / "naxus.workspace.toml").open("a") as manifest:
+        manifest.write('compiler="compiler"\n')
     shutil.copyfile(root / "naxus.toml", compiler_project / "naxus.toml")
     shutil.copytree(root / "spec", compiler_project / "spec")
-    exercise(workspace_sdk() / "bin/naxus", compiler_project, project)
+    exercise(workspace_sdk() / "bin/naxus", compiler_project, project, profile)
+
+
+if __name__ == "__main__":
+    fixtures = {"legacy": legacy, "workspace": workspace}
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fixture", choices=fixtures)
+    parser.add_argument("--profile", choices=("debug", "release"))
+    args = parser.parse_args()
+    for name, run in fixtures.items():
+        if args.fixture is None or args.fixture == name:
+            with tempfile.TemporaryDirectory() as folder:
+                run(Path(folder), args.profile)

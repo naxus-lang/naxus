@@ -347,6 +347,14 @@ Run the relevant tests for your changes before opening a pull request.
 
 Pushes to `main` and manual runs use the full macOS
 [SDK verification pipeline](.github/actions/verify-sdk/action.yml).
+After the packaged SDK passes `doctor` and `check`, the
+[regression runner](.github/actions/verify-sdk/regression.py) runs up to five
+checks on one Mac. The parser suite splits by fixture and profile. The two
+compatibility workers keep all compiler generations for one case together.
+They count toward the five slots and the limit of three for long compiler jobs.
+Only consumers of the comparison
+SDK wait for its build. Each check has its own temporary directory and log.
+Failures and blocked checks fail the run even when other checks succeed.
 For a push limited to the listed self-hosted paths, it skips only the standalone
 Rust workspace tests, `check-frontend` and `check-build-id`. Both compiler generations,
 the SDK and LSP are still checked. Other changes, missing history, manual runs

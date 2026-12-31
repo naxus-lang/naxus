@@ -6,6 +6,29 @@ import { TokenKind } from '../../syntax/lexer/token-kind.nx';
 // Read a declaration in its defining file. An absent child is never a
 // wildcard and a name in an unrelated file is never a fallback.
 class ConstantSyntax {
+  // A nominal argument is metadata only. Resolve its own declaration,
+  // and admit flat, non-generic records with required scalar fields.
+  plain(g: SourceGraph, f: int, kind: string): boolean {
+    let target = g.importedFile(f, kind);
+    if (target < 0) { return false; }
+    if (g.named(kind) != target) { return false; }
+    let root = g.declarationRoot(target);
+    let decl = g.nodeAt(target, root);
+    if (decl.kind != NodeKind.Struct) { return false; }
+    if (decl.right >= 0) { return false; }
+    if (decl.left < 0) { return false; }
+    for (let p = decl.left; p >= 0; p = g.nodeAt(target, p).left) {
+      let field = g.nodeAt(target, g.nodeAt(target, p).right);
+      if (field.kind != NodeKind.Property) { return false; }
+      if (field.left < 0) { return false; }
+      if (field.right >= 0) { return false; }
+      let ty = g.wordAt(target, field.left);
+      if (this.simple(g, target, field.left, ty) == false) { return false; }
+      if ("|int|string|double|boolean|decimal|i64|".contains("|" + ty + "|") == false) { return false; }
+    }
+    return true;
+  }
+
   single(g: SourceGraph, f: int, seq: int): int {
     if (seq < 0) { return -1; }
     if (g.nodeAt(f, seq).left >= 0) { return -1; }

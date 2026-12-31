@@ -3,9 +3,10 @@ import { SchemaKey } from '@naxus/schema/schema-key';
 import { SchemaChecks } from '@naxus/schema/schema-checks';
 import { RowTypes } from '@naxus/schema/row-types';
 import { PgShape } from './pg-shape.nx';
+import { PgDescriptors } from './pg-descriptors.nx';
 
 class PgQueries {
-  constructor(private checks: SchemaChecks, private rows: RowTypes, private shape: PgShape) {}
+  constructor(private checks: SchemaChecks, private rows: RowTypes, private shape: PgShape, private descriptors: PgDescriptors) {}
 
   // Optional fields change the shape of the statement. Only the payload is
   // bound. Serial columns have no write path, even for ON CONFLICT.
@@ -118,30 +119,6 @@ class PgQueries {
     return code;
   }
 
-  // A widened Column<string, T> alone cannot distinguish two tables with
-  // the same column types. Emit distinct nominal declarations per table.
-  descriptors(directory: string, table: string): void {
-    let stem = this.rows.stem(table);
-    let path = directory + "/" + stem;
-    let column = table + "Column";
-    let record = table + "Table";
-    let header = "import { " + column + " } from './" + stem + "-column.nx';|";
-    this.rows.source(path + "-column.nx",
-      "struct " + column + "<Name, Value> {|  key: string;|  position: int;|}|");
-    this.rows.source(path + "-table.nx", header +
-      "struct " + record + "<Name, Row> {|  sqlIdentifier: Name;|  ...Row: " + column + "<Name, _>;|}|");
-    this.rows.source(path + "-schema.nx", header +
-      "import { " + record + " } from './" + stem + "-table.nx';|" +
-      "import { ColumnDefs } from '@naxus/orm/column-defs';||" +
-      "namespace " + table + "Schema {|" +
-      "  table<Name, Row>(name: Name, columns: ColumnDefs<Row>): " + record + "<Name, Row> {|" +
-      "    return new " + record + "<Name, Row> {|" +
-      "      sqlIdentifier: name,|" +
-      "      ...columns.mapFields((key, _column, index) =>|" +
-      "        new " + column + "<Name, _> { key: key, position: index }|" +
-      "      ),|    };|  }|}|");
-  }
-
   write(directory: string, space: string, table: string, fields: List<SchemaColumn>, keys: List<SchemaKey>, scoped: boolean): void {
     let stem = this.rows.stem(table);
     let target = this.shape.ref(space, table);
@@ -185,7 +162,6 @@ class PgQueries {
     }
     this.rows.source(directory + "/" + stem + "-query.nx", code + "}|");
     if (scoped) {
-      this.descriptors(directory, table);
       let methods = this.shape.operation(table + "Query", table + "Read", "returning: 1",
         "insert(row: " + table + "Insert)", "insert(d, row)");
       for (let i = 0; i < operations.length(); i = i + 1) { methods = methods + operations[i]; }
@@ -207,6 +183,7 @@ class PgQueries {
         if (columns[j].table == tables[i]) { fields.add(columns[j]); }
       }
       this.write(directory, space, tables[i], fields, keys, scoped);
+      if (scoped) { this.descriptors.write(directory, tables[i], fields, tables); }
     }
     return true;
   }

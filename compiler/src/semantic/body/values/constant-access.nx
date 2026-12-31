@@ -85,7 +85,13 @@ object ConstantAccess {
           let target = table.member(members, "descriptor:record", kind);
           if (source < 0) { return -1; }
           if (members[source].position != members[target].position) { return -1; }
-          if (table.width(members, "inferred:" + path) != count - 1) { return -1; }
+          // The input's type arguments need no runtime field storage.
+          let inputLayout = "inferred:" + path;
+          let arity = 0;
+          for (let k = table.first(inputLayout); k >= 0; k = table.next(k)) {
+            if (members[k].owner == inputLayout) { arity = arity + 1; }
+          }
+          if (arity != count - 1) { return -1; }
         } else {
           let input = table.member(members, "inferred:" + path, field.name);
           if (input < 0) { return -1; }
@@ -130,7 +136,9 @@ object ConstantAccess {
         }
       }
     }
-    return "";
+    // The argument is a known mapped field even if no overload accepts
+    // this descriptor. Do not fall back to reading it as a scalar.
+    return members[mapped].typeName + "$string$" + members[source].typeName;
   }
 
   argument(kind: string, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
@@ -143,7 +151,6 @@ object ConstantAccess {
     } else {
       if (nodes[this.index].kind != NodeKind.Field) { return -2; }
       let element = table.member(members, "descriptor:element", kind);
-      if (element < 0) { return -2; }
       path = this.path(nodes[this.index].left, nodes, syntax, scope, table, members, out);
       if (path == "") { return -2; }
       let mapped = table.member(members, "mapped:" + path, "");
@@ -151,6 +158,7 @@ object ConstantAccess {
       let source = table.member(members, "inferred:" + path, key);
       if (source < 0) { return syntax.fail(nodes, this.index, "unknown mapped field " + key); }
       if (mapped < 0) { return syntax.fail(nodes, this.index, "expected mapped descriptor"); }
+      if (element < 0) { return syntax.fail(nodes, this.index, "descriptor type mismatch"); }
       if (members[mapped].position != members[element].position) { return syntax.fail(nodes, this.index, "descriptor type mismatch"); }
       if (members[source].typeName != members[element].typeName) { return syntax.fail(nodes, this.index, "mapped field type mismatch"); }
       path = path + "." + key;

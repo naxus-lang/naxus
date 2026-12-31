@@ -85,7 +85,9 @@ class ConstantFields {
     if (expr < 0) { return ""; }
     let ty = this.syntax.single(g, f, g.nodeAt(f, signature.right).left);
     let kind = g.wordAt(f, ty);
-    if ("|string|int|i32|i64|double|decimal|boolean|".contains("|" + kind + "|") == false) { return ""; }
+    if ("|string|int|i32|i64|double|decimal|boolean|".contains("|" + kind + "|") == false) {
+      if (this.syntax.plain(g, f, kind) == false) { return ""; }
+    }
     if (this.syntax.typeFile(g, f, signature.right, "", kind) != wrapper) { return ""; }
     if (this.syntax.typeFile(g, f, g.nodeAt(f, expr).left, "", kind) != wrapper) { return ""; }
     let ignored = new List<Member> {};

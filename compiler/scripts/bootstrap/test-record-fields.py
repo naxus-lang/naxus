@@ -227,6 +227,43 @@ def check(work, sdk):
         reject(custom, "invalid namespace constant")
     (work / "factory.nx").write_text(factory)
 
+    # The same pair of scalar slots can describe different nominal inputs.
+    # The payload shape does not pick an overload, and no table API is used.
+    for tag in ("Alpha", "Beta"):
+        (work / (tag.lower() + ".nx")).write_text("struct " + tag + " { slot: int; }")
+    (work / "item.nx").write_text("struct Item<N, T> { order: int; key: string; }")
+    tags = "import { Alpha } from './alpha.nx';\nimport { Beta } from './beta.nx';\n"
+    typed = factory.replace("namespace Factory {", """namespace Factory {
+      left(): Input<Alpha> { return new Input<Alpha> { sqlType: "title" }; }
+      right(): Input<Beta> { return new Input<Beta> { sqlType: "title" }; }""")
+    (work / "factory.nx").write_text(tags + typed.replace(", active: true, weight: 1.5", ""))
+    (work / "data.nx").write_text("""import { Factory } from './factory.nx';
+namespace Data {
+  const pair = Factory.build("pair", { first: Factory.left(), last: Factory.right() });
+}""")
+    reader = work / "reader.nx"
+    code = tags + """import { Item } from './item.nx';
+class Reader {
+  label(field: Item<string, Alpha>): string { return "A/" + field.key; }
+  label(field: Item<string, Beta>): string { return "B/" + field.key; }
+}"""
+    reader.write_text(code)
+    separate = program("""
+        let item = Data.pair;
+        console.log(this.reader.label(item.first));
+        console.log(this.reader.label(Data.pair.last));
+    """, "import { Data } from './data.nx';\nimport { Reader } from './reader.nx';",
+        "constructor(private reader: Reader) {}")
+    execute("nominal", separate, "A/first\nB/last\n")
+    reader.write_text(code.replace("label(field: Item<string, Beta>", "other(field: Item<string, Beta>"))
+    reject(separate, "mapped field type mismatch")
+    reader.write_text(code)
+    for invalid in ("struct Beta { slot: List<string>; }", "struct Beta<T> { slot: int; }",
+                    "struct Beta { slot?: int; }", "struct Beta { slot: int = 0; }"):
+        (work / "beta.nx").write_text(invalid)
+        reject(program("let item = Data.pair;", "import { Data } from './data.nx';"),
+               "invalid namespace constant")
+
     for file in ("maker.nx", "picker.nx"):
         shutil.copy(ROOT / "examples/projection" / file, work)
     projection = (ROOT / "examples/projection/main.nx").read_text().replace("../pg/schema/", "./schema/")

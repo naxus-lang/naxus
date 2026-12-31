@@ -181,6 +181,15 @@ def boundary(sdk, work, implementation):
         read_unit(work, archive, mode)
         run(ROOT, *common, "scripts/bootstrap/list-failure.c", archive, "-o", exe)
         run(work, exe)
+        if implementation == "Naxus":
+            # Observe calls to tracked_free without changing the allocator or
+            # interposing on libc. The reference C code permits free(NULL).
+            tracker = work / "tracker.o"
+            run(ROOT, *common, "-Dtracked_free=record_free", "-c", "scripts/track-alloc.c",
+                "-o", tracker)
+            run(ROOT, *common, "-DNX_CHECK_SCALAR_FREE", "scripts/bootstrap/list-failure.c",
+                tracker, *sources, runtime / "naxus_rt.c", "-o", exe)
+            assert run(work, exe).stderr.endswith("live=0\n")
         run(ROOT, *common, "scripts/bootstrap/list-abi.c", archive, "-o", exe)
         assert run(work, exe).stdout == "ok\n"
         # Exercise the linked archive before rebuilding with instrumentation.

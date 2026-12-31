@@ -339,7 +339,9 @@ Rust の外部仕様テストは各パッケージの `tests/**/*.spec.rs` を `
 
 [Developer Preview](.github/workflows/preview.yml) は、作業ブランチへの push でその先端を、プルリクエストで統合予定の内容を検査します。どちらも Linux でパッケージ解決とコンパイラの構造に関する軽量な回帰試験を行います。プレビューのリンク、依存一覧と `Cargo.lock` の一致、ソース内の機密情報も検査します。プレビューの検査はリポジトリのルートで `python3 -B compiler/scripts/check-preview.py` を実行して再現できます。プルリクエストを作る前に、変更箇所に応じた試験を手元でも実行します。
 
-`main` への push と手動実行では、macOS で [SDK 全体の検証](.github/actions/verify-sdk/action.yml)を行います。列挙した自己ホスト側のパスだけを変更した push では、旧版単独の Cargo 試験、`check-frontend`、`check-build-id` だけを省きます。旧版のビルド、両世代の比較、SDK と LSP の検証は続けます。それ以外の変更、比較元が不明な場合、手動実行、リリースでは旧版単独の試験も実行します。
+`main` への push と手動実行では、macOS で [SDK 全体の検証](.github/actions/verify-sdk/action.yml)を行います。配布候補の `doctor` と `check` の通過後、[回帰試験](.github/actions/verify-sdk/regression.py)を同じ Mac で最大5件並行実行し、そのうち長いコンパイルを伴う検査は最大3件とします。パーサーは旧版と現行版を Debug と Release に分けます。世代間比較は1ケース内の照合順を保ったまま2件ずつ進め、両方の上限に数えます。比較用 SDK が必要な試験だけがその生成を待ちます。試験ごとに一時ディレクトリとログを分け、失敗や前提不足による未実行があれば全体を失敗とします。
+
+列挙した自己ホスト側のパスだけを変更した push では、旧版単独の Cargo 試験、`check-frontend`、`check-build-id` だけを省きます。旧版のビルド、両世代の比較、SDK と LSP の検証は続けます。それ以外の変更、比較元が不明な場合、手動実行、リリースでは旧版単独の試験も実行します。
 
 `compile --emit-units` の出力先は入力ごとに分けます。分割数を減らすと、前回の `.naxus-units` の記録と内容が一致する余分な IR だけが削除されます。変更済みのファイルや、記録のない旧版の IR がある場合は、空の出力先を指定してください。
 

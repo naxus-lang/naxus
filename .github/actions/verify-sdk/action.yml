@@ -65,62 +65,8 @@ runs:
         sdk="$(cat compiler/out/self-hosted/stages)/candidate"
         "$sdk/bin/naxus" doctor
         "$sdk/bin/naxus" check
-        mise run check-architecture
-        mise run check-examples
-        mise run check-parser-project
-        mise run check-self-hosting
-        (cd compiler && python3 -B -m scripts.compatibility.test-compat)
-        mise run survey-compat -- "$(mktemp -d)/compat.json"
-        python3 -B compiler/scripts/bootstrap/test-analysis-structure.py
-        python3 -B compiler/scripts/bootstrap/test-generation.py "$sdk"
-        mise exec -- python3 -B compiler/scripts/bootstrap/test-text-storage.py "$sdk" --from-package
-        comparison="$RUNNER_TEMP/comparison"
-        python3 -B compiler/scripts/bootstrap/build-comparison.py "$sdk" "$comparison"
-        python3 -B compiler/scripts/bootstrap/test-strings.py "$comparison"
-        mise exec -- python3 -B compiler/scripts/bootstrap/test-decimal.py "$comparison" --track --from-package
-        python3 -B compiler/scripts/bootstrap/test-integer-structure.py
-        python3 -B compiler/scripts/bootstrap/test-integer-literals.py "$sdk" "$comparison"
-        python3 -B compiler/scripts/bootstrap/test-struct-init.py "$sdk" "$comparison"
-        python3 -B compiler/scripts/bootstrap/test-json-list-integers.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-layout-structure.py
-        mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-abi.py "$sdk"
-        mise exec -- python3 -B compiler/scripts/bootstrap/test-map.py "$sdk" "$comparison" --from-package
-        mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-cli.py "$sdk"
-        bash compiler/scripts/bootstrap/test-auth-crypto.sh "$sdk"
-        mise exec -- python3 -B compiler/scripts/bootstrap/test-list-storage.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-array-results.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-public-condition-structure.py
-        python3 -B compiler/scripts/bootstrap/test-retired-requires-structure.py
-        python3 -B compiler/scripts/bootstrap/test-availability-diagnostics.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-navigation-structure.py
-        python3 -B compiler/scripts/bootstrap/test-workspace-navigation.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-reference-structure.py
-        python3 -B compiler/scripts/bootstrap/test-overload-navigation.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-entry-navigation-structure.py
-        python3 -B compiler/scripts/bootstrap/test-entry-navigation.py "$sdk"
-        for suite in public-guarantees public-conditions public-condition-probe resolved-calls public-modules native-requirements standalone package-definitions http-responses; do
-          python3 -B "compiler/scripts/bootstrap/test-$suite.py" "$sdk"
-        done
-        for suite in resolved-dependencies retired-requires js-structs js-enums; do
-          python3 -B "compiler/scripts/bootstrap/test-$suite.py" "$comparison"
-        done
-        python3 -B compiler/scripts/bootstrap/test-expression-scope.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-reactive.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-static-web.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-public-get.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-native-plan.py "$sdk"
-        mise exec -- python3 -B compiler/scripts/bootstrap/test-module-libraries.py "$sdk" --coff
-        python3 -B compiler/scripts/bootstrap/test-private-libraries.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-tailwind.py "$sdk" --reject-only
-        python3 -B compiler/scripts/bootstrap/test-native-plan-probe.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-js-plan.py "$comparison"
-        python3 -B compiler/scripts/bootstrap/test-web-screens.py "$sdk" --comparison "$comparison"
-        python3 -B compiler/scripts/bootstrap/test-web-assembly.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-web-styles.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-web-rendering.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-api-controllers.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-outbound.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-entry-diagnostics.py "$sdk"
+        python3 -B .github/actions/verify-sdk/test_regression.py
+        python3 -B .github/actions/verify-sdk/regression.py "$sdk"
     - name: Source preview
       working-directory: naxus
       shell: bash

@@ -1,6 +1,7 @@
 """Differential compiler survey. Execute only explicitly reviewed programs."""
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Lock
 
 from scripts.bootstrap.channel_close import DRAIN
 from scripts.bootstrap.instrument import instrument
@@ -392,7 +394,7 @@ WORKSPACE = {
     "fixtures/http-response": "Http.ok は未対応",
     "fixtures/outbound": {
         "accepted": False,
-        "diagnostics": ["$DIR/probe.nx", "45", "31", "struct リテラルには少なくとも 1 フィールドが必要です"],
+        "diagnostics": ["$DIR/probe.nx", "59", "31", "struct リテラルには少なくとも 1 フィールドが必要です"],
     },
     "fixtures/instance-server": "@Available",
     "fixtures/pg-migration": "List の借用",
@@ -418,17 +420,29 @@ WORKSPACE = {
 }
 
 
+JS_BUILD_LOCKS = {profile: Lock() for profile in ("stage1", *PROFILES[1:])}
+
+
+def js_driver(fixtures, profile, stages, sdk):
+    # Fixtures share one private driver per generation. Only serialize its
+    # construction. A failed build must never publish a partial executable.
+    work = fixtures / ("comparison-" + profile)
+    binary = work / "probe/naxus"
+    with JS_BUILD_LOCKS[profile]:
+        if not binary.is_file():
+            driver = runpy.run_path(str(ROOT / "scripts/bootstrap/build-comparison.py"))["driver"]
+            with TemporaryDirectory(dir=fixtures) as tmp:
+                staging = Path(tmp) / "build"
+                driver(compiler(profile, stages), sdk, staging, release=profile != "debug")
+                staging.rename(work)
+    return binary
+
+
 def js_fixture(entry, profile, dest, stages):
     shutil.copytree(entry.parent, dest, ignore=shutil.ignore_patterns("out", ".naxus"))
     sdk = stages / "candidate" if (stages / "candidate").is_dir() else stages / "SDK 日本"
     env = dict(os.environ, NAXUS_SDK=str(sdk))
-    # A separate, unshipped comparison compiler per verified generation.
-    # The copied fixtures in this run share the temporary fixtures directory.
-    work = entry.parent.parent / ("comparison-" + profile)
-    binary = work / "probe/naxus"
-    if not binary.exists():
-        driver = runpy.run_path(str(ROOT / "scripts/bootstrap/build-comparison.py"))["driver"]
-        binary = driver(compiler(profile, stages), sdk, work, release=profile != "debug")
+    binary = js_driver(entry.parent.parent, profile, stages, sdk)
     subprocess.run([binary, "build"], cwd=dest, env=env, check=True, timeout=60)
     module = dest / "out/debug/main.mjs"
     subprocess.run(["node", "--check", module], check=True, timeout=30)
@@ -507,14 +521,31 @@ def regression(name, status):
     return False
 
 
+def survey_cases(entries, stages, jobs):
+    # Each case owns its output. Keep all profiles of one case together:
+    # executing a program depends on what its reference compiler accepted.
+    def check(pair):
+        name, entry = pair
+        with TemporaryDirectory() as out:
+            return name, survey(name, entry, Path(out).resolve(), stages)
+
+    if jobs == 1:
+        return dict(map(check, entries))
+    with ThreadPoolExecutor(max_workers=jobs) as workers:
+        return dict(workers.map(check, entries))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("report", type=Path)
     parser.add_argument("--filter", default="")
+    parser.add_argument("--jobs", type=int, default=1, help="independent cases in parallel")
     parser.add_argument("--stages", type=Path, help="use the verified Stage 3 compilers from check-bootstrap-stages")
     parser.add_argument("--compare-cases", type=Path, help="require the same case results as an earlier report")
     parser.add_argument("--strict", action="store_true", help="fail on all differences")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
     if args.report.exists():
         parser.error("use a fresh report path")
     if args.stages:
@@ -527,13 +558,9 @@ def main():
             for stage in (2, 3):
                 if actual != evidence["products"][f"{profile}-{stage}"]["naxus"]:
                     parser.error(f"{profile} Stage 3 executable failed verification")
-    rows = {}
     with TemporaryDirectory() as d:
-        for name, entry in cases(Path(d).resolve()):
-            if args.filter not in name:
-                continue
-            with TemporaryDirectory() as out:
-                rows[name] = survey(name, entry, Path(out).resolve(), args.stages)
+        entries = ((name, entry) for name, entry in cases(Path(d).resolve()) if args.filter in name)
+        rows = survey_cases(entries, args.stages, args.jobs)
     for name in (*INTEGER_REJECTIONS, "numeric/overflow-u64", CONVERTED_CASE):
         if args.filter in name and name not in rows:
             parser.error(f"missing integer probe: {name}")

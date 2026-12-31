@@ -1,6 +1,7 @@
 """Keep the differential survey from silently counting incomplete tests as matches."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 from subprocess import CompletedProcess
@@ -10,6 +11,58 @@ from scripts.compatibility.compat import compare, diagnostics, measure, regressi
 
 
 class Compatibility(unittest.TestCase):
+    def test_parallel_js_fixtures_publish_one_complete_driver_per_generation(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            start = Barrier(2, timeout=10)
+            builds = []
+
+            def build(binary, sdk, work, release):
+                builds.append(binary)
+                target = work / "probe/naxus"
+                target.parent.mkdir(parents=True)
+                target.write_text("partial")
+                if len(builds) == 1:
+                    raise RuntimeError("failed build")
+                target.write_text(str(binary))
+                return target
+
+            def check(name, entry, out, stages):
+                start.wait()
+                return [compat.js_driver(root, p, stages, root).read_text()
+                        for p in ("stage1", "debug", "release")]
+
+            with patch.object(compat.runpy, "run_path", return_value={"driver": build}):
+                with self.assertRaisesRegex(RuntimeError, "failed build"):
+                    compat.js_driver(root, "stage1", root, root)
+                self.assertFalse((root / "comparison-stage1").exists())
+                with patch.object(compat, "survey", side_effect=check):
+                    rows = compat.survey_cases([("first", root), ("second", root)], root, 2)
+            expected = [compat.compiler(p, root) for p in ("stage1", "debug", "release")]
+            self.assertEqual(builds, [expected[0], *expected])
+            self.assertEqual(rows["first"], list(map(str, expected)))
+            self.assertEqual(rows["first"], rows["second"])
+
+    def test_parallel_cases_share_no_output_and_preserve_report_order(self):
+        entries = [(name, Path(name)) for name in ("one", "two", "three", "four")]
+        rendezvous = Barrier(2, timeout=10)
+
+        def probe(name, entry, out, stages):
+            (out / "input").write_text(name)
+            if stages == "parallel":
+                rendezvous.wait()
+            self.assertEqual((out / "input").read_text(), name)
+            return str(entry)
+
+        with patch.object(compat, "survey", side_effect=probe):
+            serial = compat.survey_cases(iter(entries), None, 1)
+            parallel = compat.survey_cases(iter(entries), "parallel", 2)
+        self.assertEqual(list(serial.items()), list(parallel.items()))
+        self.assertEqual(list(parallel), [name for name, _ in entries])
+        with patch.object(compat, "survey", side_effect=AssertionError("mismatch")):
+            with self.assertRaisesRegex(AssertionError, "mismatch"):
+                compat.survey_cases(entries, None, 2)
+
     def test_desktop_edit_requires_complete_inputs_and_verified_ir(self):
         name = "fixtures/desktop-edit"
         with TemporaryDirectory() as tmp:
@@ -237,9 +290,10 @@ class Compatibility(unittest.TestCase):
     def test_outbound_requires_generated_ir_and_exact_rust_rejection(self):
         name = "fixtures/outbound"
         entry = compat.ROOT / "scripts/bootstrap" / name / "main.nx"
-        self.assert_checked_example(name, entry, [
-            "$DIR/probe.nx", "45", "31", "struct リテラルには少なくとも 1 フィールドが必要です",
-        ])
+        message = "struct リテラルには少なくとも 1 フィールドが必要です"
+        self.assertIn("new PublicJson {}", entry.with_name("probe.nx").read_text().splitlines()[58])
+        self.assert_checked_example(name, entry, ["$DIR/probe.nx", "59", "31", message],
+                                    ["$DIR/probe.nx", "45", "31", message])
 
     def test_expression_scope_requires_generated_ir_and_exact_rust_rejection(self):
         name = "fixtures/expression-scope"

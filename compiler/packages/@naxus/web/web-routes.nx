@@ -164,7 +164,9 @@ class WebRoutes {
     return false;
   }
 
-  screen(path: string): boolean {
+  screen(path: string): boolean { return this.mode(path, true); }
+
+  mode(path: string, browser: boolean): boolean {
     if (path.contains(".")) { return false; }
     if (path.contains("//")) { return false; }
     let parts = new List<string> {};
@@ -185,6 +187,12 @@ class WebRoutes {
       let rank = this.rank(rule.substring(1, rule.length()), parts);
       if (this.better(rank, best)) { best = rank; client = rule.startsWith("+"); }
     }
-    return client;
+    if (best == "") {
+      if (browser) { return false; }
+      let fallback = nx_sys_web_text("fallback");
+      if (fallback == "server") { return true; }
+      return false;
+    }
+    return client == browser;
   }
 }

@@ -253,11 +253,19 @@ class HtmlViews {
           html = html + this.block(g, plan, i, args, site, repeated, ops);
           i = base + node.after - 1;
         }
-        if (op == "literal") { html = html + this.fixed(p.value); }
+        if (op == "literal") {
+          let literal = this.fixed(p.value);
+          if (args.localized()) {
+            if (literal == p.value) { literal = "' + this.html.label(catalog, '" + literal + "') + '"; }
+          }
+          html = html + literal;
+        }
         if (op == "fixed") { html = html + " " + p.name + '="' + this.fixed(p.value) + '"'; }
         if (op == "link") {
           let target = g.route(plan.use(p.first).declaration);
-          html = html + ' href="' + this.fixed(target.path) + '"';
+          let href = this.fixed(target.path);
+          if (args.localized()) { href = "' + this.html.link(prefix, '" + href + "') + '"; }
+          html = html + ' href="' + href + '"';
         }
         if (op == "text") { html = html + "<!--nx-->" + this.value(g, plan, i, args, site, repeated, false) + "<!--/nx-->"; }
         if (op == "attribute") {
@@ -284,7 +292,7 @@ class HtmlViews {
   }
 
   // One output slot per route, including client routes, for the paired JS build.
-  emit(g: SourceGraph, plan: ViewPlan, stamps: List<string>, ops: List<string>): string {
+  emit(g: SourceGraph, plan: ViewPlan, stamps: List<string>, ops: List<string>, localized: boolean): string {
     let lf = this.ending.lf();
     let code = "";
     let imports = new List<string> {};
@@ -292,32 +300,47 @@ class HtmlViews {
     for (let r = 0; r < g.routeCount(); r = r + 1) {
       let route = g.route(r);
       if (route.server) {
-        let args = new HtmlArguments { fields: new List<string> {}, seeds: new List<string> {}, imports: new List<string> {},
-          names: new List<string> {}, expressions: new List<string> {}, counters: new List<string> {}, dynamic: 0 };
-        let body = this.fragment(g, plan, route.screen, -1, args, "_" + this.id(route.screen), false, "", ops);
-        if (route.page >= 0) {
-          for (let k = plan.page(route.page).parent; k >= 0; k = plan.page(k).parent) {
-            let file = plan.page(k).screen;
-            if (file >= 0) { body = this.fragment(g, plan, file, -1, args, "_p" + this.id(k), false, body, ops); }
+        let stamp = "";
+        let variants = 1;
+        if (localized) { variants = 2; }
+        for (let variant = 0; variant < variants; variant = variant + 1) {
+          let args = new HtmlArguments { translated: variant == 1, fields: new List<string> {}, seeds: new List<string> {}, imports: new List<string> {},
+            names: new List<string> {}, expressions: new List<string> {}, counters: new List<string> {}, dynamic: 0 };
+          let body = this.fragment(g, plan, route.screen, -1, args, "_" + this.id(route.screen), false, "", ops);
+          if (route.page >= 0) {
+            for (let k = plan.page(route.page).parent; k >= 0; k = plan.page(k).parent) {
+              let file = plan.page(k).screen;
+              if (file >= 0) { body = this.fragment(g, plan, file, -1, args, "_p" + this.id(k), false, body, ops); }
+            }
           }
+          let html = this.fragment(g, plan, plan.host(), -1, args, "_host", false, body, ops);
+          let params = args.signature();
+          args.merge(imports);
+          let seed = '<template data-nx-route="' + this.id(r) + '"' + args.initial();
+          if (args.expanded()) { seed = seed + ' data-nx-dynamic=""'; }
+          // Always hash the original checked shape. Translated labels and
+          // link prefixes are per-request inputs, not a different route.
+          if (variant == 0) {
+            stamp = this.sha.text("ssr1|" + route.path + "|" + params + "|" + seed + "|" + html);
+            stamps.add(stamp);
+          }
+          seed = seed + ' data-nx-version="' + stamp + '"></template>';
+          let name = g.wordAt(route.file, g.declarationRoot(route.file));
+          if (route.page >= 0) { name = "Page" + this.id(r); }
+          let action = "render";
+          if (variant == 1) {
+            action = "localized";
+            if (params != "") { params = ", " + params; }
+            params = "catalog: string, prefix: string" + params;
+          }
+          code = code + "  " + action + name + "(" + params + "): string {" + lf;
+          if (args.expanded()) {
+            writer = ", private fragments: ServerFragments";
+            code = code + args.locals(lf) + "    let parts = new List<string> {};" + lf
+              + "    parts.add('" + seed + html + "');" + lf + "    return this.fragments.join(parts);" + lf;
+          } else { code = code + "    return '" + seed + html + "';" + lf; }
+          code = code + "  }" + lf;
         }
-        let html = this.fragment(g, plan, plan.host(), -1, args, "_host", false, body, ops);
-        let params = args.signature();
-        args.merge(imports);
-        let seed = '<template data-nx-route="' + this.id(r) + '"' + args.initial();
-        if (args.expanded()) { seed = seed + ' data-nx-dynamic=""'; }
-        let stamp = this.sha.text("ssr1|" + route.path + "|" + params + "|" + seed + "|" + html);
-        stamps.add(stamp);
-        seed = seed + ' data-nx-version="' + stamp + '"></template>';
-        let name = g.wordAt(route.file, g.declarationRoot(route.file));
-        if (route.page >= 0) { name = "Page" + this.id(r); }
-        code = code + "  render" + name + "(" + params + "): string {" + lf;
-        if (args.expanded()) {
-          writer = ", private fragments: ServerFragments";
-          code = code + args.locals(lf) + "    let parts = new List<string> {};" + lf
-            + "    parts.add('" + seed + html + "');" + lf + "    return this.fragments.join(parts);" + lf;
-        } else { code = code + "    return '" + seed + html + "';" + lf; }
-        code = code + "  }" + lf;
       } else { stamps.add(""); }
     }
     if (code == "") { return ""; }

@@ -1,3 +1,4 @@
+import { WebDocument } from './web-document.nx';
 import { Process } from '@naxus/process/process';
 import { Environment } from '@naxus/process/environment';
 import { WebPort } from './web-port.nx';
@@ -10,7 +11,7 @@ import { nx_sys_web_store, nx_sys_web_select, nx_sys_web_text, nx_sys_web_field,
          nx_sys_web_reply } from '@naxus/io/web-delivery-ffi';
 
 class WebDelivery {
-  constructor(private process: Process, private environment: Environment, private port: WebPort,
+  constructor(private doc: WebDocument, private process: Process, private environment: Environment, private port: WebPort,
               private snapshot: WebSnapshot, private routes: WebRoutes, private text: HttpText,
               private api: LoopbackRequest, private scripts: HostScripts) {}
 
@@ -106,6 +107,37 @@ class WebDelivery {
     return nx_sys_web_reply(200, "OK", media, size, 1) == 1;
   }
 
+  // Startup options are sealed before workers start.
+  pages(languages: string, fallback: boolean): boolean {
+    let mode = "none";
+    if (fallback) { mode = "server"; }
+    if (nx_sys_web_store("fallback", mode) != 1) { return false; }
+    return nx_sys_web_store("languages", languages) == 1;
+  }
+
+  apiPort(): int { return this.text.number(nx_sys_web_text("api"), 65535); }
+
+  serverPage(method: string, path: string, query: string, body: string): boolean {
+    if (nx_sys_web_text("api") == "") { return false; }
+    if (method != "GET") { if (method != "HEAD") { return false; } }
+    if (path == "/api") { return false; }
+    if (path.startsWith("/api/")) { return false; }
+    if (path.contains("//")) { return false; }
+    if (path.startsWith("/.naxus-web/")) { return false; }
+    if (path == "/dto") { return false; }
+    if (path == "/native") { return false; }
+    if (path == "/web-v1") { return false; }
+    let route = this.doc.path(path);
+    if (route.startsWith("/api")) { return false; }
+    if (this.routes.mode(route, false) == false) { return false; }
+    if (nx_sys_web_append("Cache-Control", "no-store") == 0) { return false; }
+    if (nx_sys_web_append("X-Content-Type-Options", "nosniff") == 0) { return false; }
+    if (nx_sys_web_append("Referrer-Policy", "no-referrer") == 0) { return false; }
+    let csp = "default-src 'self'; script-src 'self'" + nx_sys_web_text("hashes") + "; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'";
+    if (nx_sys_web_append("Content-Security-Policy", csp) == 0) { return false; }
+    return nx_sys_web_append("X-Robots-Tag", "noindex, nofollow") == 1;
+  }
+
   deliver(method: string, path: string, query: string, body: string): boolean {
     let destination = nx_sys_web_text("api");
     if (destination == "") { return false; }
@@ -120,7 +152,7 @@ class WebDelivery {
       if (method == "HEAD") { read = true; }
       if (read) {
         if (this.asset(path)) { return true; }
-        if (this.routes.screen(path)) { if (this.asset("host")) { return true; } }
+        if (this.routes.screen(this.doc.path(path))) { if (this.asset("host")) { return true; } }
       }
     }
     return nx_sys_web_reply(404, "", "text/plain", 0, 0) == 1;

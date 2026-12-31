@@ -1,5 +1,7 @@
+import { WebDocument } from './web-document.nx';
+import { WebDelivery } from './web-delivery.nx';
 import { Module } from '@naxus/app';
 import { WebServer } from './web-server.nx';
 
-@Module({ exports: [WebServer] })
+@Module({ exports: [WebServer, WebDelivery, WebDocument] })
 class WebModule {}

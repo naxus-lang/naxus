@@ -79,6 +79,12 @@ python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 
 Native の入口で `@WebApplication({ root: Shell, routes: AppRoutes })` のように登録します。画面を登録すると、同じ `naxus build` で実行ファイルと `main.mjs` が生成されます。Debug では `main.mjs.map` も出力します。画面の経路情報は引数の有無にかかわらず `private route: ActivatedRoute` で受け取り、パス引数の型は登録したページの `params` から決まります。
 
+通常の Web 配信で初期 HTML を生成するときは、公開ルートに `render: RenderMode.Server` を付け、Native のサービスから `import { ServerViews } from "@naxus/ssr/server-views";` を参照します。ビルド中に検査した同じ UI から `renderPageN(...)` と `localizedPageN(catalog, prefix, ...)` が解決されます。N は登録順の0始まりです。英訳などの辞書は `i18n/` の検証済み JSON を用い、テンプレートの固定ラベルを翻訳します。URL の接頭辞はルートリンクに使います。値、繰り返しのキー、版の照合には元の型付き引数を使います。
+
+Web アプリケーションの入口は `return this.web.listen(8080, this.pages);` とします。コンストラクターに注入した pages の `render(path: string, query: string)` が要求ごとに `HttpResponse` を返します。引数はパス、先頭の `?` を除いたクエリです。サーバーは GET と HEAD を対象に、ルート表でクライアント配信から分けます。標準の `listen(8080)` は既存の配信を使います。
+
+設定が必要なら第3引数に起動サービスを渡し、`resolve(fallback: int): int` で `WebDelivery.resolve(fallback)` を呼びます。配信物の照合後、待ち受け前に `WebDelivery.apiPort()` で公開 GET の宛先を設定します。`WebDelivery.pages("ja en", true)` は二文字の言語区間と、未登録の画面を描画サービスで処理する指定です。ポート0を返すと起動を中止します。同じ SDK の RealWorld の `tools/check_native_pages.py` で両構成の描画を確認できます。
+
 アプリの `target`、`[web]`、手動マウント、`naxus dev` は受け付けません。旧設定を含む[計算の例](compiler/examples/js-calculation/)やブラウザ用の比較試験は、上で作成した[試験専用の SDK](compiler/scripts/bootstrap/build-comparison.py)（`PROBES`）を使います。
 
 [SSR の試作](compiler/scripts/bootstrap/fixtures/hydration)は、上記の `test-hydration.py` がルーティング例の一時コピーで実行します。検査済みの外部 HTML から Native の描画用ソースを生成し、要求スコープと Chrome の初回操作・離脱を確認します。`python3 -B compiler/scripts/bootstrap/measure-hydration.py "$PROBES" /tmp/naxus-hydration.json` で比較用の生データを保存できます。いずれも Chrome が必要です。

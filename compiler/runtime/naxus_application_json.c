@@ -26,36 +26,27 @@ static const Json *input_value(Context *, const Json *, const Text *);
 extern const char *naxus_json_number_token(const Json *);
 typedef int (*IntegerReader)(const Text *, size_t, int, int64_t *);
 
-static Word decode_flat(Context *c, Word input, Word schema, Word count, const Text *const *rules,
-                        IntegerReader reader) {
-    const Field *fields = (const Field *)schema;
-    Word *row = nx_app_alloc(c, count * sizeof *row);
-    c->valid = 0;
-    c->decode_error = NULL;
-    // TextInput lines are views and need not have a trailing NUL.
-    if (!input || text(input)->len == SIZE_MAX ||
-        memchr(bytes(input), 0, text(input)->len)) return (Word)row;
-    char *data = nx_app_alloc(c, text(input)->len + 1);
-    memcpy(data, bytes(input), text(input)->len);
-    Json *doc = naxus_json_parse(data);
-    if (!doc) return (Word)row;
-    nx_app_keep(c, doc, naxus_json_free);
-    if (naxus_json_value_kind(doc) != nx_json_kind[NX_RECORD]) return (Word)row;
+// Fields and WireFields have distinct strides. Only the wire layout
+// supplies child descriptors. Each child applies the same flat JSON policy.
+static int decode_fields(Context *c, const Json *doc, const Field *fields, const WireField *tree,
+                         size_t count, const Text *const *rules, IntegerReader reader, Word *row) {
+    if (naxus_json_value_kind(doc) != nx_json_kind[NX_RECORD]) return 0;
     const char **keys = nx_app_alloc(c, count * sizeof *keys);
-    for (size_t i = 0; i < count; i++) keys[i] = fields[i].key->data;
-    if (NX_FLAT_UNKNOWN && naxus_json_object_unknown_key(doc, keys, count)) return (Word)row;
+    for (size_t i = 0; i < count; i++) keys[i] = (tree ? tree[i].key : fields[i].key)->data;
+    if (NX_FLAT_UNKNOWN && naxus_json_object_unknown_key(doc, keys, count)) return 0;
     if (rules) {
         for (size_t i = 0; i < count; ++i)
-            if (rules[i] && !rules[i]->len && !naxus_json_object_field(doc, keys[i])) return (Word)row;
+            if (rules[i] && !rules[i]->len && !naxus_json_object_field(doc, keys[i])) return 0;
     }
     for (size_t i = 0; i < count; i++) {
-        if (NX_FLAT_DUPLICATE && naxus_json_duplicate_key(doc, keys[i])) return (Word)row;
+        if (NX_FLAT_DUPLICATE && naxus_json_duplicate_key(doc, keys[i])) return 0;
         const Json *field = naxus_json_object_field(doc, keys[i]);
         if (rules) field = input_value(c, field, rules[i]);
         int kind = naxus_json_value_kind(field);
-        int slot = fields[i].kind & 7;
-        if (NX_FLAT_NULL && (fields[i].kind & 8) && !kind) continue;
-        if (kind != nx_json_kind[slot]) return (Word)row;
+        int code = tree ? tree[i].kind : fields[i].kind;
+        int slot = code & 7;
+        if (NX_FLAT_NULL && (code & 8) && !kind) continue;
+        if (kind != nx_json_kind[slot]) return 0;
         switch (slot) {
             case 0:
                 row[i] = nx_app_string(c, naxus_json_value_as_cstr(field));
@@ -63,9 +54,9 @@ static Word decode_flat(Context *c, Word input, Word schema, Word count, const T
             case 1: {
                 int64_t integer;
                 const char *raw = naxus_json_number_token(field);
-                if (!reader || !raw) return (Word)row;
+                if (!reader || !raw) return 0;
                 Text token = {raw, strlen(raw)};
-                if (!reader(&token, token.len, fields[i].kind, &integer)) return (Word)row;
+                if (!reader(&token, token.len, code, &integer)) return 0;
                 row[i] = (Word)integer;
                 break;
             }
@@ -79,28 +70,72 @@ static Word decode_flat(Context *c, Word input, Word schema, Word count, const T
                 row[i] = nx_app_rows(c);
                 for (long long j = 0; j < naxus_json_array_len(field); j++) {
                     const Json *v = naxus_json_array_at(field, j);
-                    if (naxus_json_value_kind(v) != nx_json_kind[NX_TEXT]) return (Word)row;
+                    if (naxus_json_value_kind(v) != nx_json_kind[NX_TEXT]) return 0;
                     nx_app_push_text(c, row[i], nx_app_string(c, naxus_json_value_as_cstr(v)));
                 }
                 break;
             case 5:
                 row[i] = (Word)nx_app_keep(c, naxus_map_new(), naxus_map_free);
-                if (naxus_json_fill_map_string(field, (void *)row[i]) != 0) return (Word)row;
+                if (naxus_json_fill_map_string(field, (void *)row[i]) != 0) return 0;
                 break;
-            default: return (Word)row;
+            case NX_RECORD:
+            case NX_ROWS: {
+                if (!tree) return 0;
+                const WireField *desc = &tree[i];
+                if (slot == NX_ROWS) row[i] = nx_app_rows(c);
+                long long length = slot == NX_ROWS ? naxus_json_array_len(field) : 1;
+                for (long long k = 0; k < length; ++k) {
+                    const Json *item = slot == NX_ROWS ? naxus_json_array_at(field, k) : field;
+                    // Lists own their row buffers. A singular record belongs to the request.
+                    Word *child;
+                    if (slot == NX_ROWS) {
+                        child = calloc(desc->count, sizeof *child);
+                        if (!child) nx_app_abort(c);
+                        nx_app_push(c, row[i], child);
+                    } else {
+                        child = nx_app_alloc(c, desc->count * sizeof *child);
+                        row[i] = (Word)child;
+                    }
+                    if (!decode_fields(c, item, NULL, desc->child, desc->count,
+                                       NULL, reader, child)) return 0;
+                }
+                break;
+            }
+            default: return 0;
         }
     }
-    c->valid = 1;
+    return 1;
+}
+
+static Word decode_record(Context *c, Word input, const Field *fields, const WireField *tree,
+                          Word count, const Text *const *rules, IntegerReader reader) {
+    Word *row = nx_app_alloc(c, count * sizeof *row);
+    c->valid = 0;
+    c->decode_error = NULL;
+    // TextInput lines are views and need not have a trailing NUL.
+    if (!input || text(input)->len == SIZE_MAX ||
+        memchr(bytes(input), 0, text(input)->len)) return (Word)row;
+    char *data = nx_app_alloc(c, text(input)->len + 1);
+    memcpy(data, bytes(input), text(input)->len);
+    Json *doc = naxus_json_parse(data);
+    if (!doc) return (Word)row;
+    nx_app_keep(c, doc, naxus_json_free);
+    c->valid = decode_fields(c, doc, fields, tree, count, rules, reader, row);
     return (Word)row;
+}
+
+Word nx_app_decode_tree(Context *c, Word input, Word schema, Word count, Word reader, Word rules) {
+    return decode_record(c, input, NULL, (const WireField *)schema, count,
+                         (const Text *const *)rules, (IntegerReader)reader);
 }
 
 Word nx_app_decode(Context *c, Word input, Word schema, Word count) {
     // Compatibility ABI for the standalone C callers only.
-    return decode_flat(c, input, schema, count, NULL, naxus_json_legacy_reader);
+    return decode_record(c, input, (const Field *)schema, NULL, count, NULL, naxus_json_legacy_reader);
 }
 
 Word nx_app_decode_checked(Context *c, Word input, Word schema, Word count, Word reader, Word rules) {
-    return decode_flat(c, input, schema, count, (const Text *const *)rules, (IntegerReader)reader);
+    return decode_record(c, input, (const Field *)schema, NULL, count, (const Text *const *)rules, (IntegerReader)reader);
 }
 
 extern Json *naxus_json_parse_value(const char *);

@@ -225,7 +225,30 @@ class FrontEnd {
       this.input.missing(options);
       return this.finished(1);
     }
-    if (loaded == false) { return this.finished(1); }
+    if (loaded == false) {
+      let requested = this.config.get(options, "/request-views", "");
+      if (requested == "") { return this.finished(1); }
+      if (registration != "") { return this.finished(1); }
+      if (this.config.get(options, "/checked-views", "") != "") { return this.finished(1); }
+      // The Native service depends on the checked UI. Finish its browser
+      // pass once, then resolve the generated source in this request only.
+      let ui = this.screens.browser(options, baseOptions, this.sha.text(graph.source(0)));
+      ui.add("/emit-views");
+      ui.add("1");
+      let screenValues = new List<CheckedValue> {};
+      let checked = this.analyze(bundle, entry, packages, ui, syntax, screenValues, moduleOutput, command, file, cursor, mode, stop, initial, queries);
+      if (checked.status != 0) { return checked; }
+      if (this.config.get(options, "/ssr-source", "") != "") { return checked; }
+      let source = this.config.get(ui, "/rendered-views", "");
+      if (source == "") { console.log("expected a checked Server route for ServerViews"); return this.finished(1); }
+      let native = new List<string> {};
+      for (let i = 0; i < baseOptions; i = i + 1) { native.add(options[i]); }
+      native.add("/checked-views");
+      native.add(requested);
+      native.add("source/" + requested);
+      native.add(source);
+      return this.analyze(bundle, entry, packages, native, syntax, values, moduleOutput, command, file, cursor, mode, stop, initial, queries);
+    }
     graph.registerFactory(packages);
     if (timed) { console.log("timing load ns " + this.numbers.wideDecimal(this.timer.now() - start)); }
     if (graph.screens()) {
@@ -432,10 +455,16 @@ class FrontEnd {
       };
       let failure = this.jsChecks.check(values, result, graph, views, live, options, links);
       if (this.validate(graph, values, result, options, failure, preserve, links.error()) != 0) { return this.finished(1); }
+      let binding = false;
+      if (this.config.get(options, "/emit-views", "") != "") { binding = true; }
       if (plan.stop != AnalysisStop.Generate) {
-        if (plan.ssrSource == false) { return this.validated(graph, packages); }
+        if (plan.ssrSource == false) { if (binding == false) { return this.validated(graph, packages); } }
       }
-      if (graph.hasServerRoutes()) { renderSource = this.html.emit(graph, views, stamps, ops); }
+      if (graph.hasServerRoutes()) { renderSource = this.html.emit(graph, views, stamps, ops, binding); }
+      if (binding) {
+        options.add("/rendered-views");
+        options.add(renderSource);
+      }
       if (plan.stop == AnalysisStop.Generate) {
         let data = new Positions {
           retained: 0, symbols: new List<Symbol> {}, ends: new List<int> {}, paths: new List<string> {}, texts: new List<string> {}, files: new List<int> {}, offsets: new List<int> {},
@@ -477,7 +506,9 @@ class FrontEnd {
     } else {
       if (this.validate(graph, values, result, options, -1, preserve, "") != 0) { return this.finished(1); }
     }
-    if (registered) {
+    let browserPending = registered;
+    if (this.config.get(options, "/checked-views", "") != "") { browserPending = false; }
+    if (browserPending) {
       let browserOptions = this.screens.browser(options, baseOptions, this.sha.text(graph.source(0)));
       let browserValues = new List<CheckedValue> {};
       let screen = this.analyze(bundle, entry, packages, browserOptions, syntax, browserValues, moduleOutput, command, file, cursor, mode, stop, initial, queries);

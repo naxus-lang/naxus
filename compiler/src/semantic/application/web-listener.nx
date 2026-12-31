@@ -10,22 +10,24 @@ import { ServiceIr } from './service-ir.nx';
 class WebListener {
   constructor(private body: ServiceBody, private native: RequestCalls, private ir: ServiceIr, private config: Manifest) {}
 
-  port(g: SourceGraph, value: string, out: List<CheckedValue>): int {
+  port(g: SourceGraph, value: string, startup: int, out: List<CheckedValue>): int {
     let fallback = this.config.number(value, 65535);
     if (fallback < 1) { return -1; }
     let file = g.importedFile(g.listener(), "WebDelivery");
     if (file < 0) { file = g.importedFile(g.listener(), "WebPort"); }
     if (file < 0) { return -1; }
+    if (startup >= 0) { file = startup; }
     let args = new List<int> {};
     args.add(this.ir.number(out, fallback));
     let method = this.body.method(g, file, "resolve", args, out);
     if (method < 0) { return -1; }
     let call = this.native.method(g, file, method, args, out);
+    if (call < 0) { return -1; }
     if (out[call].typeName != "int") { return -1; }
     return call;
   }
 
-  files(g: SourceGraph, out: List<CheckedValue>): int {
+  files(g: SourceGraph, service: int, out: List<CheckedValue>): int {
     let delivery = g.importedFile(g.listener(), "WebDelivery");
     if (delivery >= 0) {
       // The package processes the raw request before the standalone
@@ -39,6 +41,26 @@ class WebListener {
       args.add(this.ir.two(out, "string", "get", input, this.ir.number(out, this.ir.field(g, row, "query"))));
       args.add(this.ir.two(out, "string", "get", input, this.ir.number(out, this.ir.field(g, row, "path"))));
       args.add(this.ir.two(out, "string", "get", input, this.ir.number(out, this.ir.field(g, row, "method"))));
+      // Request terms are recorded in reverse parameter order. Only the
+      // query and path enter the rendering service. The handler does not
+      // receive the transport headers, credentials or upload.
+      if (service >= 0) {
+        let check = this.body.method(g, file, "serverPage", args, out);
+        if (check < 0) { return -1; }
+        let match = this.native.method(g, file, check, args, out);
+        if (match < 0) { return -1; }
+        let branch = this.ir.emit(out, "void", "if", match, -1);
+        let render = new List<int> {};
+        render.add(args[1]);
+        render.add(args[2]);
+        let selected = this.body.method(g, service, "render", render, out);
+        if (selected < 0) { return -1; }
+        let response = this.body.invoke(g, service, selected, render, out);
+        if (response < 0) { return -1; }
+        if (out[response].typeName != "HttpResponse") { return -1; }
+        this.ir.emit(out, "void", "result", response, -1);
+        this.ir.emit(out, "void", "end", branch, -1);
+      }
       let method = this.body.method(g, file, "deliver", args, out);
       if (method < 0) { return -1; }
       let done = this.native.method(g, file, method, args, out);

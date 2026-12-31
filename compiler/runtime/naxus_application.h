@@ -51,6 +51,7 @@ Word nx_app_replace_record(Context *, Word, Word, Word, Word, Word);
 Word nx_app_copy_record(Context *, Word, Word, Word);
 Word nx_app_encode_tree(Context *, Word, Word, Word);
 Word nx_app_decode(Context *, Word, Word, Word);
+Word nx_app_decode_tree(Context *, Word, Word, Word, Word, Word);
 Word nx_app_decode_checked(Context *, Word, Word, Word, Word, Word);
 Word nx_app_json_container(Context *, Word);
 Word nx_app_decode_input(Context *, Word, Word, Word, Word);

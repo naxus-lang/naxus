@@ -104,6 +104,7 @@ class HtmlViews {
   expression(g: SourceGraph, plan: ViewPlan, at: int, args: HtmlArguments, site: string, repeated: boolean): string {
     let n = plan.node(at);
     let text = "";
+    let suffix = "";
     for (let i = n.first; i < n.limit; i = i + 1) {
       let u = plan.use(i);
       if (u.kind == "field") {
@@ -111,10 +112,16 @@ class HtmlViews {
       }
       if (u.kind == "for") { text = text + "row" + site + "_" + this.id(u.declaration); }
       if (u.kind == "member") { text = text + "." + g.wordAt(u.source, u.declaration); }
-      if (u.kind == "compare") { text = text + " " + u.token + " "; }
+      if (u.kind == "compare") {
+        if (plan.use(i - 1).typeName == "string") {
+          text = "this.html.compareText(" + text + ", ";
+          suffix = ", true)";
+          if (u.token == "!=") { suffix = ", false)"; }
+        } else { text = text + " " + u.token + " "; }
+      }
       if (u.kind == "literal") { text = text + u.token; }
     }
-    return text;
+    return text + suffix;
   }
 
   value(g: SourceGraph, plan: ViewPlan, at: int, args: HtmlArguments, site: string, repeated: boolean, attribute: boolean): string {

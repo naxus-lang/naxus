@@ -167,7 +167,9 @@ def siblings(sdk, root):
     (src / "shell.html").write_text("<router-outlet></router-outlet>")
     page = src / "article.html"
     original = page.read_text()
-    page.write_text(original + "<app-comments></app-comments>")
+    page.write_text(original + "<app-comments></app-comments>"
+                    '@if (query == "東京") { <p>Capital</p> } @else { <p>Other</p> }'
+                    '<span>{{ query != "東京" }}</span>')
     native.mkdir()
     (native / "naxus.toml").write_text(WEB["MANIFEST"])
     program = run(sdk, web, "check", "--ssr-source")
@@ -177,6 +179,7 @@ class App {
   constructor(private views: ServerViews) {}
   run() {
     console.log(this.views.renderPage0("東京", "左<&", "右"));
+    console.log(this.views.renderPage0("京都", "左<&", "右"));
     return 0.0;
   }
 }
@@ -187,14 +190,18 @@ class App {
         run(sdk, web, "build", *flags)
         assert stamp in (web / "out" / profile / "main.mjs").read_text()
         run(sdk, native, "build", *flags)
-        html = subprocess.check_output([native / "out" / profile / "demo"], text=True)
+        html, other = subprocess.check_output([native / "out" / profile / "demo"], text=True).splitlines()
+        assert "<p>Capital</p>" in html and "<p>Other</p>" not in html
+        assert "<p>Other</p>" in other and "<p>Capital</p>" not in other
+        assert "<span><!--nx-->false<!--/nx--></span>" in html
+        assert "<span><!--nx-->true<!--/nx--></span>" in other
         assert html.count("<app-comments") == html.count("</app-comments>") == 2
         first, second = html.split("<app-comments")[1:]
         assert "左&lt;&amp;" in first and "右" not in first
         assert "右" in second and "左" not in second
         sites = re.findall(r'<app-comments[^>]*data-nx-site="([^"]+)"', html)
         assert len(set(sites)) == 2
-        results.append(html)
+        results.append((html, other))
         print(profile, stamp, "app-comments", sites, flush=True)
     assert results[0] == results[1]
     for text, reason, location in (

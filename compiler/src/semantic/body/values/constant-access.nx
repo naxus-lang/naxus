@@ -111,6 +111,28 @@ object ConstantAccess {
     return row;
   }
 
+  // Overloads can disagree on a descriptor parameter. A mapped constant
+  // still has a known declaration and value type before a target is chosen.
+  mappedType(nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
+      members: List<Member>, out: List<CheckedValue>): string {
+    if (nodes[this.index].kind != NodeKind.Field) { return ""; }
+    let path = this.path(nodes[this.index].left, nodes, syntax, scope, table, members, out);
+    if (path == "") { return ""; }
+    let mapped = table.member(members, "mapped:" + path, "");
+    if (mapped < 0) { return ""; }
+    let source = table.member(members, "inferred:" + path, syntax.word(nodes, this.index));
+    if (source < 0) { return ""; }
+    for (let i = table.first("descriptor:element"); i >= 0; i = table.next(i)) {
+      let element = members[i];
+      if (element.owner == "descriptor:element") {
+        if (element.position == members[mapped].position) {
+          if (element.typeName == members[source].typeName) { return element.name; }
+        }
+      }
+    }
+    return "";
+  }
+
   argument(kind: string, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
       members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
     let path = this.path(this.index, nodes, syntax, scope, table, members, out);

@@ -75,6 +75,21 @@ def verify(sdk, work):
     app.write_text(entry.replace("  run() {", "  run() { this.work(); return 0.0; }\n  work(): void {")
                    .replace("    return 0.0;\n", ""))
     execute("helper", expected)
+    # Only the boundary service imports Reader. App does not import any of
+    # its scoped dependencies, and resolving them must not widen their scope.
+    boundary = root / "boundary.nx"
+    boundary.write_text(entry.replace("class App", "class Boundary")
+                        .replace("  run() {", "  work(): void {").replace("    return 0.0;\n", ""))
+    app.write_text("""import { Boundary } from './boundary.nx';
+class App {
+  constructor(private boundary: Boundary) {}
+  run() { this.boundary.work(); return 0.0; }
+}
+""")
+    ir = execute("boundary", expected)
+    check_detach(ir, [1, 1])
+    reject(boundary, "withScope<Transaction>(outer", "withScope<Events>(outer", "different scope")
+    reject(boundary, "resolve<Reader>", "resolve<Events>", "unknown scoped service")
     app.write_text(entry)
     ir = execute("transaction", expected)
     for call in ("@Pg.from$", "@PgQuery.select$", "@PgQuery.many$", "@nx_unbind_owner"):

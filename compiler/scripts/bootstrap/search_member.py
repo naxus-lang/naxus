@@ -5,6 +5,7 @@ import subprocess
 
 from list_member import lowering
 from text_readers import borrowed_readers
+from text_member import EQUAL
 
 SUFFIX = "naxus_string_ends_with"
 INDEX = "naxus_string_index_of"
@@ -120,15 +121,27 @@ def search_members(compiler, work, standard):
 
 
 def runtime_flags(work, source):
-    # Older development snapshots can omit only the suffix. Give their
-    # remaining, unreferenced C index definition internal linkage so clang
-    # drops it at both optimization levels. Never edit the input snapshot.
-    if "#ifndef NX_STANDARD_SUFFIX" in source.with_name("naxus_rt.c").read_text():
-        local = work / "private-index.h"
-        local.write_text('#include "naxus_string.h"\n'
-                         f'static long long {INDEX}(const NaxusString *, const NaxusString *);\n')
-        return ["-DNX_STANDARD_SUFFIX", "-I", source.parent, "-include", local]
-    return ["-DNX_STANDARD_SEARCH"]
+    # Give unused C definitions internal linkage in older snapshots that
+    # cannot disable them yet. Do not edit the input SDK.
+    runtime = source.with_name("naxus_rt.c").read_text()
+    flags = []
+    private = []
+    if "#ifndef NX_STANDARD_SUFFIX" in runtime:
+        flags.append("-DNX_STANDARD_SUFFIX")
+        private.append(("long long", INDEX))
+    else:
+        flags.append("-DNX_STANDARD_SEARCH")
+    if "NX_STANDARD_EQUAL" in runtime:
+        flags.append("-DNX_STANDARD_EQUAL")
+    else:
+        private.append(("double", EQUAL))
+    if private:
+        local = work / "private-views.h"
+        local.write_text('#include "naxus_string.h"\n' + "".join(
+            f"static {result} {name}(const NaxusString *, const NaxusString *);\n"
+            for result, name in private))
+        flags.extend(["-I", source.parent, "-include", local])
+    return flags
 
 
 def debug_runtime(work, source, flags):
@@ -136,7 +149,7 @@ def debug_runtime(work, source, flags):
     from llvm_object import ir_object
 
     # Release strips dead functions. Debug loads the whole object, so the
-    # existing cursor and comparison code must be independently selectable.
+    # remaining cursor code must be independently selectable.
     # Compile once, including the TLS slot. Never clone storage across units.
     common = ("ascii_run", "scalar_width", "shared_text", "copy_string", "allocate_string", "scratch")
     aliases = ["-D" + key + "=nx_text_" + key for key in common]
@@ -147,17 +160,15 @@ def debug_runtime(work, source, flags):
     ir = bundle.read_text()
     public = set(re.findall(r"^define (?!internal |private )[^@\n]+@([^ (]+)\(", ir, re.M))
     cursor = (*POSITIONS, "nx_text_matches_at", "nx_text_next_scalar", "seek_boundary")
-    equal = ("naxus_string_eq",)
-    assert set((*POSITIONS, *equal)) <= public
-    assert not {SUFFIX, INDEX}.intersection(public)
+    assert set(POSITIONS) <= public
+    assert not {SUFFIX, INDEX, EQUAL}.intersection(public)
     assert ir.count("@nx_text_scratch = internal thread_local global ") == 1
     result = []
-    for name, functions in (("rt_native", cursor + equal), ("text_positions", cursor),
-                            ("text_equal", equal)):
+    for name in ("rt_native", "text_positions"):
         core = name == "rt_native"
         extracted = work / (name + "-extracted.ll")
         member = work / (name + ".ll")
-        select = ["--func=" + key for key in functions]
+        select = ["--func=" + key for key in cursor]
         if core:
             select.append("--delete")
         subprocess.run(["llvm-extract", "--keep-const-init", *select, "-S", bundle,

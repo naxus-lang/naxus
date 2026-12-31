@@ -9,7 +9,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from list_member import CC, ROOT, SOURCE as MEMORY, bridge, lowering
-from text_member import VIEWS
+from text_member import EQUAL, VIEWS
 from llvm_object import ir_object, native_ir
 from search_member import INDEX, POSITIONS, SUFFIX, runtime_flags
 
@@ -222,7 +222,7 @@ def build(sdk, work, *, tracked=True):
 
 
 def checked_search(sdk, work, opt):
-    """Compare both installed members to a separately named runtime reference."""
+    """Compare the installed readers to a separately named runtime reference."""
     from prefix import run
 
     flags = [CC, opt, "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
@@ -230,13 +230,14 @@ def checked_search(sdk, work, opt):
     # Rename only the definitions in the baseline. Do not let a preprocessor
     # alias redirect both calls in the client to the same implementation.
     run(work, *flags, "-Dnaxus_string_ends_with=reference_ends_with",
-        "-Dnaxus_string_index_of=reference_index_of", "-c",
+        "-Dnaxus_string_index_of=reference_index_of", "-Dnaxus_string_eq=reference_equal", "-c",
         sdk / "runtime/naxus_rt.c", "-o", "reference.o")
     run(work, *flags, "-c", ROOT / "scripts/bootstrap/text-search.c", "-o", "client.o")
     imports = run(work, "nm", "-uj", "client.o").splitlines()
-    assert {"_reference_ends_with", "_reference_index_of", "_" + SUFFIX, "_" + INDEX} <= set(imports)
+    assert {"_reference_ends_with", "_reference_index_of", "_reference_equal",
+            "_" + SUFFIX, "_" + INDEX, "_" + EQUAL} <= set(imports)
     run(work, *flags, ROOT / "scripts/track-alloc.c", ROOT / "scripts/bootstrap/text-readers.c",
-        "client.o", "reference.o", SUFFIX + ".o", INDEX + ".o", "-o", "search-check")
+        "client.o", "reference.o", SUFFIX + ".o", INDEX + ".o", EQUAL + ".o", "-o", "search-check")
     output = run(work, work / "search-check")
     assert output == "allocations=0 bytes=0 peak=0 remaining=0 live=0\n", output
 
@@ -283,7 +284,7 @@ def checked_views(sdk, work, *, development=False, packaged=False, reference=Fal
         assert development and not packaged
     search = development and not reference
     if search:
-        selected_names.update((SUFFIX, INDEX))
+        selected_names.update((SUFFIX, INDEX, EQUAL))
     for mode, opt, flags in MODES:
         suffix = "_debug" if mode == "debug" else ""
         archive = sdk / "lib" / f"libnaxus_core{suffix}.a"
@@ -304,15 +305,18 @@ def checked_views(sdk, work, *, development=False, packaged=False, reference=Fal
             assert "_" + name not in symbols("rt_native.o")
             assert symbols(archive).count("_" + name) == 1
             assert symbols(name + ".o") == ["_" + name]
-            assert not symbols(name + ".o", "-uj")
+            imports = symbols(name + ".o", "-uj")
+            if name == EQUAL:
+                assert imports in (["_memcmp"], ["_bcmp"]), imports
+            else:
+                assert not imports
         if search:
+            assert "text_equal.o" not in table
             checked_search(sdk, work, opt)
             if mode == "debug":
-                split = ("text_positions.o", "text_equal.o")
-                assert all(table.count(name) == 1 for name in split)
-                run(work, "/usr/bin/ar", "x", archive, *split)
-                assert symbols("text_equal.o") == ["_naxus_string_eq"]
-                for name in (*POSITIONS, "naxus_string_eq"):
+                assert table.count("text_positions.o") == 1
+                run(work, "/usr/bin/ar", "x", archive, "text_positions.o")
+                for name in POSITIONS:
                     assert "_" + name not in symbols("rt_native.o")
                     assert symbols(archive).count("_" + name) == 1
                 assert all("_" + name in symbols("text_positions.o") for name in POSITIONS)
@@ -413,14 +417,14 @@ class App {
 
 
 def reference_sdk(sdk, work):
-    """Recheck the same callers with just suffix and index restored to C."""
+    """Recheck callers with equality, suffix and index restored to C."""
     baseline = shutil.copytree(sdk, work / "sdk")
     for suffix, opt in (("_debug", "-O0"), ("", "-O2")):
         archive = baseline / "lib" / f"libnaxus_core{suffix}.a"
         table = subprocess.check_output(["/usr/bin/ar", "t", archive], text=True).splitlines()
-        remove = [SUFFIX + ".o", INDEX + ".o"]
+        remove = [SUFFIX + ".o", INDEX + ".o", EQUAL + ".o"]
         if suffix:
-            remove.extend(("text_positions.o", "text_equal.o"))
+            remove.append("text_positions.o")
         assert all(table.count(name) == 1 for name in remove)
         subprocess.run(["/usr/bin/ar", "d", archive, *remove], check=True)
         flags = ["-DNX_SPLIT_DECIMAL"] if "decimal.o" in table else []

@@ -228,7 +228,7 @@ void naxus_string_free(NaxusString *s) {
 }
 #endif
 
-#ifndef NX_SPLIT_TEXT
+#if !defined(NX_SPLIT_TEXT) && !defined(NX_STANDARD_EQUAL)
 double naxus_string_eq(const NaxusString *a, const NaxusString *b) {
     if (a == NULL || b == NULL) {
         return 0.0;

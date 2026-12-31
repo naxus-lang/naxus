@@ -8,6 +8,9 @@ object HtmlArguments {
   private expressions: List<string>;
   private counters: List<string>;
   private dynamic: int;
+  private translated: boolean;
+
+  localized(): boolean { return this.translated; }
 
   mark(): void { this.dynamic = 1; }
   expanded(): boolean { return this.dynamic != 0; }

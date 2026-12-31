@@ -304,6 +304,25 @@ class ServiceIr {
     return this.emit(out, row, op + "_rules", this.arg(out, chain, table), -1);
   }
 
+  integerReader(g: SourceGraph, out: List<CheckedValue>): int {
+    let file = g.completedInput("@naxus/json/JsonInteger");
+    if (file < 0) { return -1; }
+    let symbol = g.symbol(file, "JsonInteger") + ".readSigned$.string.int.int.boolean";
+    return this.emit(out, g.symbol(file, "JsonIntegerResult"), "json reader:" + symbol, -1, -1);
+  }
+
+  // Keep the descriptor tree separate from the legacy flat-reader ABI.
+  decodeTree(g: SourceGraph, row: string, input: int, out: List<CheckedValue>): int {
+    if (out[input].typeName != "string") { return -1; }
+    let fields = this.tree(g, row, "|", out);
+    if (fields < 0) { return -1; }
+    let reader = this.integerReader(g, out);
+    if (reader < 0) { return -1; }
+    let args = this.arg(out, this.arg(out, -1, input), fields);
+    args = this.arg(out, args, this.number(out, out[fields].right));
+    return this.decoder(g, out, row, this.arg(out, args, reader), "app:decode_tree", "flat");
+  }
+
   codec(g: SourceGraph, out: List<CheckedValue>, row: string, value: int, decode: boolean): int {
     if (value < 0) { return -1; }
     let ty = row;
@@ -317,7 +336,11 @@ class ServiceIr {
       }
     }
     let schema = this.schema(g, ty, out);
-    if (schema < 0) { return -1; }
+    if (schema < 0) {
+      if (decode == false) { return -1; }
+      if (list != 0) { return -1; }
+      return this.decodeTree(g, ty, value, out);
+    }
     let size = this.number(out, out[schema].right);
     if (decode) {
       if (out[value].typeName != "string") { return -1; }
@@ -326,10 +349,8 @@ class ServiceIr {
       let reader = -1;
       for (let k = out[schema].left; k < schema; k = k + 1) {
         if ((out[k].left & 7) == 1) {
-          let file = g.completedInput("@naxus/json/JsonInteger");
-          if (file < 0) { return -1; }
-          let symbol = g.symbol(file, "JsonInteger") + ".readSigned$.string.int.int.boolean";
-          reader = this.emit(out, g.symbol(file, "JsonIntegerResult"), "json reader:" + symbol, -1, -1);
+          reader = this.integerReader(g, out);
+          if (reader < 0) { return -1; }
           k = schema;
         }
       }

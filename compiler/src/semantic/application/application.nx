@@ -411,14 +411,14 @@ class Application {
     return count;
   }
 
-  lower(g: SourceGraph, run: int, method: int, op: string, port: string, serve: int, out: List<CheckedValue>): int {
+  lower(g: SourceGraph, run: int, method: int, op: string, port: string, serve: int, renderer: int, startup: int, out: List<CheckedValue>): int {
     let site = false;
     if (op == "web") { if (g.listener() >= 0) { site = true; } }
     let operand = port;
     if (site == false) { if (op != "command") { operand = port + ".0"; } }
     let listener = this.ir.emit(out, operand, op, -1, -1);
     if (site) {
-      let setup = this.web.port(g, port, out);
+      let setup = this.web.port(g, port, startup, out);
       if (setup < 0) { return this.diagnostics.error(g, 0, 0, "invalid Web listen port"); }
       let start = out[listener];
       start.left = setup;
@@ -476,7 +476,7 @@ class Application {
       this.ir.emit(out, "void", "header-policy", first, codes);
       let controllers = new List<int> {};
       if (op == "web") {
-        if (site) { if (this.web.files(g, out) < 0) { return -1; } }
+        if (site) { if (this.web.files(g, renderer, out) < 0) { return -1; } }
         if (this.api(g)) {
           this.apiControllers(g, controllers);
           if (serve >= 0) {
@@ -635,6 +635,14 @@ class Application {
   }
 
   // All dispatch paths share the statement location recorded by ServiceBody.
+  webProvider(g: SourceGraph, index: int): int {
+    if (index < 0) { return -1; }
+    let field = g.nodeAt(0, index);
+    if (field.kind != NodeKind.Field) { return -1; }
+    if (g.wordAt(0, field.left) != "this") { return -1; }
+    return g.importedFile(0, g.constructorSpelling(0, g.wordAt(0, index)));
+  }
+
   providerError(g: SourceGraph, out: List<CheckedValue>): int {
     if (g.errorCount() > 0) { return -1; }
     for (let j = 0; j < out.length(); j = j + 1) {
@@ -671,7 +679,7 @@ class Application {
         let literal = this.literalListener(g, run);
         if (literal != "") {
           g.setEntry(method);
-          let direct = this.lower(g, run, method, "web", literal, -1, out);
+          let direct = this.lower(g, run, method, "web", literal, -1, -1, -1, out);
           if (direct < 0) { return this.providerError(g, out); }
           return direct;
         }
@@ -679,7 +687,7 @@ class Application {
           if (this.injected(g, "PgPoolSettings") == false) {
             if (this.injected(g, "HttpServer")) {
               g.setEntry(method);
-              let dispatch = this.lower(g, run, method, "web", "0", -2, out);
+              let dispatch = this.lower(g, run, method, "web", "0", -2, -1, -1, out);
               if (dispatch < 0) { return this.providerError(g, out); }
               return -3;
             }
@@ -690,6 +698,8 @@ class Application {
     let op = "";
     let port = "";
     let serve = -1;
+    let renderer = -1;
+    let startup = -1;
     if (this.decl.attribute(g, 0, root, "StrictLayers") >= 0) { op = "command"; }
     if (g.named("Pg") >= 0) { if (this.decl.attribute(g, 0, run, "Transactional") >= 0) { op = "command"; } }
     let seq = g.nodeAt(0, g.nodeAt(0, method).right).left;
@@ -713,7 +723,22 @@ class Application {
             if (g.listener() >= 0) { server = true; }
             if (this.decl.attribute(g, 0, root, "Application") >= 0) { server = true; }
             if (server) {
-              port = g.wordAt(0, this.decl.single(g, 0, call.right));
+              if (call.right < 0) { return this.diagnostics.error(g, 0, 0, "expected listen port"); }
+              let params = g.nodeAt(0, call.right);
+              if (g.listener() >= 0) {
+                if (params.left >= 0) {
+                  let first = params.left;
+                  if (g.nodeAt(0, first).left >= 0) {
+                    startup = this.webProvider(g, params.right);
+                    if (startup < 0) { return this.diagnostics.error(g, 0, 0, "expected injected Web startup service"); }
+                    params = g.nodeAt(0, first);
+                    first = params.left;
+                  }
+                  renderer = this.webProvider(g, params.right);
+                  if (renderer < 0) { return this.diagnostics.error(g, 0, 0, "expected injected Web renderer"); }
+                  port = g.wordAt(0, this.decl.single(g, 0, first));
+                } else { port = g.wordAt(0, this.decl.single(g, 0, call.right)); }
+              } else { port = g.wordAt(0, this.decl.single(g, 0, call.right)); }
               op = "web";
             }
           }
@@ -737,13 +762,14 @@ class Application {
           if (this.decl.dependency(g, 0, g.wordAt(0, field)) != "HttpServer") { return -1; }
         }
         if (g.nodeAt(0, seq).left >= 0) {
+          if (renderer >= 0) { return this.diagnostics.error(g, 0, 0, "use a Web startup service for setup before rendering"); }
           // A Web app can run ordinary code before it starts listening.
           // Keep the dispatch section and resolve startup through the same
           // checked method body as other Native application entries.
           if (g.listener() >= 0) {
             let literal = this.integer(port);
             if (literal == "") { return this.diagnostics.error(g, 0, 0, "expected literal listen port"); }
-            let dispatch = this.lower(g, run, method, "web", literal, -2, out);
+            let dispatch = this.lower(g, run, method, "web", literal, -2, -1, -1, out);
             if (dispatch < 0) { return this.providerError(g, out); }
             return -3;
           }
@@ -769,7 +795,7 @@ class Application {
       port = this.integer(port);
       if (port == "") { return this.diagnostics.error(g, 0, 0, "expected literal listen port"); }
     }
-    let result = this.lower(g, run, method, op, port, serve, out);
+    let result = this.lower(g, run, method, op, port, serve, renderer, startup, out);
     if (result < 0) { return this.providerError(g, out); }
     return result;
   }

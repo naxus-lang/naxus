@@ -1,0 +1,47 @@
+import { nx_sys_web_text } from '@naxus/io/web-delivery-ffi';
+
+class WebDocument {
+  prefix(path: string): string {
+    if (path.length() < 3) { return ""; }
+    if (path.length() > 3) { if (path.codePointAt(3) != 47) { return ""; } }
+    let lang = path.substring(1, 3);
+    for (let i = 0; i < 2; i = i + 1) {
+      let point = lang.codePointAt(i);
+      if (point < 97) { return ""; }
+      if (point > 122) { return ""; }
+    }
+    if ((" " + nx_sys_web_text("languages") + " ").contains(" " + lang + " ")) { return path.substring(0, 3); }
+    return "";
+  }
+
+  path(path: string): string {
+    let url = path;
+    if (url.length() > 1) { if (url.endsWith("/")) { url = url.substring(0, url.length() - 1); } }
+    let base = this.prefix(url);
+    if (base == "") { return url; }
+    if (base == url) { return "/"; }
+    return url.substring(base.length(), url.length());
+  }
+
+  catalog(url: string): string {
+    let prefix = this.prefix(url);
+    if (prefix == "") { return ""; }
+    return nx_sys_web_text("/i18n" + prefix + ".json");
+  }
+
+  language(host: string, fallback: string, prefix: string): string {
+    if (prefix == "") { return host; }
+    let language = prefix.substring(1, prefix.length());
+    let mark = '<html lang="' + fallback + '">';
+    let at = host.indexOf(mark);
+    if (at < 0) { return host; }
+    return host.substring(0, at) + '<html lang="' + language + '">' + host.substring(at + mark.length(), host.length());
+  }
+
+  document(mount: string, fragment: string): string {
+    let host = nx_sys_web_text("host");
+    let at = host.indexOf(mount);
+    if (at < 0) { return ""; }
+    return host.substring(0, at) + fragment + host.substring(at + mount.length(), host.length());
+  }
+}

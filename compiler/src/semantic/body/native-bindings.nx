@@ -366,7 +366,9 @@ class NativeBindings {
       if (graph.uiDeclaration(file, "web/web-snapshot")) { return true; }
       if (graph.uiDeclaration(file, "web/web-routes")) { return true; }
       if (graph.uiDeclaration(file, "web/loopback-request")) { return true; }
-      if (graph.uiDeclaration(file, "public-get/public-settings") == false) { return false; }
+      if (graph.uiDeclaration(file, "web/web-document") == false) {
+        if (graph.uiDeclaration(file, "public-get/public-settings") == false) { return false; }
+      }
     } else {
       let listener = graph.apiServer();
       if (listener < 0) { return false; }

@@ -227,7 +227,9 @@ class Loader {
       if (options[j] == "/diagnostics") { console.log("source", path); }
       if (this.parser.matches(options[j], "buffer/", path)) { sourcePath = options[j + 1]; }
     }
-    let source = this.files.readText(sourcePath);
+    // The SDK marker contributes its identity, never a stale implementation.
+    let source = "";
+    if (path != packages + "/@naxus/ssr/server-views.nx") { source = this.files.readText(sourcePath); }
     for (let k = 0; k < count; k = k + 2) {
       if (this.parser.matches(options[k], "source/", path)) { source = options[k + 1]; }
     }
@@ -335,7 +337,9 @@ class Loader {
         graph.replaceNode(0, root, new Node { kind: app.kind, token: app.token, left: -1, right: -1 });
       }
     }
-    let directory = this.paths.parent(path);
+    let importer = path;
+    if (path == packages + "/@naxus/ssr/server-views.nx") { importer = graph.path(0); }
+    let directory = this.paths.parent(importer);
     let selected = -1;
     if (inspect >= 0) {
       if (this.modules.candidate(graph, id) == false) {
@@ -392,7 +396,7 @@ class Loader {
         if (builtin == false) {
           let names = nodes[i].left;
           let file = this.resolveIn(directory, spec, packages, names < 0);
-          file = this.imports.resolve(path, spec, file, names < 0, options);
+          file = this.imports.resolve(importer, spec, file, names < 0, options);
           let official = "";
           if (spec.startsWith("@naxus/")) {
             if (file != "") {
@@ -414,6 +418,21 @@ class Loader {
           if (file == "") { file = "NX2612 invalid import or undeclared dependency " + spec; }
           if (file.startsWith("NX26")) {
             return this.importError(graph, id, token.start, spec, packages, options, file);
+          }
+          // Resolve the checked Native view in the application's directory.
+          // Its relative row imports refer to the same declarations as the UI.
+          if (spec == "@naxus/ssr/server-views") {
+            if (this.screens.arguments(graph, this.screens.attribute(graph, packages)) == false) { return this.importError(graph, id, token.start, spec, packages, options, "server views require a registered Web application"); }
+            if (file != packages + "/@naxus/ssr/server-views.nx") { return this.importError(graph, id, token.start, spec, packages, options, "invalid ServerViews provider"); }
+            let ready = false;
+            for (let q = 0; q < options.length(); q = q + 2) {
+              if (options[q] == "/checked-views") { ready = true; }
+            }
+            if (ready == false) {
+              options.add("/request-views");
+              options.add(file);
+              return -1;
+            }
           }
           let published = false;
           if (spec.startsWith(".") == false) {

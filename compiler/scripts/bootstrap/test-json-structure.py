@@ -79,7 +79,7 @@ def check(name, text):
     if name.endswith("nxJsonStrict.mjs"):
         assert all(expr not in text for expr in ("parseInt(", "Number(token)", "BigInt(token)", ".findIndex("))
     if name.endswith("naxus_application_json.c"):
-        body = text.split("static Word decode_flat(", 1)[1].split("Word nx_app_decode(", 1)[0]
+        body = text.split("static int decode_fields(", 1)[1].split("Word nx_app_decode(", 1)[0]
         entry = text.split("Word nx_app_decode_checked(", 1)[1].split("}", 1)[0]
         for marker in ("legacy_reader", "exact_int", "nx_decimal", "strtod"):
             assert marker not in body and marker not in entry
@@ -360,8 +360,10 @@ def application(root, sdk, changed):
   ratio: double = 1.25;
   tags: List<string> = new List<string> {};
 }""")
+    (work / "group.nx").write_text('import { Amount } from "./amount.nx";\nstruct Group { items: List<Amount>; total: int; }')
     controller = work / "demo-controller.nx"
     controller.write_text("""import { Controller, Post, HttpRequest } from "@naxus/http";
+import { Group } from "./group.nx";
 import { Amount } from "./amount.nx";
 import { Settings } from "./settings.nx";
 import { Wide } from "./wide.nx";
@@ -379,6 +381,12 @@ class DemoController {
     let row = Json.decodeInput<Entry>(req.body, "");
     if (Json.peekDecodeOk() == false) { return Http.badRequest(Json.peekDecodeError()); }
     return Http.ok(Json.encode(row));
+  }
+  @Post("/group")
+  group(req: HttpRequest) {
+    let data = Json.decode<Group>(req.body);
+    if (Json.peekDecodeOk() == false) { return Http.badRequest(Json.peekDecodeError()); }
+    return Http.ok(Json.encode(data));
   }
   @Post("/integer")
   integer(req: HttpRequest) {
@@ -415,13 +423,20 @@ class DemoController {
     code = ir.read_text()
     assert code.count("define internal i32 @json.read(") == 1
     assert code.count("call i64 @nx_app_decode_checked(") == 5
-    assert code.count("ptrtoint (ptr @json.read to i64)") == 4
+    assert code.count("call i64 @nx_app_decode_tree(") == 1
+    assert code.count("ptrtoint (ptr @json.read to i64)") == 5
     assert code.count("define internal %row.JsonIntegerResult @JsonInteger.readSigned$") == 1
     assert "@nx_app_decode(" not in code
     expected = '{"id":"s","label":"初","n":-2,"enabled":true,"ratio":1.25,"tags":[]}'
     for profile, _ in NATIVE["PROFILES"]:
         flags = ["--release"] if profile == "release" else []
         with CONTRACT["server"](work, sdk, profile, flags) as post:
+            whole = '{"items":[{"n":1},{"n":-2}],"total":2}'
+            for malformed in ('null', '{}', '[null]', '[{}]', '[{"n":"1"}]', '[{"n":1},{"n":2.3}]',
+                              '[{"n":2147483648}]', '[{"n":1,"other":0}]'):
+                post("group", '{"items":' + malformed + ',"total":2}', 400, "$json")
+                post("group", whole, 200, whole)
+            post("group", '{"items":[],"total":0}', 200, '{"items":[],"total":0}')
             for path in ("declared", "request"):
                 post(path, '{}', 400, "id" if path == "request" else "$json")
                 post(path, '{"id":"k"}', 200, '{"id":"k","label":"initial"}')
@@ -458,7 +473,7 @@ class DemoController {
     tracked(work, sdk, code)
     plans(work, sdk)
     other = CONTRACT["materialize"](root / "mutant", "native")
-    for name in ("demo-controller.nx", "amount.nx", "settings.nx", "wide.nx", "entry.nx"):
+    for name in ("demo-controller.nx", "group.nx", "amount.nx", "settings.nx", "wide.nx", "entry.nx"):
         shutil.copyfile(work / name, other / name)
     with CONTRACT["server"](other, changed, "release", ["--release"]) as post:
         post("integer", '{"n":7}', 400, "$json")

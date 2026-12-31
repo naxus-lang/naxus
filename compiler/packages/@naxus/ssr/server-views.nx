@@ -1,0 +1,3 @@
+// In a checked Web application the loader supplies the methods from
+// the current Server routes before the Native graph is checked.
+class ServerViews {}

@@ -18,8 +18,6 @@ typedef struct NaxusListInt {
     NxRegion *region;
 } NaxusListInt;
 
-// Development SDKs link these operations from separate ListStorage members.
-#ifndef NAXUS_STANDARD_LIST_ROWS
 static void *grow_items(NxRegion *region, void *items, size_t *cap, size_t item_size) {
     if (*cap > SIZE_MAX / item_size / 2) {
         return NULL;
@@ -209,7 +207,6 @@ long long naxus_list_int_get(void *list, long long index) {
     }
     return l->items[(size_t)index];
 }
-#endif
 
 typedef struct NaxusListPtr {
     void **items;
@@ -230,7 +227,6 @@ _Static_assert(offsetof(NaxusListPtr, len) == 8 &&
                offsetof(NaxusListPtr, data) == 48, "value list ABI");
 #endif
 
-#ifndef NAXUS_STANDARD_LIST_ROWS
 // Validate once when establishing the row layout, then compare both fields.
 static int valid_row_layout(size_t stride, size_t align) {
     return stride && nx_valid_alignment(align) && !(stride & (align - 1));
@@ -369,9 +365,7 @@ void *naxus_list_ptr_get(void *list, long long index) {
     if (l->stride) return l->data + (size_t)index * l->stride;
     return l->items[(size_t)index];
 }
-#endif
 
-#ifndef NAXUS_STANDARD_LIST_ROWS
 extern NaxusString *naxus_string_dup(const NaxusString *);
 
 int naxus_list_string_get(void *list, long long index, NaxusString *out) {
@@ -446,7 +440,6 @@ int naxus_list_string_set(void *list, long long index, const NaxusString *val) {
     return 0;
 }
 
-#endif
 
 int naxus_list_int_remove(void *list, long long value) {
     NaxusListInt *l = list;
@@ -465,7 +458,6 @@ int naxus_list_int_remove(void *list, long long value) {
     return 0;
 }
 
-#ifndef NAXUS_STANDARD_LIST_ROWS
 int naxus_list_int_pop(void *list, long long *out) {
     NaxusListInt *l = list;
     if (l == NULL || l->len == 0) {
@@ -483,7 +475,6 @@ int naxus_list_int_set(void *list, long long index, long long value) {
     l->items[(size_t)index] = value;
     return 0;
 }
-#endif
 
 typedef struct NaxusListF64 {
     double *items;
@@ -492,7 +483,6 @@ typedef struct NaxusListF64 {
     NxRegion *region;
 } NaxusListF64;
 
-#ifndef NAXUS_STANDARD_LIST_ROWS
 void *naxus_list_f64_in(NxRegion *region, size_t capacity, size_t stride, size_t align) {
     NaxusListF64 *l;
     size_t width = sizeof(*l->items);
@@ -560,7 +550,6 @@ int naxus_list_f64_set(void *list, long long index, double value) {
     l->items[(size_t)index] = value;
     return 0;
 }
-#endif
 
 int naxus_list_f64_remove(void *list, double value) {
     NaxusListF64 *l = list;
@@ -579,7 +568,6 @@ int naxus_list_f64_remove(void *list, double value) {
     return 0;
 }
 
-#ifndef NAXUS_STANDARD_LIST_ROWS
 int naxus_list_f64_pop(void *list, double *out) {
     NaxusListF64 *l = list;
     if (l == NULL || l->len == 0) {
@@ -588,7 +576,6 @@ int naxus_list_f64_pop(void *list, double *out) {
     *out = l->items[--l->len];
     return 1;
 }
-#endif
 
 typedef struct NaxusListBool {
     char *items;
@@ -597,7 +584,6 @@ typedef struct NaxusListBool {
     NxRegion *region;
 } NaxusListBool;
 
-#ifndef NAXUS_STANDARD_LIST_ROWS
 void *naxus_list_bool_in(NxRegion *region, size_t capacity, size_t stride, size_t align) {
     NaxusListBool *l;
     size_t width = sizeof(*l->items);
@@ -665,7 +651,6 @@ int naxus_list_bool_set(void *list, long long index, char value) {
     l->items[(size_t)index] = value;
     return 0;
 }
-#endif
 
 int naxus_list_bool_remove(void *list, char value) {
     NaxusListBool *l = list;
@@ -684,7 +669,6 @@ int naxus_list_bool_remove(void *list, char value) {
     return 0;
 }
 
-#ifndef NAXUS_STANDARD_LIST_ROWS
 int naxus_list_bool_pop(void *list, char *out) {
     NaxusListBool *l = list;
     if (l == NULL || l->len == 0) {
@@ -851,4 +835,3 @@ int naxus_list_ptr_reserve(NaxusListPtr *l, size_t count, size_t stride, size_t 
     l->alignment = align;
     return 1;
 }
-#endif

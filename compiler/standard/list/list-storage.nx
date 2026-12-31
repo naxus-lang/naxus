@@ -407,33 +407,34 @@ class ListStorage {
     return u64(1);
   }
 
-  // Skip only complete groups with no match. Search the first candidate
-  // group or the short tail in order, including duplicate values.
-  firstBlock(items: u64, n: u64, value: u64, width: u64, floating: boolean): u64 {
-    let end = n & u64(-4);
-    for (let i = u64(0); i < end; i = i + u64(4)) {
-      let start = items + i * width;
-      let a = this.mismatch(start, value, width, floating);
-      let b = this.mismatch(start + width, value, width, floating);
-      let c = this.mismatch(start + width * u64(2), value, width, floating);
-      let d = this.mismatch(start + width * u64(3), value, width, floating);
-      if (a + b + c + d < u64(4)) { return i; }
+  // Stop at the first equal element, including either sign of zero.
+  firstIndex(items: u64, n: u64, value: u64, width: u64, floating: boolean): u64 {
+    for (let i = u64(0); i < n; i = i + u64(1)) {
+      if (this.mismatch(items + i * width, value, width, floating) == u64(0)) { return i; }
     }
-    return end;
+    return n;
   }
 
   removeScalar(p: u64, value: u64, width: u64, floating: boolean): int {
     let n = this.length(p);
     if (n == u64(0)) { return 0; }
     let items = nx_load_word(p);
-    let first = this.firstBlock(items, n, value, width, floating);
-    for (let i = first; i < n; i = i + u64(1)) {
-      if (this.mismatch(items + i * width, value, width, floating) == u64(0)) {
-        this.erase(p, items, i, width);
-        return 1;
-      }
+    let i = this.firstIndex(items, n, value, width, floating);
+    if (i == n) { return 0; }
+    // Byte indices are already offsets. For a word, scale the suffix
+    // once and reuse its destination when forming the source address.
+    if (width == u64(1)) {
+      let after = i + u64(1);
+      nx_move_bytes(items + i, items + after, n - after);
+      nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), this.length(p) - u64(1));
+    } else {
+      let last = n - u64(1);
+      let at = items + i * width;
+      nx_move_bytes(at, at + width, (last - i) * width);
+      let length = p + u64(offsetOf<ListBuffer>("length"));
+      nx_store_word(length, nx_load_word(length) - u64(1));
     }
-    return 0;
+    return 1;
   }
 
   intRemove(p: u64, value: u64): int {
@@ -441,9 +442,7 @@ class ListStorage {
   }
 
   floatRemove(p: u64, value: u64): int {
-    let needle = nx_float_value(value);
-    if (needle == needle) { return this.removeScalar(p, value, u64(8), true); }
-    return 0;
+    return this.removeScalar(p, value, u64(8), true);
   }
 
   byteRemove(p: u64, value: u64): int {

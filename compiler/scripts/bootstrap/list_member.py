@@ -22,7 +22,7 @@ UNITS = {"list-read": READ, "list-length": "naxus_list_ptr_len",
          "list-ptr-new": "naxus_list_ptr_new", "list-ptr-in": "naxus_list_ptr_in"}
 UNITS.update({f"list-{kind}-{op}": f"naxus_list_{kind}_{op}"
               for kind in ("int", "bool", "f64")
-              for op in ("new", "in", "free", "len", "get", "set", "clone", "pop", "push")})
+              for op in ("new", "in", "free", "len", "get", "set", "clone", "pop", "push", "remove")})
 
 UNITS.update({f"list-{kind}-reserve": f"naxus_list_{kind}_reserve"
               for kind in ("int", "bool", "f64", "string", "boxed", "ptr")})
@@ -30,6 +30,19 @@ UNITS.update({f"list-{kind}-reserve": f"naxus_list_{kind}_reserve"
 UNITS.update({f"list-string-{op.replace('_', '-')}": "naxus_list_string_" + op
               for op in ("new", "in", "push", "push_cstr", "set", "pop", "remove", "free")})
 UNITS["list-string-view"] = "naxus_list_string_get"
+
+# Match the order of the three scalar scans formerly in list.o. They are
+# independent members so that a single lookup cannot pull in another type.
+SCALAR_SCANS = tuple(f"list-{kind}-remove" for kind in ("int", "f64", "bool"))
+SCAN_SYMBOLS = {UNITS[key] for key in SCALAR_SCANS}
+
+
+def archive_units(core, units):
+    pos = core.index("list.c")
+    scans = tuple(name + ".ll" for name in SCALAR_SCANS)
+    rest = tuple(name for name in units if name not in scans)
+    return core[:pos] + scans + core[pos + 1:] + rest
+
 
 # C ABI only. The first character is the result. Trailing arguments not
 # present on the Naxus side are reserved layout or clone callback slots.
@@ -68,12 +81,13 @@ def exports():
         yield "naxus_list_" + name, signature, method, len(signature) - 1
 
 
-def bridge(name, signature, method, count, owner="ListStorage", *, alignment=None):
+def bridge(name, signature, method, count, owner="ListStorage", *, alignment=None, non_leaf=False):
     result = TYPES[signature[0]]
     params = [TYPES[t] for t in signature[1:]]
     fields = ", ".join(f"{ty} %a{i}" for i, ty in enumerate(params))
     align = f" align {alignment}" if alignment else ""
-    lines = [f"define {result} @{name}({fields}){align} {{",
+    frame = ' "frame-pointer"="non-leaf"' if non_leaf else ""
+    lines = [f"define {result} @{name}({fields}){frame}{align} {{",
              "%error = alloca { i1, ptr, i64, i32, i1 }", "store i1 false, ptr %error"]
     args = ["ptr null"]
     for i, ty in enumerate(params[:count]):
@@ -138,9 +152,15 @@ def checked(work, compiler, source, public):
     module = work / "bridge.ll"
     # Avoid splitting the unoptimized scalar length accessors across
     # 64-byte boundaries. Keep the ordinary alignment for row operations.
-    entries = (bridge(name, sig, method, count,
-                      alignment=64 if method == "length" and name != UNITS["list-length"] else 16)
-               for name, sig, method, count in bindings)
+    entries = []
+    for name, sig, method, count in bindings:
+        # Preserve the platform C alignment and non-leaf frame for scans
+        # with one memmove. Avoid adding padding between adjacent scans.
+        if name in SCAN_SYMBOLS:
+            entries.append(bridge(name, sig, method, count, non_leaf=True))
+        else:
+            alignment = 64 if method == "length" and name != UNITS["list-length"] else 16
+            entries.append(bridge(name, sig, method, count, alignment=alignment))
     module.write_text(ir + "\n" + "\n".join(entries))
     return module
 
@@ -249,6 +269,14 @@ def development_units(sdk, work, *, compiler=None, source=SOURCE):
     return paths
 
 
+def codegen_flags(unit, level):
+    # In the Debug scalar scan keep the cursor in a register across the
+    # loop back edge. The member still uses -O0, like string equality.
+    if level == 0 and Path(unit).stem in SCALAR_SCANS:
+        return ["-mllvm", "-optimize-regalloc=1"]
+    return []
+
+
 def tracked_sources(sdk, work, implementation):
     """Instrument the reference, development selection or all Naxus methods."""
     from llvm_object import native_ir
@@ -263,10 +291,7 @@ def tracked_sources(sdk, work, implementation):
         assert "sanitize_address" in ir
         source.write_text(ir)
         source = native_ir(source)
-        if selection:
-            sources.extend(["-DNAXUS_STANDARD_LIST_ROWS", source])
-        else:
-            sources = [source]
+        sources = [source]
     return sources
 
 
@@ -274,40 +299,48 @@ def prepare(sdk, work):
     from llvm_object import ir_object
     trial = work / "trial"
     shutil.copytree(sdk, trial)
-    public = {name for name, *_ in exports()} - set(UNITS.values())
-    # The packaged SDK uses a single C member. For that input only,
-    # reproduce the development split inside the disposable trial.
-    split = "list-read.o" in subprocess.check_output(
-        ["/usr/bin/ar", "t", sdk / "lib/libnaxus_core.a"], text=True).splitlines()
-    if not split:
-        read = development_units(sdk, work / "read")
-    unit = member(sdk, work / "member", public=public)
-    for suffix, opt in (("_debug", "-O0"), ("", "-O2")):
+    expected = {name for name, *_ in exports()}
+    assert len(UNITS) == len(expected) and set(UNITS.values()) == expected
+    # Rebuild all operations from checked Naxus in a private copy. A source
+    # SDK has one C member instead of a member per operation.
+    units = development_units(sdk, work / "members")
+    names = {(key + ".o").encode() for key in UNITS}
+    for suffix, level in (("_debug", 0), ("", 2)):
         archive = trial / "lib" / f"libnaxus_core{suffix}.a"
-        obj = work / "list.o"
-        ir_object(unit, obj, opt)
-        symbols = subprocess.check_output(["nm", "-gUj", obj], text=True).splitlines()
-        assert sorted(symbols) == sorted("_" + n for n in public)
-        imports = subprocess.check_output(["nm", "-uj", obj], text=True)
-        assert "naxus_list_" not in imports and "naxus_map_" not in imports
         original = sdk / "lib" / archive.name
         before = subprocess.check_output(["/usr/bin/ar", "t", original]).splitlines()
-        assert before.count(b"list.o") == 1
-        assert all(before.count((key + ".o").encode()) == int(split) for key in UNITS)
-        objects = [obj]
+        split = b"list-read.o" in before
+        assert before.count(b"list.o") == int(not split)
+        assert all(before.count(name) == int(split) for name in names)
+        if split:
+            scans = [(key + ".o").encode() for key in SCALAR_SCANS]
+            first = before.index(scans[0])
+            assert before[first:first + len(scans)] == scans
+        objects = []
+        for name, source in units.items():
+            obj = work / (source.stem + ".o")
+            ir_object(source, obj, f"-O{level}", *codegen_flags(name, level))
+            expected_symbol = "_" + UNITS[source.stem]
+            assert subprocess.check_output(["nm", "-gUj", obj], text=True).splitlines() == [expected_symbol]
+            imports = subprocess.check_output(["nm", "-uj", obj], text=True)
+            assert "naxus_list_" not in imports and "naxus_map_" not in imports
+            objects.append(obj)
         if not split:
-            for source in read.values():
-                objects.append(work / (source.stem + ".o"))
-                ir_object(source, objects[-1], opt)
+            subprocess.run(["/usr/bin/ar", "d", archive, "list.o"], check=True)
         subprocess.run(["/usr/bin/ar", "rcs", archive, *objects], check=True,
                        env={**os.environ, "ZERO_AR_DATE": "1"})
-        expected_names = before + [item.name.encode() for item in objects[1:]]
+        expected_names = before.copy()
+        if not split:
+            expected_names.remove(b"list.o")
+            expected_names.extend(item.name.encode() for item in objects)
         assert subprocess.check_output(["/usr/bin/ar", "t", archive]).splitlines() == expected_names
         # The archive index records offsets and is rebuilt by ar.
         for filename in before:
-            if filename != b"list.o" and not filename.startswith(b"__.SYMDEF"):
-                expected = subprocess.check_output(["/usr/bin/ar", "p", original, filename])
-                assert expected and subprocess.check_output(["/usr/bin/ar", "p", archive, filename]) == expected
+            if filename == b"list.o" or filename.startswith(b"__.SYMDEF"):
+                continue
+            original_bytes = subprocess.check_output(["/usr/bin/ar", "p", original, filename])
+            actual = subprocess.check_output(["/usr/bin/ar", "p", archive, filename])
+            assert original_bytes and actual == original_bytes, filename
         table = subprocess.check_output(["nm", "-gUj", archive], text=True).splitlines()
         assert sorted(s[1:] for s in table if s.startswith("_naxus_list_")) == sorted(n for n, *_ in exports())
         assert "_main" not in table and "_nx_load_word" not in table

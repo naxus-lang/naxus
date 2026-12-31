@@ -1,4 +1,4 @@
-import { Controller, Get, Post, HttpRequest } from '@naxus/http';
+import { Controller, Get, Post, HttpRequest, HttpResponse } from '@naxus/http';
 import { Probe } from './probe.nx';
 
 @Controller("/api")
@@ -7,6 +7,12 @@ class ProbeController {
 
   @Get("/health")
   health() { return Http.ok("ok"); }
+
+  @Post("/authorize")
+  authorize(req: HttpRequest) {
+    if (this.probe.location(req.body) == false) { return Http.badRequest("invalid"); }
+    return new HttpResponse { status: 302.0, body: "", contentType: "" };
+  }
 
   @Get("/keys")
   keys() { return Http.ok(this.probe.keys()); }

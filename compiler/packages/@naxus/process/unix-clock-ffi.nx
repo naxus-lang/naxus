@@ -1,0 +1,2 @@
+// POSIX time_t on the supported 64-bit native targets.
+extern "C" function time(out: Ptr<i64>): i64;

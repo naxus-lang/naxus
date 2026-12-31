@@ -1,0 +1,8 @@
+import { RequestPermit } from '@naxus/http/request-io';
+
+// The permit is borrowed, never retained across calls. All payloads are
+// copied. The caller owns the layout and expiry policy.
+extern "C" function nx_web_array_init(permit: NativeHandle<RequestPermit>, size: i64): CInt;
+extern "C" function nx_web_array_number(permit: NativeHandle<RequestPermit>, offset: i64): i64;
+extern "C" function nx_web_array_read(permit: NativeHandle<RequestPermit>, offset: i64, out: Ptr<u8>, size: CSize): CInt;
+extern "C" function nx_web_array_write(permit: NativeHandle<RequestPermit>, offset: i64, tag: i64, data: CBytes, size: CSize): CInt;

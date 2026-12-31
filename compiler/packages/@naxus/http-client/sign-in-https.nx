@@ -1,4 +1,5 @@
 import { FormField } from './form-field.nx';
+import { nx_web_https_location } from './request-net-ffi.nx';
 import { JsonReply } from './json-reply.nx';
 import { JsonExchange } from './json-exchange.nx';
 import { nx_web_now } from '@naxus/http/request-io';
@@ -52,6 +53,28 @@ object SignInHttps {
       }
     }
     return encoded + part;
+  }
+
+  // Set Location only on an active API request. Configuration chooses
+  // the endpoint. An encoded form value cannot supply a new authority.
+  redirect(fields: List<FormField>): boolean {
+    let call = new JsonExchange { until: 0, limit: 2048, end: "" };
+    if (call.target(this.host, this.port, this.path) == false) { return false; }
+    if (this.path.contains("?")) { return false; }
+    if (fields.length() > 64) { return false; }
+    let authority = this.host;
+    if (this.port != 443) { authority = authority + ":" + call.decimal(this.port); }
+    let location = this.path;
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let field = fields[i];
+      if (field.name == "") { return false; }
+      if (field.name.byteLength() > 256) { return false; }
+      if (field.value.byteLength() > 2048) { return false; }
+      if (i == 0) { location = location + "?"; } else { location = location + "&"; }
+      location = location + this.encode(field.name) + "=" + this.encode(field.value);
+      if (location.byteLength() > 2048) { return false; }
+    }
+    return int(nx_web_https_location(authority, CSize(authority.byteLength()), location, CSize(location.byteLength()))) == 1;
   }
 
   postForm(fields: List<FormField>): JsonReply {

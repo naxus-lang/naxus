@@ -108,7 +108,7 @@ typedef struct {
   Gate *gate;
   int checked_out;
 } Permit;
-enum { GateCount = 4 };
+enum { GateCount = 5 };
 typedef struct {
   pthread_mutex_t lock;
   Gate gates[GateCount];
@@ -488,6 +488,73 @@ void nx_web_store(void *permit, void *value) {
   if (value)
     g->drop(value);
 }
+// A fixed-size byte array belongs to a server, not to a request stack.
+// The caller holds the gate's only permit for the entire read/modify/write.
+// The existing gate owns and destroys the allocation, including on shutdown.
+typedef struct {
+  size_t size;
+  unsigned char bytes[];
+} WebArray;
+
+static void *new_web_array(const char *key) {
+  size_t size = (size_t)strtoull(key, NULL, 10);
+  if (!size || size > 16 * 1024 * 1024) return NULL;
+  WebArray *a = calloc(1, sizeof *a + size);
+  if (a) a->size = size;
+  return a;
+}
+
+static void drop_web_array(void *ptr) {
+  WebArray *a = ptr;
+  volatile unsigned char *p = a->bytes;
+  for (size_t i = 0; i < a->size; ++i) p[i] = 0;
+  free(a);
+}
+
+int nx_web_array_init(void *permit, int64_t size) {
+  if (!permit || ((Permit *)permit)->gate->limit != 1 || size <= 0 || size > 16 * 1024 * 1024)
+    return 0;
+  char key[32];
+  snprintf(key, sizeof key, "%lld", (long long)size);
+  WebArray *a = nx_web_take(permit, key, new_web_array, drop_web_array);
+  if (!a) return 0;
+  nx_web_store(permit, a);
+  return 1;
+}
+
+static unsigned char *web_array_range(void *permit, int64_t offset, size_t size) {
+  if (!permit || offset < 0) return NULL;
+  Gate *g = ((Permit *)permit)->gate;
+  if (g->open != new_web_array || g->limit != 1 || !g->used) return NULL;
+  WebArray *a = g->idle[0];
+  if (size > a->size || (uint64_t)offset > a->size - size) return NULL;
+  return a->bytes + offset;
+}
+
+int64_t nx_web_array_number(void *permit, int64_t offset) {
+  int64_t n;
+  unsigned char *p = web_array_range(permit, offset, sizeof n);
+  if (!p) return -1;
+  memcpy(&n, p, sizeof n);
+  return n;
+}
+
+int nx_web_array_read(void *permit, int64_t offset, void *out, size_t size) {
+  unsigned char *p = web_array_range(permit, offset, size);
+  if (!p || !out) return 0;
+  memcpy(out, p, size);
+  return 1;
+}
+
+int nx_web_array_write(void *permit, int64_t offset, int64_t n, const void *data, size_t size) {
+  if (size > SIZE_MAX - sizeof n || !data) return 0;
+  unsigned char *p = web_array_range(permit, offset, sizeof n + size);
+  if (!p) return 0;
+  memcpy(p, &n, sizeof n);
+  memcpy(p + sizeof n, data, size);
+  return 1;
+}
+
 int nx_web_waiting(int64_t slot) {
   if (!nx_web_active() || slot < 0 || slot >= GateCount)
     return -1;
@@ -650,8 +717,7 @@ int64_t nx_sys_web_reply(int64_t status, const NaxusString *reason,
 }
 #endif
 
-int nx_web_location(const NaxusString *target) {
-  if (!nx_web_active() || !local_path(target, 1)) return 0;
+static int append_location(const NaxusString *target) {
   Client *c = thread->current;
   if (c->redirect) return 0;
   char line[2070];
@@ -659,6 +725,31 @@ int nx_web_location(const NaxusString *target) {
   if (n <= 0 || (size_t)n >= sizeof line || !nx_http_append_field(&c->fields, &c->field_bytes, line, (size_t)n)) return 0;
   c->redirect = 1;
   return 1;
+}
+
+int nx_web_location(const NaxusString *target) {
+  if (!nx_web_active() || !local_path(target, 1)) return 0;
+  return append_location(target);
+}
+
+// The SDK supplies a validated HTTPS authority and a separately encoded
+// local path. Do not relax nx_web_location's local-only contract.
+int nx_web_https_location(const char *host, size_t length, const char *path, size_t size) {
+  if (!nx_web_active() || !host || !path || !length || length > 259 ||
+      size > 2048 - 8 - length) return 0;
+  for (size_t i = 0; i < length; ++i) {
+    unsigned char c = host[i];
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':')) return 0;
+  }
+  NaxusString suffix = {path, size};
+  if (!local_path(&suffix, 1)) return 0;
+  char text[2048];
+  memcpy(text, "https://", 8);
+  memcpy(text + 8, host, length);
+  memcpy(text + 8 + length, path, size);
+  NaxusString url = {text, 8 + length + size};
+  return append_location(&url);
 }
 
 // Encode one decoded query value. It cannot extend the chosen path or

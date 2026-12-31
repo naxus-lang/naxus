@@ -79,6 +79,7 @@ def check_timer_cases(directory, compile_case, ir, self_hosted):
         run([*flags, "-DTEST_ABI", "-o", exe], check=True)
         run([exe], timeout=5, check=True)
 
+    entries = (("host", "clock"), ("baremetal", "clock"), ("host", "reactor"))
     if not self_hosted:
         # Encode notification order and count. The driver repeats each case at 0, 1 and 1000 ms.
         for delay, inputs, end, value, elapsed in (
@@ -87,6 +88,14 @@ def check_timer_cases(directory, compile_case, ir, self_hosted):
             (0, "s.next(12); s.next(42);", "", 1242, 0),
             (0, "s.next(12); s.next(42);", "await sub.join();", 1242, 0),
             (0, "s.next(42);", "sub.unsubscribe();", 0, 0),
+            (0, "", "await sub.join();", 0, 0),
+            (0, "s.next(42);", "await sub.unsubscribeAsync();", 0, 0),
+            (0, "s.next(12); s.next(42);", "await sub.join(); await sub.join(); s.complete();", 1242, 0),
+            (5, "s.next(12); await Task.sleep(4); s.next(42);", "await sub.join();", 42, 9),
+            (5, "s.next(12); await Task.sleep(5); s.next(42);", "await sub.join();", 1242, 10),
+            (5, "s.next(12); await Task.sleep(6); s.next(42);", "await sub.join();", 1242, 11),
+            (5, "s.next(42); await Task.sleep(2);", "await sub.join();", 42, 5),
+            (5, "s.next(42); await Task.sleep(6);", "await sub.join();", 42, 6),
             (2, "s.next(12); s.next(42);", "", 42, 0),
             (2, "s.next(12); s.next(42);", "await sub.join();", 42, 2),
         ):
@@ -100,14 +109,15 @@ def check_timer_cases(directory, compile_case, ir, self_hosted):
                 return double(this.last);
               }}
             }}"""
-            for entry in ("host", "baremetal"):
-                compile_case(program, "--entry", entry, "--async-driver", "clock")
-                run([clang, "-O2", ir, drivers["clock"], "-o", exe], check=True)
+            for entry, driver in entries:
+                extra = ["--async-driver", "clock"] if driver == "clock" else []
+                compile_case(program, "--entry", entry, *extra)
+                run([clang, "-O2", ir, drivers[driver], "-o", exe], check=True)
                 actual = check_output([exe], timeout=5, text=True)
-                assert actual == f"0 {value} {elapsed}\n" * 3, (program, entry, actual)
+                assert actual == f"0 {value} {elapsed}\n" * 3, (program, entry, driver, actual)
 
     for program, status, value, elapsed in cases():
-        for entry, driver in (("host", "clock"), ("baremetal", "clock"), ("host", "reactor")):
+        for entry, driver in entries:
             extra = ["--async-driver", "clock"] if driver == "clock" else []
             compile_case(program, "--entry", entry, *extra)
             text = ir.read_text()

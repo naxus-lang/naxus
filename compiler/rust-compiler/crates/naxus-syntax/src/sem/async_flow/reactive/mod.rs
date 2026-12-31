@@ -163,7 +163,7 @@ impl Lower<'_> {
 }
 #[derive(Clone)]
 struct Timing {
-    trailing: bool,
+    pending: Option<String>,
     ns: i64,
     deadline: String,
     value: String,

@@ -145,17 +145,21 @@ impl Lower<'_> {
             }
             if let Some(key) = r.handles.get(n) {
                 if matches!(method.as_str(), "unsubscribe" | "unsubscribeAsync")
-                    && let Some(q) = r
+                    && let Some(site) = r
                         .sources
                         .values()
                         .flat_map(|s| &s.sites)
                         .find(|s| s.active == *key)
-                        .and_then(|s| s.queue.as_ref())
                 {
-                    if q.job.is_some() {
-                        out.push(q.cancel());
+                    if let Some(pending) = site.timing.as_ref().and_then(|t| t.pending.as_ref()) {
+                        out.push(assign(pending, Expr::Bool(false)));
                     }
-                    out.push(assign(&q.count, Expr::Int(0)));
+                    if let Some(q) = &site.queue {
+                        if q.job.is_some() {
+                            out.push(q.cancel());
+                        }
+                        out.push(assign(&q.count, Expr::Int(0)));
+                    }
                 }
                 if awaited.is_some() && args.is_empty() && type_args.is_empty() && name.is_none() {
                     self.require_async()?;
@@ -502,7 +506,7 @@ impl Lower<'_> {
                 return Err(err("時間演算子は数値・boolean の同期購読に対応します"));
             }
             Some(Timing {
-                trailing,
+                pending: trailing.then(|| self.flag(out, Expr::Bool(false))),
                 ns: ms * 1000000,
                 deadline: self.flag(out, Expr::Int(0)),
                 value: self.flag(out, scalar_default(&item)?),

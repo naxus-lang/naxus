@@ -79,6 +79,33 @@ def check_timer_cases(directory, compile_case, ir, self_hosted):
         run([*flags, "-DTEST_ABI", "-o", exe], check=True)
         run([exe], timeout=5, check=True)
 
+    if not self_hosted:
+        # Encode notification order and count. The driver repeats each case at 0, 1 and 1000 ms.
+        for delay, inputs, end, value, elapsed in (
+            (0, "s.next(42);", "", 42, 0),
+            (0, "s.next(42);", "await sub.join();", 42, 0),
+            (0, "s.next(12); s.next(42);", "", 1242, 0),
+            (0, "s.next(12); s.next(42);", "await sub.join();", 1242, 0),
+            (0, "s.next(42);", "sub.unsubscribe();", 0, 0),
+            (2, "s.next(12); s.next(42);", "", 42, 0),
+            (2, "s.next(12); s.next(42);", "await sub.join();", 42, 2),
+        ):
+            program = f"""class App {{
+              private last: int;
+              record(x: int): void {{ this.last = this.last * 100 + x; }}
+              async run() {{
+                let s = new Subject<int>();
+                let sub = s.debounce({delay}).subscribe(x => this.record(x));
+                {inputs} {end} s.complete();
+                return double(this.last);
+              }}
+            }}"""
+            for entry in ("host", "baremetal"):
+                compile_case(program, "--entry", entry, "--async-driver", "clock")
+                run([clang, "-O2", ir, drivers["clock"], "-o", exe], check=True)
+                actual = check_output([exe], timeout=5, text=True)
+                assert actual == f"0 {value} {elapsed}\n" * 3, (program, entry, actual)
+
     for program, status, value, elapsed in cases():
         for entry, driver in (("host", "clock"), ("baremetal", "clock"), ("host", "reactor")):
             extra = ["--async-driver", "clock"] if driver == "clock" else []

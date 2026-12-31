@@ -8,6 +8,9 @@ impl Lower<'_> {
         missing: &str,
     ) -> Result<Vec<Stmt>> {
         let mut body = vec![assign(&site.active, Expr::Bool(false))];
+        if let Some(pending) = site.timing.as_ref().and_then(|t| t.pending.as_ref()) {
+            body.push(assign(pending, Expr::Bool(false)));
+        }
         if let Some(q) = site.queue.as_ref().filter(|q| q.batch()) {
             body.push(q.cancel());
         }
@@ -117,17 +120,16 @@ impl Lower<'_> {
         let now = self.save(&mut body, event(35, vec![]), None);
         let due = binary(now.clone(), ">=", var(&t.deadline));
         let update = assign(&t.deadline, binary(now, "+", Expr::Int(t.ns)));
-        if t.trailing {
+        if let Some(pending) = &t.pending {
             let emit = self.deliver(site, var(&t.value), env)?;
-            body.push(guard(
-                due,
-                vec![guard(
-                    binary(var(&t.deadline), "!=", Expr::Int(0)),
-                    vec![emit],
-                )],
-            ));
-            body.push(assign(&t.value, input));
-            body.push(update);
+            let flush = vec![assign(pending, Expr::Bool(false)), emit];
+            body.push(guard(var(pending), vec![guard(due, flush)]));
+            let replace = vec![
+                assign(&t.value, input),
+                update,
+                assign(pending, Expr::Bool(true)),
+            ];
+            body.push(guard(var(&site.active), replace));
         } else {
             body.push(guard(due, vec![update, self.deliver(site, input, env)?]));
         }
@@ -141,7 +143,10 @@ impl Lower<'_> {
         out: &mut Vec<Stmt>,
         wait: bool,
     ) -> Result<()> {
-        let Some(t) = site.timing.as_ref().filter(|t| t.trailing) else {
+        let Some(t) = site.timing.as_ref() else {
+            return Ok(());
+        };
+        let Some(pending) = &t.pending else {
             return Ok(());
         };
         let mut body = vec![];
@@ -161,11 +166,11 @@ impl Lower<'_> {
             sleep.push(Stmt::Expr(event(16, vec![id])));
             body.push(guard(binary(left, ">", Expr::Int(0)), sleep));
         }
-        body.push(assign(&t.deadline, Expr::Int(0)));
+        body.push(assign(pending, Expr::Bool(false)));
         body.push(self.deliver(site, var(&t.value), env)?);
         out.push(guard(
             var(&site.active),
-            vec![guard(binary(var(&t.deadline), "!=", Expr::Int(0)), body)],
+            vec![guard(var(pending), body)],
         ));
         Ok(())
     }

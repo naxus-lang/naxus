@@ -153,7 +153,10 @@ impl FunctionEmitter<'_> {
             };
             return Ok((self.instruction(format!("{inst} {t} {l}, {count}")), n.ty()));
         }
-        if !n.float() && matches!(op, "/" | "%") {
+        // Clock entries reject even unreachable traps. A positive int literal
+        // rules out both division by zero and signed MIN / -1 overflow.
+        let positive_int = n == Numeric::I64 && r.parse::<i64>().is_ok_and(|v| v > 0);
+        if !n.float() && matches!(op, "/" | "%") && !positive_int {
             let mut bad = self.instruction(format!("icmp eq {t} {r}, 0"));
             if n.signed() {
                 let min = -(1i128 << (n.bits() - 1));

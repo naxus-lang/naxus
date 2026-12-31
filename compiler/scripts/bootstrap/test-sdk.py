@@ -208,11 +208,15 @@ def assemble(work, destination, server, *, development=False):
     report = json.loads((work / "report.json").read_text())
     binary = work / "release-3/naxus"
     assert digest(binary) == report["products"]["release-2"]["naxus"] == report["products"]["release-3"]["naxus"]
+    return assemble_with(work, destination, server, binary, report["input"], development=development)
+
+
+def assemble_with(work, destination, server, binary, inputs, *, development=False):
     destination.mkdir()
     (destination / "bin").mkdir()
     shutil.copy2(binary, destination / "bin/naxus")
     shutil.copy2(server, destination / "bin/naxus-lsp")
-    for name, expected in report["input"].items():
+    for name, expected in inputs.items():
         if development and name.startswith("standard/"):
             assert digest(work / name) == expected
         if not name.startswith("SDK 日本/"):

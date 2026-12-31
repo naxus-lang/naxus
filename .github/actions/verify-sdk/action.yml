@@ -61,24 +61,24 @@ runs:
       working-directory: naxus
       shell: bash
       run: bash .github/actions/verify-sdk/standalone-rust.sh
-    - name: Verify the packaged SDK, isolated installation and regressions
+    - name: Assemble the SDK and run independent checks
       working-directory: naxus
       shell: bash
       env:
         NAXUS_CI_TOOLCHAIN: ${{ steps.tools.outputs.directory }}
       run: |
         export NAXUS_EARLY_SURVEY=1
-        if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
-          export NAXUS_DISTRIBUTE_SDK=1
-        fi
         rustup component add rust-docs --toolchain 1.88.0
-        mise run --jobs 3 --output interleave check-release ::: check-sdk-regressions
+        if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+          python3 -B .github/actions/verify-sdk/test_regression.py
+          python3 -B .github/actions/verify-sdk/test_distribution.py
+          export NAXUS_DEFER_STAGES=1
+          mise run --jobs 3 --output interleave package-mise ::: package-vsix ::: check-source-regressions
+        else
+          mise run --jobs 3 --output interleave check-release ::: check-sdk-regressions
+        fi
     - name: Source preview
+      if: github.event_name != 'push' || github.ref != 'refs/heads/main'
       working-directory: naxus
       shell: bash
-      run: |
-        mise run aot | tee "$RUNNER_TEMP/di.log"
-        grep -Fx naxus "$RUNNER_TEMP/di.log"
-        cd compiler
-        python3 -B scripts/check-preview-web.py
-        python3 -B scripts/check-preview.py
+      run: bash .github/actions/verify-sdk/source-preview.sh

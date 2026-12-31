@@ -142,20 +142,36 @@ def check_references(stages):
 
 
 # The self-hosted stages start from a pinned Naxus compiler, independent of
-# the Rust reference tools. Never assemble a package until both have passed.
-with ThreadPoolExecutor(max_workers=1) as worker:
-    rust = worker.submit(build_rust_tools)
-    early = check_references if os.getenv("NAXUS_EARLY_SURVEY") == "1" else None
-    work = runpy.run_path('scripts/bootstrap/test-stages.py')['main'](seed, early)
-    rust.result()
-pack(archive, files)
+# the Rust reference tools. Only main CI hands an unpromoted Release stage 2
+# candidate to other jobs. Local packages and releases finish all stages here.
 sdk_tools = runpy.run_path('scripts/bootstrap/test-sdk.py')
+stages = runpy.run_path('scripts/bootstrap/test-stages.py')
+split = os.getenv("NAXUS_DEFER_STAGES") == "1"
+early = check_references if os.getenv("NAXUS_EARLY_SURVEY") == "1" else None
+if split and (seed or not early):
+    raise SystemExit("Deferred verification requires a clean bootstrap and the staged survey")
 with TemporaryDirectory(dir=ROOT/'out') as folder:
     sdk = Path(folder)/'sdk'
-    sdk_tools['assemble'](work, sdk, server)
-    subprocess.run(['python3', '-B', lsp/'scripts/check-analyzer.py', '--sdk', sdk], check=True)
-    subprocess.run(['python3', '-B', lsp/'scripts/test-analysis.py', sdk, '--issue', '56'],
-                   check=True, env=dict(os.environ, NAXUS_DAEMON='off'))
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        rust = worker.submit(build_rust_tools)
+        work = stages['main'](seed, None if split else early, release_only=split)
+        if split:
+            refs = worker.submit(check_references, work)
+        rust.result()
+        if split:
+            report = json.loads((work / 'report.json').read_bytes())
+            print("Assembling CI candidate from Release stage 2", flush=True)
+            sdk_tools['assemble_with'](work, sdk, server, work / 'release-2/naxus', report['input'])
+            assert sdk_tools['digest'](sdk / 'bin/naxus-compiler') == report['products']['release-2']['naxus']
+            report['references'] = refs.result()
+            (work / 'report.json').write_text(json.dumps(report))
+        else:
+            sdk_tools['assemble'](work, sdk, server)
+    pack(archive, files)
+    if not split:
+        subprocess.run(['python3', '-B', lsp/'scripts/check-analyzer.py', '--sdk', sdk], check=True)
+        subprocess.run(['python3', '-B', lsp/'scripts/test-analysis.py', sdk, '--issue', '56'],
+                       check=True, env=dict(os.environ, NAXUS_DAEMON='off'))
     for source in sdk.rglob('*'):
         if source.is_file():
             files[source.relative_to(sdk).as_posix()] = source

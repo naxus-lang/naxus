@@ -348,19 +348,27 @@ Run the relevant tests for your changes before opening a pull request.
 Pushes to `main` and manual runs use the full macOS
 [SDK verification pipeline](.github/actions/verify-sdk/action.yml).
 The [regression runner](.github/actions/verify-sdk/regression.py) starts
-source checks and legacy parser tests during the build. As soon as stage 1
-exists, the compatibility survey collects Rust and stage 1 results alongside
-the Debug and Release builds. These results belong to this run only. The
-survey checks their digests, inputs and case list before comparing both
-stage 3 compilers. JS fixtures still use the packaged SDK.
-On a push to `main`, the builder checks the candidate with `doctor` and
-`check`, finishes the survey and tests the examples and architecture.
-Five macOS jobs then share the verified archive from that run. Each checks
-the archive SHA-256 before extraction and runs two tests at a time, for
-up to ten in total. The groups cover compiler, comparison, generation,
-runtime and web. A failed group does not cancel the others. The archive
-is kept for one day. Manual and release runs use the same checks on one Mac
-with up to ten concurrent checks, five of them compilation-heavy.
+source checks and the legacy Release parser test during the build.
+A push to `main` builds stage 1 and then Release stage 2 before starting
+any Debug compiler builds. Once Release stage 2 is ready the builder
+assembles the SDK candidate and collects the Rust and stage 1 results
+for the compatibility survey in parallel. JS fixtures use the packaged SDK.
+
+Five macOS jobs receive the same candidate, identified by artifact ID and
+verified against its SHA-256 before extraction. One job checks the bootstrap
+inputs and toolchain, builds Release stage 3 and both Debug stages and
+compares each pair of generations byte for byte. It verifies that the
+packaged compiler matches Release stage 3, then checks the survey inputs,
+reference results and case list before comparing both stage 3 compilers.
+It also runs the legacy Debug parser test, `doctor` and `check`, isolated
+installs, the release dry run and the source preview. The other four jobs cover the comparison SDK, generation,
+runtime and web. Each runs up to three checks at a time, for twelve in
+parallel across these four jobs. They start without waiting for the
+bootstrap comparisons or the basic SDK checks.
+A failure in any job fails the workflow without cancelling its siblings.
+The two artifacts expire after one day. Manual and release runs use the
+same checks on one Mac with up to ten concurrent checks, five of them
+compilation-heavy.
 
 The Release parser tests run unit, compiler spec and sample project checks
 separately. The generation probe builds the compiler, editor and daemon
@@ -368,10 +376,9 @@ independently before checking their traces. Checks needing the comparison
 SDK wait for its build. Each check has its own temporary directory and log.
 Failures and blocked checks fail the run even when other checks succeed.
 
-The SDK build runs the Rust tools alongside the self-hosted compiler, then
-builds Debug and Release independently from stage 1. Both must reproduce
-stage 2 byte for byte in stage 3. The isolated installation checks use the same archive and overlap with
-the survey.
+The SDK build runs the Rust tools alongside the self-hosted compiler.
+Manual and release runs complete both bootstrap comparisons before
+assembling the package with the Release stage 3 compiler.
 
 Pushes to `main` can reuse the LLVM backend and pinned Naxus predecessors
 when the toolchain fingerprint and file digests match. They still build the

@@ -1,3 +1,4 @@
+import { PgIndexError } from './pg-index-error.nx';
 import { PgData } from '@naxus/orm/pg-data';
 import { PgColumn } from '@naxus/orm/pg-column';
 import { PgCell } from '@naxus/orm/pg-cell';
@@ -13,6 +14,7 @@ object PgLease {
   private ticket: i64;
   private info: string;
   private phase: string;
+  private readSchema: string;
 
   begin(ticket: i64, info: string, schema: string): string {
     if (this.phase != "new") { return "invalid"; }
@@ -31,6 +33,7 @@ object PgLease {
     if (failure != "") { return failure; }
     this.ticket = ticket;
     this.info = info;
+    this.readSchema = schema;
     this.phase = "rollback";
     if (schema != "") { failure = driver.exchange(db, protocol, data, schema, 1, false); }
     nx_resource_store(permit, db);
@@ -60,6 +63,30 @@ object PgLease {
     if (data.readable() == false) { return "columns"; }
     this.phase = "open";
     return "";
+  }
+
+  // A generated operation owns its statements, parameters and copied rows.
+  batch(): PgData {
+    return new PgData {
+      steps: new List<PgStatement> {}, columns: new List<PgColumn> {},
+      cells: new List<PgCell> {}, elements: new List<PgCell> {},
+      state: "", constraintName: "", outcome: ""
+    };
+  }
+
+  require(data: PgData, schema: string): void {
+    let failure = this.checked(data, schema);
+    if (failure != "") { throw new PgIndexError { phase: "execute", offset: 0 }; }
+  }
+
+  // A generated operation cannot substitute another schema for the one
+  // whose read-only role was checked at the start of this transaction.
+  checked(data: PgData, schema: string): string {
+    if (this.phase != "open") { return "invalid"; }
+    if (this.readSchema != "") {
+      if (schema != this.readSchema) { this.phase = "rollback"; return "denied"; }
+    }
+    return this.execute(data);
   }
 
   finish(ticket: i64, rollback: boolean): string {

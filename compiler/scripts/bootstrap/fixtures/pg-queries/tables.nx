@@ -1,0 +1,9 @@
+import { Schema } from '@naxus/orm/schema.nx';
+
+namespace Tables {
+  const users = Schema.table("User", {
+    id: Schema.integer(),
+    name: Schema.text(),
+    city: Schema.text(),
+  });
+}

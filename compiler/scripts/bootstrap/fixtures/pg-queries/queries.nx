@@ -144,6 +144,9 @@ class Queries {
     }
     if (key == "insert") {
       let book = books.read(d, 0);
+      let inserted = books.readAll(d);
+      if (inserted.length() != 1) { return "insert count"; }
+      if (inserted[0].keywords[3] != tags[3]) { return "array projection"; }
       if (book.label != label) { return "text"; }
       if (book.notes__null) { return "notes"; }
       if (book.notes != "") { return "not empty"; }
@@ -158,7 +161,11 @@ class Queries {
       if (found.label != label) { return "key"; }
       if (found.keywords[3] != tags[3]) { return "re-read"; }
     }
-    if (key == "ignore") { if (d.rows() != 0) { return "ignore"; } }
+    if (key == "ignore") {
+      if (d.rows() != 0) { return "ignore"; }
+      let ignored = books.readAll(d);
+      if (ignored.length() != 0) { return "ignore projection"; }
+    }
     if (key == "upsert") {
       let book = books.read(d, 0);
       if (book.notes != "revised") { return "upsert"; }
@@ -188,6 +195,10 @@ class Queries {
     }
     if (key == "read-page") {
       if (d.rows() != 3) { return "page"; }
+      let page = shelves.readAll(d);
+      if (page.length() != 3) { return "page length"; }
+      if (page[0].title != "a") { return "page order"; }
+      if (page[2].title__null == false) { return "page null"; }
       let parents = "";
       let titles = "";
       for (let i = 0; i < d.rows(); ) {
@@ -210,10 +221,16 @@ class Queries {
       if (found.location != "C") { return "inner join"; }
       if (found.parent != "D") { return "self join"; }
     }
-    if (key == "read-empty") { if (d.rows() != 0) { return "empty"; } }
+    if (key == "read-empty") {
+      if (d.rows() != 0) { return "empty"; }
+      let empty = lookup.readAll(d);
+      if (empty.length() != 0) { return "empty projection"; }
+    }
     if (key == "read-stats") {
       if (d.rows() != 1) { return "groups"; }
       let group = stats.read(d, 0);
+      let groups = stats.readAll(d);
+      if (groups[0].total != group.total) { return "aggregate projection"; }
       if (group.shelf != 3) { return "group key"; }
       if (group.copies != 2) { return "count"; }
       if (group.total__null) { return "sum null"; }

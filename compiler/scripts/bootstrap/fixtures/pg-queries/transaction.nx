@@ -1,0 +1,28 @@
+import { AppScope } from '@naxus/di/app-scope';
+import { PgTransaction } from '@naxus/orm/pg-transaction';
+import { PgSession } from '@naxus/orm/pg-session';
+import { nx_resource_pool, nx_resource_reserve } from '@naxus/io/resource-pool';
+import { Operations } from './operations.nx';
+
+class App {
+  constructor(private scopes: AppScope) {}
+  run() {
+    let pool = nx_resource_pool(1);
+    if (pool == null) { return 1.0; }
+    let lease = nx_resource_reserve(pool);
+    if (lease == null) { return 2.0; }
+    this.scopes.withScope<PgTransaction>(t => {
+      let error = t.resolve<PgSession>().begin(lease, "host=/private/naxus-test-socket dbname=postgres user=postgres application_name=generated37", "");
+      if (error != "") { console.log(error); }
+      else {
+        console.log(t.resolve<Operations>().read());
+        t.resolve<Operations>().names();
+        let rows = t.resolve<Operations>().write("a'b 雨");
+        console.log(rows[0].keywords[0]);
+        console.log(t.resolve<PgSession>().finish(lease, false));
+        console.log(rows[0].keywords[1]);
+      }
+    });
+    return 0.0;
+  }
+}

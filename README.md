@@ -91,6 +91,8 @@ For registered screens, start the assembled `./out/release/.naxus-web/native --p
 Add `--api-port 19273` to forward `/api` and its descendants to a separate
 Native API on IPv4 loopback. See the [four-package example](https://github.com/naxus-lang/naxus-realworld-example-app/blob/main/README.md#web-と-api-の分離起動).
 
+Web rejects external API redirects by default. To pass through an authorization redirect, set both `NAXUS_WEB_AUTH_PATH=/api/login` and `NAXUS_WEB_AUTH_ENDPOINT=https://identity.example.invalid/authorize` on the Web process. Only a GET on that exact path may return a 302 to the configured HTTPS endpoint with a query. Web never follows it.
+
 The [comparison driver](compiler/scripts/bootstrap/build-comparison.py)
 links a private manifest policy into a disposable copy. Historical examples
 with `target`, including [the calculation fixture](compiler/examples/js-calculation/),

@@ -1,6 +1,8 @@
 """Exercise the SDK's assembled listener with real Native API responses."""
 import gzip
 from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
 import shutil
 import socket
 import subprocess
@@ -84,6 +86,47 @@ def check_api(api, web):
         assert raw(web, "/api/text", headers=fields) == direct
 
 
+def authorization(binary, work, listening):
+    endpoint = "https://identity.example.invalid/authorize"
+    path = "/api/login"
+    config = {"NAXUS_WEB_AUTH_PATH": path, "NAXUS_WEB_AUTH_ENDPOINT": endpoint}
+
+    class Provider(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Content-Length", "0")
+            self.send_header("Set-Cookie", "flow=fixture")
+            self.send_header("Location", self.server.destination)
+            self.end_headers()
+
+    with HTTPServer(("127.0.0.1", 0), Provider) as api:
+        worker = Thread(target=api.serve_forever, args=(.05,))
+        worker.start()
+        try:
+            api.destination = endpoint + "?prompt=select_account"
+            with listening(binary, work, api=api.server_port) as web:
+                assert raw(web, path).startswith(b"HTTP/1.1 502")
+            with listening(binary, work, api=api.server_port, config=config) as web:
+                ok = raw(web, path)
+                assert ok.startswith(b"HTTP/1.1 302") and api.destination.encode() in ok
+                assert b"Set-Cookie: flow=fixture" in ok
+                for route, destination in (("/api/other", api.destination), (path, endpoint + "/other?x=1")):
+                    api.destination = destination
+                    reply = raw(web, route)
+                    assert reply.startswith(b"HTTP/1.1 502")
+                    assert b"Location:" not in reply and b"Set-Cookie:" not in reply
+                api.destination = "/welcome"
+                assert b"Location: /welcome" in raw(web, path)
+        finally:
+            api.shutdown()
+            worker.join()
+
+
 def exercise(work, bundle, api, png, css, pair, listening):
     public = bundle / "public"
     binary = bundle / "native"
@@ -109,6 +152,7 @@ def exercise(work, bundle, api, png, css, pair, listening):
     with listening(binary, work, api=api) as web:
         check_api(api, web)
         assert raw(web, "/apiary/text").startswith(b"HTTP/1.1 404")
+    authorization(binary, work, listening)
     # A running process retains its original pinned files. Reopening a
     # missing, mixed or expanded set must fail before binding the socket.
     copy = work / "isolated/.naxus-web"

@@ -1,3 +1,4 @@
+import { Environment } from '@naxus/process/environment';
 import { nx_web_now, nx_web_wait_io, nx_web_peer_closed } from '@naxus/http/request-io';
 import { nx_sys_web_connect, nx_sys_web_connected, nx_sys_web_send, nx_sys_web_receive,
          nx_sys_web_take, nx_sys_web_prefix, nx_sys_web_field, nx_sys_web_append, nx_sys_web_reply } from '@naxus/io/web-delivery-ffi';
@@ -7,7 +8,7 @@ import { HttpText } from './http-text.nx';
 // One request, one fixed loopback peer, no redirects or retries. The
 // receiving listener has already validated and dechunked the request.
 class LoopbackRequest {
-  constructor(private text: HttpText, private lines: LineEnding) {}
+  constructor(private environment: Environment, private text: HttpText, private lines: LineEnding) {}
 
   field(name: string): string {
     let value = nx_sys_web_field(name);
@@ -43,9 +44,40 @@ class LoopbackRequest {
     return -1;
   }
 
+  // Only the configured GET route may return an authorization redirect.
+  // The Web process passes the response through and never visits the URL.
+  authorization(method: string, path: string, code: int, value: string): boolean {
+    if (method != "GET") { return false; }
+    if (code != 302) { return false; }
+    if (path != this.environment.value("NAXUS_WEB_AUTH_PATH")) { return false; }
+    let endpoint = this.environment.value("NAXUS_WEB_AUTH_ENDPOINT");
+    if (endpoint.startsWith("https://") == false) { return false; }
+    if (value.byteLength() > 2048) { return false; }
+    if (value.startsWith(endpoint + "?") == false) { return false; }
+    if (value.contains("#")) { return false; }
+    let target = endpoint.substring(8, endpoint.length());
+    let slash = target.indexOf("/");
+    if (slash < 1) { return false; }
+    let host = target.substring(0, slash);
+    let colon = host.indexOf(":");
+    if (colon >= 0) {
+      if (this.text.number(host.substring(colon + 1, host.length()), 65535) < 1) { return false; }
+      host = host.substring(0, colon);
+    }
+    if (host == "") { return false; }
+    let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+    for (let i = 0; i < host.length(); i = i + 1) {
+      if ((letters + ".").contains(host.charAt(i)) == false) { return false; }
+    }
+    for (let j = slash; j < target.length(); j = j + 1) {
+      if ((letters + "/_~.").contains(target.charAt(j)) == false) { return false; }
+    }
+    return true;
+  }
+
   // The Native API emits Content-Length (except 204/304). Validate the
   // whole frame before committing any fields or body to the browser.
-  response(method: string, size: int): boolean {
+  response(method: string, path: string, size: int): boolean {
     let crlf = this.lines.crlf();
     let header = nx_sys_web_prefix(crlf + crlf, 32768);
     if (header.startsWith("HTTP/1.1 ") == false) { return false; }
@@ -61,6 +93,7 @@ class LoopbackRequest {
     if (reason.byteLength() > 31) { return false; }
     let length = -1;
     let mime = "";
+    let location = false;
     let extra = new List<string> {};
     for (let j = 1; j < rows.length(); j = j + 1) {
       let line = rows[j];
@@ -82,7 +115,11 @@ class LoopbackRequest {
       }
       if (key == "set-cookie") { extra.add("Set-Cookie"); extra.add(value); }
       if (key == "location") {
-        if (value.startsWith("/") == false) { return false; }
+        if (location) { return false; }
+        location = true;
+        if (value.startsWith("/") == false) {
+          if (this.authorization(method, path, code, value) == false) { return false; }
+        }
         if (value.startsWith("//")) { return false; }
         if (value.contains("\\")) { return false; }
         extra.add("Location");
@@ -117,7 +154,7 @@ class LoopbackRequest {
     let until = nx_web_now() + 5000;
     let size = this.exchange(port, header, body, until);
     if (int(nx_web_peer_closed()) != 0) { return true; }
-    if (size >= 0) { if (this.response(method, size)) { return true; } }
+    if (size >= 0) { if (this.response(method, path, size)) { return true; } }
     if (nx_web_now() >= until) { return nx_sys_web_reply(504, "Gateway Timeout", "text/plain", 0, 0) == 1; }
     return nx_sys_web_reply(502, "Bad Gateway", "text/plain", 0, 0) == 1;
   }

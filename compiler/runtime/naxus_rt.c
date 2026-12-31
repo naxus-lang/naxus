@@ -291,6 +291,7 @@ long long naxus_string_bytes(const NaxusString *s) {
 }
 #endif
 
+#ifndef NX_STANDARD_LENGTH
 long long naxus_string_length(const NaxusString *s, size_t *cursor) {
     if (!s) return 0;
     if (cursor && cursor[0]) return (long long)(cursor[0] - 1);
@@ -306,6 +307,7 @@ long long naxus_string_length(const NaxusString *s, size_t *cursor) {
     if (cursor) cursor[0] = count + 1;
     return (long long)count;
 }
+#endif
 
 // All offsets below refer to the original bytes. Invalid bytes each stand for
 // one replacement scalar, even if several occur consecutively.

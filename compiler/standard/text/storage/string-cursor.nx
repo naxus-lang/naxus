@@ -1,7 +1,8 @@
 import { TextCursor } from './text-cursor.nx';
 import { StringStorage } from './string-storage.nx';
 import { StringView } from './string-view.nx';
-import { nx_load_word, nx_store_word } from './memory-ffi.nx';
+import { nx_load_byte, nx_load_word, nx_store_word } from './memory-ffi.nx';
+import { nx_word_first_bit } from './word-ffi.nx';
 import { nx_view_count, nx_view_offset, nx_view_index, nx_view_scalar } from './borrowed-ffi.nx';
 
 class StringCursor {
@@ -13,11 +14,67 @@ class StringCursor {
       let saved = nx_load_word(cursor + u64(offsetOf<TextCursor>("length")));
       if (saved != u64(0)) { return i64(saved - u64(1)); }
     }
-    let result = nx_view_count(view);
+    if (this.view.length(view) == u64(0)) {
+      if (cursor != u64(0)) { nx_store_word(cursor + u64(offsetOf<TextCursor>("length")), u64(1)); }
+      return 0;
+    }
+    return this.countUncached(view, cursor);
+  }
+
+  countUncached(view: u64, cursor: u64): i64 {
+    let length = this.view.length(view);
+    if (length < u64(8)) {
+      let count = nx_view_count(view, 0);
+      if (cursor != u64(0)) {
+        nx_store_word(cursor + u64(offsetOf<TextCursor>("length")), u64(count) + u64(1));
+      }
+      return count;
+    }
+    let data = this.view.data(view);
+    let at = u64(0);
+    let mask: i64 = -9187201950435737472;
+    if (length >= u64(128)) {
+      if ((nx_load_word(data) & u64(mask)) == u64(0)) {
+        at = this.storage.asciiPrefix(data, length);
+      }
+    }
+    let result = i64(at);
+    for (; at < length; ) {
+      if (nx_load_byte(data + at) < u64(128)) {
+        let n = this.asciiRun(data + at, length - at);
+        at = at + n;
+        result = result + i64(n);
+      } else {
+        result = result + 1;
+        at = at + u64(nx_view_scalar(view, i64(at)) & 7);
+      }
+    }
     if (cursor != u64(0)) {
       nx_store_word(cursor + u64(offsetOf<TextCursor>("length")), u64(result) + u64(1));
     }
     return result;
+  }
+
+  // The first byte is ASCII. Advance by whole words when possible, and
+  // locate the first high bit only when the run ends within a word.
+  asciiRun(data: u64, length: u64): u64 {
+    if (length < u64(8)) { return u64(1); }
+    let mask = u64(9259542123273814144);
+    let bits = nx_load_word(data) & mask;
+    if (bits != u64(0)) { return u64(nx_word_first_bit(bits) >> 3); }
+    let n = u64(8);
+    for (; length - n >= u64(16); n = n + u64(16)) {
+      let low = nx_load_word(data + n) & mask;
+      let high = nx_load_word(data + n + u64(8)) & mask;
+      if ((low | high) != u64(0)) {
+        if (low != u64(0)) { return n + u64(nx_word_first_bit(low) >> 3); }
+        return n + u64(8) + u64(nx_word_first_bit(high) >> 3);
+      }
+    }
+    if (length - n >= u64(8)) {
+      return n + u64(nx_word_first_bit(nx_load_word(data + n) & mask) >> 3);
+    }
+    return n;
   }
 
   find(arena: u64, view: u64, cursor: u64, target: i64, bytes: boolean): i64 {

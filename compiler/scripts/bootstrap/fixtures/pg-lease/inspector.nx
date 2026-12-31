@@ -1,0 +1,31 @@
+import { Scoped } from '@naxus/di/scoped';
+import { PgTransaction } from '@naxus/orm/pg-transaction';
+import { PgSession } from '@naxus/orm/pg-session';
+import { PgData } from '@naxus/orm/pg-data';
+import { PgColumn } from '@naxus/orm/pg-column';
+import { PgCell } from '@naxus/orm/pg-cell';
+import { PgStatement } from '@naxus/orm/pg-statement';
+
+@Scoped(PgTransaction)
+class Inspector {
+  constructor(private session: PgSession) {}
+
+  inspect(sql: string): string {
+    let data = new PgData { steps: new List<PgStatement> {}, columns: new List<PgColumn> {}, cells: new List<PgCell> {}, elements: new List<PgCell> {}, state: "", constraintName: "", outcome: "" };
+    data.command(sql);
+    data.expect("value", 25, false);
+    let problem = this.session.execute(data);
+    if (problem != "") { return problem; }
+    if (data.rows() != 1) { return "rows"; }
+    let cell = data.cell(0, 0);
+    return cell.text;
+  }
+
+  identity(): string {
+    return this.inspect("SELECT pg_backend_pid()::text || '/' || pg_current_xact_id()::text AS value");
+  }
+
+  name(): string {
+    return this.inspect("SELECT name AS value FROM users WHERE id=1");
+  }
+}

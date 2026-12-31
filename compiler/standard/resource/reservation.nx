@@ -1,0 +1,6 @@
+// Keep the reservation identity separate from storage that can be
+// reused immediately after acceptance.
+struct Reservation {
+  slot: i64;
+  ticket: i64;
+}

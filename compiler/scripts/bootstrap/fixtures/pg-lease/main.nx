@@ -1,0 +1,122 @@
+import { Inspector } from './inspector.nx';
+import { AppScope } from '@naxus/di/app-scope';
+import { PgTransaction } from '@naxus/orm/pg-transaction';
+import { PgSession } from '@naxus/orm/pg-session';
+import { ResourcePool, nx_resource_pool, nx_resource_reserve, nx_resource_ticket, nx_resource_claim } from '@naxus/io/resource-pool';
+import { Reader } from './reader.nx';
+import { PgData } from '@naxus/orm/pg-data';
+import { PgColumn } from '@naxus/orm/pg-column';
+import { PgCell } from '@naxus/orm/pg-cell';
+import { PgStatement } from '@naxus/orm/pg-statement';
+
+class App {
+  constructor(private scopes: AppScope) {}
+
+  run() {
+    let pool = nx_resource_pool(1);
+    if (pool == null) { return 1.0; }
+    let last: i64 = 0;
+    for (let mode = 0; mode < 3; mode = mode + 1) {
+      let previous = last;
+      let lease = nx_resource_reserve(pool);
+      if (lease == null) { return 2.0; }
+      let busy = nx_resource_reserve(pool);
+      if (busy != null) { return 2.0; }
+      let stale = nx_resource_claim(previous);
+      if (stale != null) { return 2.0; }
+      let info = "host=/private/naxus-test-socket dbname=postgres user=postgres application_name=lease37";
+      this.scopes.withScope<PgTransaction>(t => {
+        let error = t.resolve<PgSession>().begin(lease, info, "");
+        if (error != "") { console.log(error); }
+        else {
+          let rows = t.resolve<Reader>().read(mode);
+          if (mode != 0) {
+            let data = new PgData { steps: new List<PgStatement> {}, columns: new List<PgColumn> {}, cells: new List<PgCell> {}, elements: new List<PgCell> {}, state: "", constraintName: "", outcome: "" };
+            if (mode == 1) { data.command("SELECT 1/0 AS id"); }
+            else {
+              data.command("SELECT set_config('statement_timeout','40ms',true) AS timeout");
+              data.expect("timeout", 25, false);
+              data.command("SELECT 1 AS id FROM pg_sleep(3)");
+            }
+            data.expect("id", 23, false);
+            console.log(t.resolve<PgSession>().execute(data) + " " + data.sqlState());
+          }
+          // A failed command forces rollback even when success was requested.
+          console.log(t.resolve<PgSession>().finish(lease, false));
+          console.log(rows[0].id);
+          console.log(rows[0].name);
+        }
+      });
+      let ended = nx_resource_claim(nx_resource_ticket(lease));
+      if (ended != null) { return 2.0; }
+      last = nx_resource_ticket(lease);
+    }
+    // Independent nested reservations must not see one another's writes.
+    let nested = nx_resource_pool(2);
+    if (nested == null) { return 3.0; }
+    let left = nx_resource_reserve(nested);
+    if (left == null) { return 4.0; }
+    let right = nx_resource_reserve(nested);
+    if (right == null) { return 5.0; }
+    let settings = "host=/private/naxus-test-socket dbname=postgres user=postgres application_name=nested37";
+    this.scopes.withScope<PgTransaction>(outer => {
+      let opened = outer.resolve<PgSession>().begin(left, settings, "");
+      if (opened != "") { console.log(opened); }
+      console.log(outer.resolve<Inspector>().identity());
+      console.log(outer.resolve<Inspector>().inspect("UPDATE users SET name='outer' WHERE id=1 RETURNING name AS value"));
+      this.scopes.withScope<PgTransaction>(inner => {
+        let started = inner.resolve<PgSession>().begin(right, settings, "");
+        if (started != "") { console.log(started); }
+        console.log(inner.resolve<Inspector>().identity());
+        console.log(inner.resolve<Inspector>().name());
+        console.log(inner.resolve<PgSession>().finish(left, true));
+        console.log(inner.resolve<PgSession>().finish(right, false));
+      });
+      console.log(outer.resolve<Inspector>().identity());
+      console.log(outer.resolve<Inspector>().name());
+      console.log(outer.resolve<PgSession>().finish(left, true));
+    });
+    // Abandon an open transaction, lose a backend, reject a projection,
+    // then check that only the successfully reset backend is reusable.
+    let recovery = nx_resource_pool(1);
+    if (recovery == null) { return 6.0; }
+    let connection = "host=/private/naxus-test-socket dbname=postgres user=postgres application_name=recovery37";
+    for (let step = 0; step < 4; step = step + 1) {
+      let owner = nx_resource_reserve(recovery);
+      if (owner == null) { return 7.0; }
+      this.scopes.withScope<PgTransaction>(s => {
+        let status = s.resolve<PgSession>().begin(owner, connection, "");
+        if (status != "") { console.log(status); }
+        console.log(s.resolve<Inspector>().identity());
+        console.log(s.resolve<Inspector>().name());
+        if (step < 3) {
+          console.log(s.resolve<Inspector>().inspect("UPDATE users SET name='discard' WHERE id=1 RETURNING name AS value"));
+        }
+        if (step == 1) {
+          console.log(s.resolve<Inspector>().inspect("SELECT pg_terminate_backend(pg_backend_pid())::text AS value"));
+          console.log(s.resolve<Inspector>().name());
+        }
+        if (step == 2) {
+          console.log(s.resolve<Inspector>().inspect("SELECT name AS wrong FROM users WHERE false"));
+        }
+        if (step >= 2) { console.log(s.resolve<PgSession>().finish(owner, false)); }
+      });
+    }
+    let reader = nx_resource_pool(1);
+    if (reader == null) { return 8.0; }
+    let readonly = "host=/private/naxus-test-socket dbname=postgres user=visitor application_name=reader37";
+    for (let attempt = 0; attempt < 2; attempt = attempt + 1) {
+      let visitor = nx_resource_reserve(reader);
+      if (visitor == null) { return 9.0; }
+      this.scopes.withScope<PgTransaction>(s => {
+        let schema = "public";
+        if (attempt == 1) { schema = "forbidden"; }
+        let status = s.resolve<PgSession>().begin(visitor, readonly, schema);
+        if (status != "") { console.log(status); }
+        console.log(s.resolve<Inspector>().name());
+        console.log(s.resolve<PgSession>().finish(visitor, false));
+      });
+    }
+    return 0.0;
+  }
+}

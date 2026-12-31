@@ -75,6 +75,9 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
             # standard snapshot. Source SDKs keep their standalone C unit.
             builder = Path(__file__).with_name("map_storage.py").resolve()
             subprocess.run([sys.executable, "-B", builder, sdk, d, compiler, standard], check=True)
+            builder = Path(__file__).with_name("resource_storage.py").resolve()
+            subprocess.run([sys.executable, "-B", builder, d, compiler, standard / "resource"], check=True)
+            groups["core"] += ("resource.ll",)
         for level, suffix in ((0, "_debug"), (2, "")):
             for group, units in groups.items():
                 objects = []
@@ -109,6 +112,8 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
                         source = Path(d) / "storage.ll"
                     if compiler is not None and unit == "map.c":
                         source = Path(d) / "map/map.ll"
+                    if unit == "resource.ll":
+                        source = Path(d) / unit
                     if source.suffix == ".ll":
                         ir_object(source, obj, f"-O{level}", *flags)
                     else:

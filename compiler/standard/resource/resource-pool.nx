@@ -1,0 +1,11 @@
+// Private runtime storage. A slot remains allocated while any of its
+// pool, reservation or operation owners is live.
+struct ResourcePool {
+  capacity: i64;
+  allocated: i64;
+  idle: i64;
+  key: i64;
+  acquire: i64;
+  drop: i64;
+  closed: i64;
+}

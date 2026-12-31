@@ -1,0 +1,211 @@
+import { Reservation } from './reservation.nx';
+import { ResourcePool } from './resource-pool.nx';
+import { ResourceSlot } from './resource-slot.nx';
+import { nx_slot_lock, nx_slot_unlock, nx_slot_token, nx_slot_alloc, nx_slot_free,
+  nx_slot_read, nx_slot_write, nx_slot_copy, nx_slot_equal, nx_slot_open, nx_slot_drop } from './storage-ffi.nx';
+
+// One pool owner, one reservation per slot, at most one use per reservation.
+// The application holds only the ticket between uses. The reservation and
+// use are local NativeResource values. Releasing either can happen first.
+class ResourceStore {
+  create(capacity: i64): i64 {
+    if (capacity < 1) { return 0; }
+    let pool = nx_slot_alloc(sizeOf<ResourcePool>());
+    if (pool != 0) { nx_slot_write(pool, offsetOf<ResourcePool>("capacity"), capacity); }
+    return pool;
+  }
+
+  find(root: i64, ticket: i64): i64 {
+    if (ticket == 0) { return 0; }
+    let slot = nx_slot_read(root, 0);
+    for (; slot != 0; ) {
+      if (nx_slot_read(slot, offsetOf<ResourceSlot>("ticket")) == ticket) { return slot; }
+      slot = nx_slot_read(slot, offsetOf<ResourceSlot>("next"));
+    }
+    return 0;
+  }
+
+  reserve(pool: i64): i64 {
+    let root = nx_slot_lock();
+    let owner = nx_slot_alloc(sizeOf<Reservation>());
+    if (owner == 0) { nx_slot_unlock(); return 0; }
+    let slot = nx_slot_read(pool, offsetOf<ResourcePool>("idle"));
+    if (slot != 0) {
+      nx_slot_write(pool, offsetOf<ResourcePool>("idle"), nx_slot_read(slot, offsetOf<ResourceSlot>("next")));
+    } else {
+      let count = nx_slot_read(pool, offsetOf<ResourcePool>("allocated"));
+      if (count >= nx_slot_read(pool, offsetOf<ResourcePool>("capacity"))) {
+        nx_slot_free(owner);
+        nx_slot_unlock();
+        return 0;
+      }
+      slot = nx_slot_alloc(sizeOf<ResourceSlot>());
+      if (slot == 0) { nx_slot_free(owner); nx_slot_unlock(); return 0; }
+      nx_slot_write(slot, offsetOf<ResourceSlot>("pool"), pool);
+      nx_slot_write(pool, offsetOf<ResourcePool>("allocated"), count + 1);
+    }
+    let ticket = nx_slot_token();
+    for (; this.find(root, ticket) != 0; ) { ticket = nx_slot_token(); }
+    nx_slot_write(slot, offsetOf<ResourceSlot>("ticket"), ticket);
+    nx_slot_write(slot, offsetOf<ResourceSlot>("ready"), 0);
+    nx_slot_write(slot, offsetOf<ResourceSlot>("ended"), 0);
+    nx_slot_write(slot, offsetOf<ResourceSlot>("next"), nx_slot_read(root, 0));
+    nx_slot_write(root, 0, slot);
+    nx_slot_write(owner, offsetOf<Reservation>("slot"), slot);
+    nx_slot_write(owner, offsetOf<Reservation>("ticket"), ticket);
+    nx_slot_unlock();
+    return owner;
+  }
+
+  ticket(owner: i64): i64 {
+    return nx_slot_read(owner, offsetOf<Reservation>("ticket"));
+  }
+
+  available(slot: i64): boolean {
+    if (nx_slot_read(slot, offsetOf<ResourceSlot>("active")) != 0) { return false; }
+    if (nx_slot_read(slot, offsetOf<ResourceSlot>("checkedOut")) != 0) { return false; }
+    if (nx_slot_read(slot, offsetOf<ResourceSlot>("ready")) != 0) { return false; }
+    let pool = nx_slot_read(slot, offsetOf<ResourceSlot>("pool"));
+    return nx_slot_read(pool, offsetOf<ResourcePool>("closed")) == 0;
+  }
+
+  claim(ticket: i64): i64 {
+    let root = nx_slot_lock();
+    let slot = this.find(root, ticket);
+    if (slot != 0) {
+      if (this.available(slot)) { nx_slot_write(slot, offsetOf<ResourceSlot>("active"), 1); }
+      else { slot = 0; }
+    }
+    nx_slot_unlock();
+    return slot;
+  }
+
+  // The first take fixes the configuration and type for every slot in
+  // this pool. A failed or abandoned take never implicitly reconnects.
+  bind(pool: i64, key: i64, acquire: i64, drop: i64): boolean {
+    let saved = nx_slot_read(pool, offsetOf<ResourcePool>("key"));
+    if (saved == 0) {
+      saved = nx_slot_copy(key);
+      if (saved == 0) { return false; }
+      nx_slot_write(pool, offsetOf<ResourcePool>("key"), saved);
+      nx_slot_write(pool, offsetOf<ResourcePool>("acquire"), acquire);
+      nx_slot_write(pool, offsetOf<ResourcePool>("drop"), drop);
+      return true;
+    }
+    if (nx_slot_read(pool, offsetOf<ResourcePool>("acquire")) != acquire) { return false; }
+    if (nx_slot_read(pool, offsetOf<ResourcePool>("drop")) != drop) { return false; }
+    return nx_slot_equal(saved, key) != 0;
+  }
+
+  take(slot: i64, key: i64, acquire: i64, drop: i64): i64 {
+    let pool = nx_slot_read(slot, offsetOf<ResourceSlot>("pool"));
+    if (nx_slot_read(slot, offsetOf<ResourceSlot>("checkedOut")) != 0) { return 0; }
+    nx_slot_lock();
+    let valid = this.bind(pool, key, acquire, drop);
+    nx_slot_unlock();
+    if (valid == false) { return 0; }
+    let value = nx_slot_read(slot, offsetOf<ResourceSlot>("value"));
+    nx_slot_write(slot, offsetOf<ResourceSlot>("value"), 0);
+    nx_slot_write(slot, offsetOf<ResourceSlot>("checkedOut"), 1);
+    if (value == 0) { return nx_slot_open(acquire, key); }
+    return value;
+  }
+
+  store(slot: i64, value: i64): int {
+    nx_slot_write(slot, offsetOf<ResourceSlot>("value"), value);
+    nx_slot_write(slot, offsetOf<ResourceSlot>("checkedOut"), 0);
+    return 0;
+  }
+
+  // Only explicit completion allows the next reservation to reuse a
+  // stored value. No additional claim is valid after this point.
+  accept(owner: i64): int {
+    let root = nx_slot_lock();
+    let slot = nx_slot_read(owner, offsetOf<Reservation>("slot"));
+    if (slot == 0) { nx_slot_unlock(); return 0; }
+    if (this.available(slot) == false) { nx_slot_unlock(); return 0; }
+    if (nx_slot_read(slot, offsetOf<ResourceSlot>("value")) == 0) { nx_slot_unlock(); return 0; }
+    // The local owner may live longer than the transaction. Detach the
+    // slot now so a new transaction can reserve it before that local drops.
+    nx_slot_write(owner, offsetOf<Reservation>("slot"), 0);
+    nx_slot_write(slot, offsetOf<ResourceSlot>("ready"), 1);
+    this.end(root, slot);
+    return 1;
+  }
+
+  // Called with the lock held. Retire state before invoking a destructor.
+  retire(slot: i64): int {
+    let pool = nx_slot_read(slot, offsetOf<ResourceSlot>("pool"));
+    let closed = nx_slot_read(pool, offsetOf<ResourcePool>("closed"));
+    if (closed == 0) {
+      if (nx_slot_read(slot, offsetOf<ResourceSlot>("ready")) != 0) {
+        nx_slot_write(slot, offsetOf<ResourceSlot>("next"), nx_slot_read(pool, offsetOf<ResourcePool>("idle")));
+        nx_slot_write(pool, offsetOf<ResourcePool>("idle"), slot);
+        nx_slot_unlock();
+        return 0;
+      }
+    }
+    let drop = nx_slot_read(pool, offsetOf<ResourcePool>("drop"));
+    let value = nx_slot_read(slot, offsetOf<ResourceSlot>("value"));
+    let count = nx_slot_read(pool, offsetOf<ResourcePool>("allocated")) - 1;
+    nx_slot_write(pool, offsetOf<ResourcePool>("allocated"), count);
+    if (count == 0) {
+      if (closed != 0) {
+        nx_slot_free(nx_slot_read(pool, offsetOf<ResourcePool>("key")));
+        nx_slot_free(pool);
+      }
+    }
+    nx_slot_unlock();
+    nx_slot_free(slot);
+    if (value != 0) { nx_slot_drop(drop, value); }
+    return 0;
+  }
+
+  releaseUse(slot: i64): int {
+    nx_slot_lock();
+    nx_slot_write(slot, offsetOf<ResourceSlot>("active"), 0);
+    if (nx_slot_read(slot, offsetOf<ResourceSlot>("ended")) == 0) { nx_slot_unlock(); }
+    else { this.retire(slot); }
+    return 0;
+  }
+
+  release(owner: i64): int {
+    let root = nx_slot_lock();
+    let slot = nx_slot_read(owner, offsetOf<Reservation>("slot"));
+    nx_slot_free(owner);
+    if (slot == 0) { nx_slot_unlock(); return 0; }
+    return this.end(root, slot);
+  }
+
+  end(root: i64, slot: i64): int {
+    let base = root;
+    let offset = 0;
+    for (; nx_slot_read(base, offset) != slot; ) {
+      base = nx_slot_read(base, offset);
+      offset = offsetOf<ResourceSlot>("next");
+    }
+    nx_slot_write(base, offset, nx_slot_read(slot, offsetOf<ResourceSlot>("next")));
+    nx_slot_write(slot, offsetOf<ResourceSlot>("ended"), 1);
+    if (nx_slot_read(slot, offsetOf<ResourceSlot>("active")) != 0) { nx_slot_unlock(); }
+    else { this.retire(slot); }
+    return 0;
+  }
+
+  close(pool: i64): int {
+    nx_slot_lock();
+    nx_slot_write(pool, offsetOf<ResourcePool>("closed"), 1);
+    let slot = nx_slot_read(pool, offsetOf<ResourcePool>("idle"));
+    if (nx_slot_read(pool, offsetOf<ResourcePool>("allocated")) == 0) {
+      nx_slot_free(nx_slot_read(pool, offsetOf<ResourcePool>("key")));
+      nx_slot_free(pool);
+    }
+    nx_slot_unlock();
+    for (; slot != 0; ) {
+      let next = nx_slot_read(slot, offsetOf<ResourceSlot>("next"));
+      nx_slot_lock();
+      this.retire(slot);
+      slot = next;
+    }
+    return 0;
+  }
+}

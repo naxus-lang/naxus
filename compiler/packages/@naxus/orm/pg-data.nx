@@ -6,8 +6,8 @@ import { PgColumn } from './pg-column.nx';
 import { PgCell } from './pg-cell.nx';
 import { PgStatement } from './pg-statement.nx';
 
-// One transaction. Each projection describes the immediately preceding
-// statement. Results become visible together after a confirmed commit.
+// One batch. Each projection describes the immediately preceding statement.
+// Interactive results are provisional. Standalone batches publish only after commit.
 object PgData {
   private steps: List<PgStatement>;
   private columns: List<PgColumn>;
@@ -126,6 +126,26 @@ object PgData {
     return true;
   }
 
+  beginInteractive(): boolean {
+    if (this.begin() == false) { return false; }
+    this.outcome = "interactive";
+    return true;
+  }
+
+  beginBoundary(): boolean {
+    if (this.outcome != "") { return false; }
+    if (this.steps.length() != 0) { return false; }
+    if (this.columns.length() != 0) { return false; }
+    this.outcome = "pending";
+    return true;
+  }
+
+  readable(): boolean {
+    if (this.outcome == "projected") { return true; }
+    if (this.outcome == "committed") { return true; }
+    return false;
+  }
+
   finish(schema: string): int {
     if (schema == "") { return this.steps.length() + 1; }
     return this.steps.length() + 2;
@@ -216,7 +236,16 @@ object PgData {
   // Called once the complete result has been drained and the connection
   // is still live. DISCARD ALL must also leave an idle connection.
   drained(step: int, finish: int, rollback: boolean, transaction: int): boolean {
-    if (step < finish) { return transaction == 2; }
+    if (step < finish) {
+      if (transaction != 2) { return false; }
+      if (this.outcome == "interactive") {
+        if (step == finish - 1) {
+          if (this.firstColumn + this.columnCount != this.columns.length()) { return false; }
+          this.outcome = "projected";
+        }
+      }
+      return true;
+    }
     if (transaction != 0) { return false; }
     if (step == finish) {
       if (this.outcome != "pending") { return false; }
@@ -228,7 +257,7 @@ object PgData {
 
   // Existing single-result callers see the last projection without selecting it.
   result(index: int): boolean {
-    if (this.outcome != "committed") { return false; }
+    if (this.readable() == false) { return false; }
     if (this.multiple == false) {
       if (this.columnCount == 0) { return false; }
       return index == 0;
@@ -244,7 +273,7 @@ object PgData {
   }
 
   rows(): int {
-    if (this.outcome != "committed") { return 0; }
+    if (this.readable() == false) { return 0; }
     return this.rowCount;
   }
 

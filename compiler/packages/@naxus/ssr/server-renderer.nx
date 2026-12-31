@@ -24,6 +24,14 @@ class ServerRenderer {
     return "false";
   }
 
+  // A template comparison is boolean. Native string equality has a numeric
+  // result (ADR 0018), including when the value is passed to a child.
+  compareText(left: string, right: string, equal: boolean): boolean {
+    if (left == right) { return equal; }
+    if (equal) { return false; }
+    return true;
+  }
+
   decimal(value: int): string { return this.wideDecimal(i64(value)); }
 
   // Negate only the remainder so INT64_MIN also has a decimal representation.

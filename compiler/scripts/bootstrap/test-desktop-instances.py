@@ -127,12 +127,13 @@ def check(log, steps):
     raise AssertionError('missing close')
 
 
-def native(probe, folder, steps):
+def native(probe, folder, steps, stage):
     actions = folder / 'steps.json'
     actions.write_text(json.dumps(list(trace(steps)), ensure_ascii=False))
     run = subprocess.run([probe], cwd=folder, timeout=30, capture_output=True, text=True,
-                         env=dict(os.environ, NX_UI_PAINT_STAGE='4', NX_STEPS=str(actions)))
-    (folder / 'desktop.log').write_text(run.stdout + run.stderr)
+                         env=dict(os.environ, NX_UI_PAINT_STAGE=stage, NX_STEPS=str(actions)))
+    log = 'desktop.log' if stage == '4' else 'standard.log'
+    (folder / log).write_text(run.stdout + run.stderr)
     assert run.returncode == 0, (run.returncode, run.stdout, run.stderr)
     check(run.stdout, steps)
 
@@ -217,8 +218,9 @@ def run(sdk, root, target):
                 path = folder / case
                 path.mkdir()
                 if target != 'web':
-                    native(probe, path, steps)
-                    print(profile, 'Desktop', case, len(steps), 'passed', flush=True)
+                    for stage in ('0', '4'):
+                        native(probe, path, steps, stage)
+                        print(profile, 'Desktop', stage, case, len(steps), 'passed', flush=True)
                 if target != 'desktop':
                     COMMON['scenario'](path / 'browser', url, js, steps)
                     print(profile, 'Web', case, len(steps), 'passed', flush=True)

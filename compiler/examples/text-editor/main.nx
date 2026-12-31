@@ -1,58 +1,12 @@
-import { Transfer } from './transfer.nx';
-import { nx_io_open_text, nx_io_write_text } from '@naxus/io/io-ffi';
-import { nx_desktop_document_new, nx_desktop_document_next, nx_desktop_document_guard, nx_desktop_document_prepare, nx_desktop_document_path, nx_desktop_document_content, nx_desktop_document_scalar, nx_desktop_document_finish } from '@naxus/desktop/document';
+import { DesktopApplication } from '@naxus/app';
+import { DesktopHost } from '@naxus/desktop/desktop-host';
+import { NoteComponent } from './note-component.nx';
 
+@DesktopApplication({ root: NoteComponent })
 class App {
+  constructor(private desktop: DesktopHost) {}
+
   run() {
-    let note = nx_desktop_document_new("テキストメモ", "documents");
-    if (note == null) { return 1.0; }
-    let open = 1;
-    let save = 2;
-    let saveAs = 3;
-    let close = 4;
-    for (let running = true; running; ) {
-      let command = int(nx_desktop_document_next(note));
-      let proceed = true;
-      let writing = 0;
-      if (command == save) { writing = save; }
-      if (command == saveAs) { writing = saveAs; }
-      if (writing == 0) {
-        // A pending open or close may resume only after a successful save
-        // or explicit discard. Discard still waits for a successful open.
-        let choice = int(nx_desktop_document_guard(note));
-        if (choice == 0) { proceed = false; }
-        if (choice == 1) { writing = save; }
-      }
-      if (writing != 0) {
-        proceed = false;
-        if (int(nx_desktop_document_prepare(note, CInt(writing))) == 1) {
-          let target = cCopy(nx_desktop_document_path(note));
-          let body = cCopy(nx_desktop_document_content(note));
-          let output = new Transfer { handle: nx_io_write_text(target, body, 0, true) };
-          let status = output.status();
-          nx_desktop_document_finish(note, CInt(writing), CInt(status));
-          if (status == 0) { proceed = true; }
-        }
-      }
-      if (proceed) {
-        if (command == close) { running = false; }
-        if (command == open) {
-          if (int(nx_desktop_document_prepare(note, CInt(open))) == 1) {
-            let path = cCopy(nx_desktop_document_path(note));
-            let input = new Transfer { handle: nx_io_open_text(path, 0) };
-            let text = input.read();
-            let readStatus = input.finishRead();
-            if (readStatus == 0) {
-              let count = text.length();
-              for (let i = 0; i < count; i = i + 1) {
-                nx_desktop_document_scalar(note, CInt(text.codePointAt(i)));
-              }
-            }
-            nx_desktop_document_finish(note, CInt(open), CInt(readStatus));
-          }
-        }
-      }
-    }
-    return 0.0;
+    return this.desktop.open({ title: "テキストメモ", width: 900, height: 680, minWidth: 520 });
   }
 }

@@ -1,4 +1,4 @@
-// Private SDK editor for document hosts. No knowledge of files or ViewPlan.
+// Shared multiline adapter. No knowledge of files or ViewPlan.
 #import "naxus_desktop_input.h"
 
 @interface NXTextFragment : NSObject

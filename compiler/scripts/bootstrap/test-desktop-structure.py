@@ -15,8 +15,10 @@ REQUESTS = "runtime/naxus_desktop_requests.m"
 TREE = "runtime/naxus_ui_tree.h"
 SCREEN = "runtime/naxus_desktop.m"
 DIRECTORY = "runtime/naxus_desktop_directory.m"
-ADAPTERS = (SCREEN, DIRECTORY, "runtime/naxus_desktop_panels.m", "runtime/naxus_directory.m",
-            "runtime/naxus_desktop_input.h", "runtime/naxus_ui_edit.h")
+LOOP = "runtime/naxus_macos_loop.h"
+PLATFORM = "runtime/naxus_platform_macos.m"
+RUNTIME = tuple(str(p.relative_to(SRC.parent)) for p in (SRC.parent / "runtime").rglob("*")
+                if p.suffix in (".h", ".m", ".mm", ".inc", ".c"))
 CHECK = "codegen/desktop/desktop-checks.nx"
 METHODS = "semantic/body/object-methods.nx"
 PROJECT = "driver/project-build.nx"
@@ -26,11 +28,13 @@ DRIVER = "driver/compiler-driver.nx"
 def check_loop(files):
     # Panels can be modal. Delegate installation and fetching application
     # events belong exclusively to the common macOS loop.
-    for path in ADAPTERS:
+    loop = files[LOOP]
+    assert loop.count("[NSApp run]") == 1 and loop.count("NSApp.delegate = owner;") == 1
+    for path in (key for key in files if key.startswith("runtime/") and key != LOOP):
         text = re.sub(r"//[^\n]*|/\*.*?\*/", "", files[path], flags=re.S)
         assert not re.search(r"\b(?:NSApp|sharedApplication\])\s*(?:\.\s*delegate\s*=(?!=)|setDelegate\s*:|run\s*\])"
                              r"|\b(?:nextEventMatchingMask|sendEvent)\s*:|\bNSApplicationMain\s*\(", text), path
-        assert text.count("nx_mac_run(") == int(path == SCREEN), path
+        assert len(re.findall(r"\bnx_mac_run\s*\(", text)) == int(path in (SCREEN, PLATFORM)), path
 
 
 def check(files):
@@ -100,8 +104,14 @@ if __name__ == "__main__":
         raise SystemExit("enable assertions")
     files = {str(p.relative_to(SRC)): re.sub(r"//[^\n]*", "", p.read_text())
              for p in SRC.rglob("*.nx") if not p.name.endswith(".test.nx")}
-    for path in (INSTANCES, DELIVERIES, STORE, TREE, REQUESTS, *ADAPTERS):
+    for path in (INSTANCES, DELIVERIES, *RUNTIME):
         files[path] = (SRC.parent / path).read_text()
+    assert not (SRC.parent / "runtime/document").exists()
+    assert not (SRC.parent / "packages/@naxus/desktop/document.nx").exists()
+    recipe = Path(__file__).with_name("build-workspace.py").read_text()
+    assert "document/" not in recipe and "document_" not in recipe
+    for path, source in files.items():
+        assert "nx_desktop_document_" not in source and "nxNewDocumentEditor" not in source, path
     check_loop(files)
     violations = ["NSApp.delegate = self;", "[NSApp setDelegate:self];",
                   "[[NSApplication sharedApplication] setDelegate:self];",
@@ -113,7 +123,15 @@ if __name__ == "__main__":
             assert str(err) == DIRECTORY
         else:
             raise AssertionError(violation)
-    print(len(violations), "additional application loop mutations detected")
+    # Moving the loop to another translation unit must not bypass the guard.
+    extra = "runtime/new_window.m"
+    try:
+        check_loop({**files, extra: "[NSApp nextEventMatchingMask:mask];"})
+    except AssertionError as err:
+        assert str(err) == extra
+    else:
+        raise AssertionError(extra)
+    print(len(violations) + 1, "additional application loop mutations detected")
     check(files)
     mutations = 0
     for path, terms, reason in GUARDS:

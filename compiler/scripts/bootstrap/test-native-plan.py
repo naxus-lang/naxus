@@ -92,6 +92,21 @@ def cache(sdk, app, profile, flags):
     print(profile, "unselected tasks hit, selected core relink, repeat hit, restored core relink")
 
 
+def shared_desktop(product):
+    # The previous document editor also leaked into the city executable
+    # through desktop.o even when the document ABI itself was unreachable.
+    names = subprocess.check_output(["/usr/bin/nm", "-j", product], text=True)
+    for old in ("nx_desktop_document_", "nxNewDocumentEditor", "nxFileRowPixels",
+                "NXDocumentInput", "NXDocumentWindow", "NXDocumentBrowser",
+                "NXTextDocument", "NXEditorPane", "NXFileRows", "NXFileList"):
+        assert old not in names, (product, old)
+    for shared in ("_ui_run", "_OBJC_CLASS_$_NXMultilineInput", "_OBJC_CLASS_$_NXTextArea"):
+        assert shared in names.splitlines(), (product, shared)
+    if product.suffix == ".a":
+        members = subprocess.check_output(["/usr/bin/ar", "-t", product], text=True).splitlines()
+        assert "desktop.o" in members and not any(m.startswith("document_") for m in members), members
+
+
 def desktop(root, profile, flags, sdk):
     for name in ("store", "store-desktop"):
         shutil.copytree(HERE.parents[1] / "examples" / name, root / name,
@@ -108,6 +123,9 @@ def desktop(root, profile, flags, sdk):
         built = run(demo, "build", *flags, sdk=sdk)
         core = sdk / "lib" / ("libnaxus_core" + suffix)
         assert inputs(direct) == inputs(built) == [str(core), str(archive)]
+        shared_desktop(archive)
+        shared_desktop(exe)
+        assert (root / "ui/main.ll").read_text().count("call i32 @ui_run(ptr @desktop_event)") == 1
         prior = exe.read_bytes()
         assert prior == (root / "ui/naxus").read_bytes()
         print(profile, "desktop direct and project inputs and binaries match")

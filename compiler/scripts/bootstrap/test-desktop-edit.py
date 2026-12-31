@@ -25,7 +25,9 @@ def build_probe(sdk, root, out, libs, opt, saving):
 def close_signatures(sdk, root):
     tools = runpy.run_path(str(HERE / "test-native-plan.py"))
     run, inputs = tools["run"], tools["inputs"]
-    shutil.copytree(HERE / "fixtures/shared-editor", root, ignore=shutil.ignore_patterns("out", ".naxus"))
+    shutil.copytree(SOURCE, root, ignore=shutil.ignore_patterns("out", ".naxus", "documents"))
+    (root / "documents").mkdir()
+    shutil.copy2(SOURCE / "documents/kyoto.txt", root / "documents/kyoto.txt")
     note = root / "note-component.nx"
     original = note.read_text()
     hook = "onClose(): boolean { return this.guard(); }"
@@ -70,7 +72,8 @@ def exercise(sdk, root, saving=False):
     run, inputs = tools["run"], tools["inputs"]
     app = root / "note"
     if saving:
-        shutil.copytree(HERE / "fixtures/shared-editor", app, ignore=shutil.ignore_patterns("out", ".naxus"))
+        shutil.copytree(SOURCE, app, ignore=shutil.ignore_patterns("out", ".naxus", "documents"))
+        (app / "documents").mkdir()
         (app / "documents/osaka.txt").write_text("大阪")
         (app / "documents/ignored.md").write_text("その他")
         for i in range(6):
@@ -105,8 +108,9 @@ def exercise(sdk, root, saving=False):
             assert "call i1 @NoteComponent.onClose$(" in ir
             assert "i32 -5, label %close i32 -7, label %close" in ir
         assert "nx_desktop_document_" not in ir
-        symbols = subprocess.check_output(["/usr/bin/nm", exe], text=True)
-        assert "_nx_desktop_document_" not in symbols
+        tools["shared_desktop"](exe)
+        if saving:
+            tools["shared_desktop"](sdk / "lib" / f"libnaxus_desktop{suffix}.a")
         probe = build_probe(sdk, root, out, libs, opt, saving)
         for stage in ("0", "4"):
             env = dict(os.environ, NX_UI_PAINT_STAGE=stage)
@@ -149,7 +153,7 @@ def directory_only(sdk, root):
     app = root / "browser"
     app.mkdir(parents=True)
     for file in ("main.nx", "naxus.toml"):
-        shutil.copyfile(HERE / "fixtures/shared-editor" / file, app / file)
+        shutil.copyfile(SOURCE / file, app / file)
     (app / "note.html").write_text("<p>{{ status }}</p>")
     (app / "note-component.nx").write_text("""import { DesktopDirectory } from '@naxus/desktop/desktop-directory';
 @Component({ selector: "app-note", templateUrl: "./note.html" })
@@ -186,6 +190,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sdk", type=Path)
     args = parser.parse_args()
+    for removed in ("runtime/document", "packages/@naxus/desktop/document.nx"):
+        assert not (args.sdk / removed).exists(), removed
     with TemporaryDirectory() as folder:
         exercise(args.sdk.resolve(), Path(folder) / "edit")
         exercise(args.sdk.resolve(), Path(folder) / "save", saving=True)

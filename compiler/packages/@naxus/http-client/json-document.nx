@@ -1,0 +1,19 @@
+import { IoFile, nx_io_error, nx_io_text } from '@naxus/io/io-ffi';
+import { nx_json_container_text } from './request-net-ffi.nx';
+
+// Read one complete JSON container from an in-memory text stream. Empty
+// means a decoding or syntax error. Reject NUL before passing a C string.
+object JsonDocument {
+  private handle: NativeHandle<IoFile>;
+
+  read(): string {
+    if (nx_io_error(this.handle) != 0) { return ""; }
+    let text = nx_io_text(this.handle, false);
+    if (nx_io_error(this.handle) != 0) { return ""; }
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 0) { return ""; }
+    }
+    if (int(nx_json_container_text(text)) != 1) { return ""; }
+    return text;
+  }
+}

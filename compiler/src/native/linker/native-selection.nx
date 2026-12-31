@@ -119,7 +119,10 @@ class NativeSelection {
       if (op == "app:open") { usage.require(NativeFeature.Files); }
       if (op == "region:map") { usage.require(NativeFeature.Maps); }
       if (op.startsWith("map:")) { usage.require(NativeFeature.Maps); }
-      if (op.startsWith("json:")) {
+      // A decoded document can be checked without a server or a connection.
+      let json = op.startsWith("json:");
+      if (op == "c:call:nx_json_container_text") { json = true; }
+      if (json) {
         usage.require(NativeFeature.Json);
         usage.require(NativeFeature.Maps);
         usage.require(NativeFeature.Lists);

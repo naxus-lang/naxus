@@ -1,8 +1,9 @@
 import { Module } from '@naxus/app';
+import { JsonDocument } from './json-document.nx';
 import { SignInHttps } from './sign-in-https.nx';
 import { PublicJson } from './public-json.nx';
 import { JsonReply } from './json-reply.nx';
 import { FormField } from './form-field.nx';
 
-@Module({ exports: [SignInHttps, PublicJson, JsonReply, FormField] })
+@Module({ exports: [JsonDocument, SignInHttps, PublicJson, JsonReply, FormField] })
 class HttpClientModule {}

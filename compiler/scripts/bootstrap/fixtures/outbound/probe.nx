@@ -1,6 +1,20 @@
 import { SignInHttps, FormField, PublicJson } from '@naxus/http-client';
 
 class Probe {
+  location(value: string): boolean {
+    let fields = new List<FormField> {};
+    fields.add(new FormField { name: "a", value: "first" });
+    fields.add(new FormField { name: "next", value: value });
+    let authority = new SignInHttps { host: "invalid@other.example", port: 443, path: "/sign-in" };
+    if (authority.redirect(fields)) { return false; }
+    let path = new SignInHttps { host: "fixed.example", port: 443, path: "//other.example" };
+    if (path.redirect(fields)) { return false; }
+    let query = new SignInHttps { host: "fixed.example", port: 443, path: "/start?key=value" };
+    if (query.redirect(fields)) { return false; }
+    let fixed = new SignInHttps { host: "fixed.example", port: 443, path: "/start" };
+    return fixed.redirect(fields);
+  }
+
   result(status: int, body: string, error: string): string {
     if (error != "") {
       if (body != "") { return "unexpected body"; }

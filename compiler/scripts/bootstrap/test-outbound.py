@@ -86,6 +86,21 @@ def request(port, route, data=None):
         conn.close()
 
 
+def authorization(port):
+    for data, status in [(b"//other.example?code=a&b +%\r\n", 302), (b"a" * 2048, 400)]:
+        conn = HTTPConnection("127.0.0.1", port, timeout=8)
+        try:
+            conn.request("POST", "/api/authorize", data, {"Host": "ignored.invalid"})
+            reply = conn.getresponse()
+            reply.read()
+            assert reply.status == status, (reply.status, status)
+            locations = [v for k, v in reply.getheaders() if k.lower() == "location"]
+            expected = "https://fixed.example/start?a=first&next=%2F%2Fother.example%3Fcode%3Da%26b+%2B%25%0D%0A"
+            assert locations == ([expected] if status == 302 else []), locations
+        finally:
+            conn.close()
+
+
 def read_request(sock, target, path, form):
     with sock.makefile("rb") as stream:
         verb = b"GET" if form is None else b"POST"
@@ -160,6 +175,7 @@ def check(app, work, port, listener, good, other):
             assert names[-1] == "localhost"
 
         recover()
+        authorization(port)
         assert request(port, "invalid") == b"invalid"
         assert request(port, "token", b"a" * 16385) == b"size"
         assert request(port, "token", b"+" * 5500) == b"size"
@@ -305,6 +321,29 @@ def check_unused(work, sdk):
         assert not any("/@naxus/http-client/" in file for file in files)
 
 
+def check_document(work, sdk, release):
+    # A caller parsing a decoded document alone still needs the common
+    # validation runtime. It must not pull in the outbound TLS client.
+    src = work / ("document-release" if release else "document-debug")
+    src.mkdir()
+    (src / "main.nx").write_text("""import { JsonDocument } from '@naxus/http-client';
+import { nx_io_decode } from '@naxus/io/io-ffi';
+
+class App {
+  run() {
+    let data = new Array<u8, 2> {};
+    data[0] = u8(91);
+    data[1] = u8(93);
+    let doc = new JsonDocument { handle: nx_io_decode(data.slice(0, 2), 0) };
+    console.log(doc.read());
+    return 0.0;
+  }
+}
+""")
+    program = compile_probe(src, sdk, src / "out", release, outgoing=False)
+    assert subprocess.check_output([program], cwd=src, timeout=10).strip() == b"[]"
+
+
 def check_provider(work, sdk, src):
     # Leave the caller's SDK untouched. An absent provider must fail before
     # linking a sending application, even when the listener also has TLS.
@@ -329,6 +368,7 @@ def main(sdk):
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         for release in (False, True):
+            check_document(work, sdk, release)
             src = work / ("release" if release else "debug")
             shutil.copytree(FIXTURE, src)
             with socket.socket() as reservation:

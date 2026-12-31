@@ -1,5 +1,6 @@
 #include "naxus_integer.h"
 #include "naxus_wire.h"
+#include "naxus_string.h"
 #include "naxus_json_tables.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -15,11 +16,6 @@ typedef enum {
     NX_JSON_OBJECT,
     NX_JSON_ARRAY,
 } NaxusJsonKind;
-
-typedef struct NaxusString {
-    const char *data;
-    unsigned long len;
-} NaxusString;
 
 extern int naxus_list_string_push_cstr(void *list, const char *cstr);
 extern int naxus_list_int_push(void *list, long long value);
@@ -404,6 +400,44 @@ int naxus_json_value_kind(const NaxusJsonValue *v) {
         return NX_JSON_NULL;
     }
     return (int)v->kind;
+}
+
+// Guard the recursive parser before allocating a DOM. Only JSON whitespace
+// is permitted outside strings. Embedded NUL cannot enter C string views.
+int naxus_json_input_bytes(const NaxusString *in) {
+    if (!in || !in->len || in->len == SIZE_MAX || !naxus_valid_utf8(in->data, in->len)) return 0;
+    unsigned depth = 0;
+    int quoted = 0, escape = 0;
+    for (size_t i = 0; i < in->len; i++) {
+        unsigned char ch = in->data[i];
+        // The parser checks control characters and whitespace. Only a
+        // literal NUL could hide a suffix at the byte-string boundary.
+        if (!ch) return 0;
+        if (escape) { escape = 0; continue; }
+        if (quoted && ch == '\\') { escape = 1; continue; }
+        if (ch == '"') quoted = !quoted;
+        if (quoted) continue;
+        if ((ch == NX_JSON_ARRAY_SYNTAX[0] || ch == NX_JSON_OBJECT_SYNTAX[0]) && ++depth > NX_INPUT_DEPTH) return 0;
+        if ((ch == NX_JSON_ARRAY_SYNTAX[1] || ch == NX_JSON_OBJECT_SYNTAX[1]) && !depth--) return 0;
+    }
+    return !depth && !quoted;
+}
+
+// Some routes consume no fields but still reject malformed JSON. Keep
+// the last typed decoder status intact and release this temporary tree now.
+int naxus_json_consume_container(NaxusJsonValue *doc) {
+    if (!doc) return 0;
+    int kind = naxus_json_value_kind(doc);
+    naxus_json_free(doc);
+    return kind == nx_json_kind[NX_RECORD] || kind == nx_json_kind[NX_ROWS];
+}
+
+// A complete, NUL-terminated UTF-8 frame owned by the caller. Use the same
+// input guard and parser as a handler without retaining any request state.
+int nx_json_container_text(const char *value) {
+    if (!value) return 0;
+    NaxusString in = {value, strlen(value)};
+    return naxus_json_input_bytes(&in) && naxus_json_consume_container(naxus_json_parse_value(value));
 }
 
 #endif

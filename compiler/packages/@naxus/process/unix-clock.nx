@@ -1,0 +1,7 @@
+import { time } from './unix-clock-ffi.nx';
+
+// Wall clock for absolute timestamps. A failed read returns -1.
+// Use MonotonicClock for durations.
+class UnixClock {
+  seconds(): i64 { return time(null); }
+}

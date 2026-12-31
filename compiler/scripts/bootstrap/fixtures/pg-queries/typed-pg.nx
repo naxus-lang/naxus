@@ -1,0 +1,30 @@
+import { Factory } from '@naxus/di/factory';
+import { Scoped } from '@naxus/di/scoped';
+import { PgTransaction } from '@naxus/orm/pg-transaction';
+import { PgIndexError } from '@naxus/orm/pg-index-error';
+import { UserFields } from './generated/user-fields.nx';
+import { UserTable } from './generated/user-table.nx';
+import { UserColumn } from './generated/user-column.nx';
+import { UserIdColumn } from './generated/user-id-column.nx';
+import { UserNameColumn } from './generated/user-name-column.nx';
+import { UserCityColumn } from './generated/user-city-column.nx';
+import { UserSelection } from './generated/user-selection.nx';
+import { CitySelection } from './generated/city-selection.nx';
+
+@Scoped(PgTransaction)
+class Pg {
+  constructor(private names: Factory<UserSelection>, private cities: Factory<CitySelection>) {}
+
+  from(table: UserTable<string, UserFields>): Pg {
+    if (table.sqlIdentifier != "User") { throw new PgIndexError { phase: "table", offset: 0 }; }
+    return this;
+  }
+
+  select(id: UserColumn<string, UserIdColumn>, name: UserColumn<string, UserNameColumn>): UserSelection {
+    return this.names.create().check(id, name);
+  }
+
+  select(id: UserColumn<string, UserIdColumn>, city: UserColumn<string, UserCityColumn>): CitySelection {
+    return this.cities.create().check(id, city);
+  }
+}

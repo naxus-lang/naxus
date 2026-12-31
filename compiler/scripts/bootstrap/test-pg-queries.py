@@ -333,6 +333,39 @@ def request_batches(sdk, flags, root, env, sql, generated):
         print('workers', workers, 'scoped HTTP batch, transaction, failure, cancellation and reuse OK', flush=True)
 
 
+def renamed_fields(sdk, flags, root, source):
+    # Renaming User.city to town could otherwise overwrite the descriptor
+    # of another table named UserTown. Compile both names from the same output.
+    work = root/'renamed-fields'
+    out = work/'generated'
+    out.mkdir(parents=True)
+    generator = work/'main.nx'
+    source = source.replace('"city"', '"town"')
+    source = source.replace('    keys.add(this.schema.key("User",', '''
+    columns.add(this.schema.column("UserTown", "id", "integer", false, ""));
+    keys.add(this.schema.key("User",''')
+    generator.write_text(source)
+    exe = compile_app(sdk, flags, work, generator, 'plans')
+    subprocess.run([exe], cwd=work, check=True, timeout=15, stdout=subprocess.DEVNULL)
+    assert not (out/'user-city-column.nx').exists()
+    assert 'struct UserTownColumn<' in (out/'user-town-column.nx').read_text()
+    assert 'struct User_townColumn ' in (out/'user_town-column.nx').read_text()
+    assert 'town: string;' in (out/'city-row.nx').read_text()
+    generator.write_text("""import { Tables } from './tables.nx';
+class App {
+  run() { console.log(Tables.users.town.key, Tables.towns.id.key); return 0.0; }
+}""")
+    (work/'tables.nx').write_text("""import { UserSchema } from './generated/user-schema.nx';
+import { UserTownSchema } from './generated/user-town-schema.nx';
+namespace Tables {
+  const users = UserSchema.table("User", { town: UserSchema.field_town() });
+  const towns = UserTownSchema.table("UserTown", { id: UserTownSchema.field_id() });
+}""")
+    app = compile_app(sdk, flags, work, generator, 'names')
+    assert subprocess.check_output([app], cwd=work, text=True, timeout=10) == 'town\nid\n'
+    print('regenerated column and conflicting table name OK')
+
+
 def scoped(sdk, flags, root, env, sql):
     """Exercise the generated transaction services without the application SQL path."""
     work = root/'scoped'
@@ -344,11 +377,19 @@ def scoped(sdk, flags, root, env, sql):
     generator.write_text('\n'.join(
         line.replace('"generated")', '"generated", true)')
         if 'this.queries.emit(' in line or 'this.select.emit(' in line else line for line in source))
+    renamed_fields(sdk, flags, root, generator.read_text())
     program = compile_app(sdk, flags, work, generator, 'plans')
     subprocess.run([program], cwd=work, check=True, timeout=15, stdout=subprocess.DEVNULL)
     assert 'PQconnect' not in (work/'plans/main.ll').read_text()
-    assert len(list(out.glob('*-operations.nx'))) == 9
-    assert len(list(out.glob('*-column.nx'))) == 4
+    assert {p.stem for p in out.glob('*-operations.nx')} == {
+        name + '-operations' for name in ('book-query', 'shelf-query', 'credit-query', 'user-query',
+                                           'shelves', 'find-book', 'stats', 'occupied', 'user', 'city')}
+    columns = {'book': 'id label shelf notes keywords added', 'shelf': 'id caption parent',
+               'credit': 'owner book', 'user': 'id name city'}
+    expected = {table + '-column' for table in columns}
+    expected.update(f'{table}-{key}-column' for table, names in columns.items() for key in names.split())
+    assert {p.stem for p in out.glob('*-column.nx')} == expected
+    assert {p.stem for p in out.glob('*-selection.nx')} == {'user-selection', 'city-selection'}
     main = (SOURCE/'transaction.nx').read_text().replace('host=/private/naxus-test-socket ', '')
     generator.write_text(main)
 
@@ -486,7 +527,47 @@ def scoped(sdk, flags, root, env, sql):
         assert sql("""SELECT count(*) FROM "Order"."Book" WHERE shelf=2""") == '0'
     decoder.write_text(good)
     print('scoped projections, typed operations, ownership, empty mismatches and rollback OK')
+    transaction('console.log(t.resolve<Operations>().read());')
+    typed_projections(sdk, flags, work, generator, execute)
     request_batches(sdk, flags, root, env, sql, out)
+
+
+def typed_projections(sdk, flags, work, generator, execute):
+    for name in ('operations', 'pg', 'tables'):
+        (work/f'{name}.nx').write_text((SOURCE/f'typed-{name}.nx').read_text())
+    service = work/'operations.nx'
+    tables = work/'tables.nx'
+    app = compile_app(sdk, flags, work, generator, 'typed')
+    ir = (work/'typed/main.ll').read_text()
+    assert all(name not in ir for name in ('@nx_app_select', '@nxpq_', '@nx_app_begin'))
+    result, trace = execute(app, 0)
+    assert result == ['Ada Nara Ada Nara', 'committed'], result
+    assert sum('BEGIN;' in line for line in trace) == 1, trace
+    assert sum('COMMIT' in line for line in trace) == 1, trace
+    assert sum('DISCARD ALL' in line for line in trace) == 1, trace
+    selects = [line.split('execute <unnamed>: ')[1] for line in trace if 'execute <unnamed>: SELECT ' in line]
+    assert selects == [
+        'SELECT "u"."id" AS "id", "u"."name" AS "name" FROM "Order"."User" AS "u" ORDER BY "u"."id" ASC',
+        'SELECT "u"."id" AS "id", "u"."city" AS "city" FROM "Order"."User" AS "u"',
+    ] * 2, selects
+    city = work/'generated/city-selection.nx'
+    for file, old, new, diagnostic in [
+        (service, 'List<CityRow>', 'List<UserRow>', 'expected List:UserRow, got List:CityRow'),
+        (service, 'cities[0].city', 'cities[0].name', 'unknown field'),
+        (service, 'users.id, users.city', 'users.city, users.id', 'mapped field type mismatch'),
+        (service, 'users.id, users.city', 'users.id, Tables.books.label', 'descriptor type mismatch'),
+        (tables, 'city: UserSchema.field_city()', 'city: UserSchema.field_name()', 'descriptor layout mismatch'),
+        (city, 'many():', 'removed():', 'unresolved method'),
+    ]:
+        before = file.read_text()
+        assert old in before
+        file.write_text(before.replace(old, new))
+        bad = subprocess.run([sdk/'bin/naxus-compiler', 'compile', generator, sdk/'packages', 'typed-bad.ll'],
+                             cwd=work, text=True, capture_output=True, timeout=30)
+        assert bad.returncode == 1 and diagnostic in bad.stdout + bad.stderr, (diagnostic, bad)
+        assert not (work/'typed-bad.ll').exists()
+        file.write_text(before)
+    print('distinct mapped columns, inferred and explicit rows in one transaction OK')
 
 
 def verify(sdk, flags, root):

@@ -83,6 +83,12 @@ class NamespaceConstants {
     }
     let root = g.declarationRoot(target);
     let decl = g.nodeAt(target, root);
+    if (decl.left < 0) { return false; }
+    if (g.nodeAt(target, g.nodeAt(target, decl.left).right).kind != NodeKind.Spread) {
+      if (this.syntax.plain(g, file, value) == false) { return false; }
+      if (this.element(g, target, value, members) == "") { return false; }
+      return true;
+    }
     let label = this.syntax.firstOfTwo(g, target, decl.left);
     if (label < 0) { return false; }
     let fixed = g.nodeAt(target, label);
@@ -106,7 +112,9 @@ class NamespaceConstants {
       let field = members[i];
       if (field.owner == value) {
         if (field.name == g.wordAt(target, label)) { return false; }
-        if ("|int|string|double|boolean|decimal|i64|".contains("|" + field.typeName + "|") == false) { return false; }
+        if ("|int|string|double|boolean|decimal|i64|".contains("|" + field.typeName + "|") == false) {
+          if (this.syntax.plain(g, row, field.typeName) == false) { return false; }
+        }
         let kind = this.element(g, wrapper, field.typeName, members);
         if (kind == "") { return false; }
         entries.add(new Member { owner: name, name: field.name, typeName: kind, position: field.position + 1 });

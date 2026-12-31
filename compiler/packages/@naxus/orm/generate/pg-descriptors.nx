@@ -1,0 +1,121 @@
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { RowTypes } from '@naxus/schema/row-types';
+import { PgSql } from '@naxus/orm/pg-sql';
+import { SelectPart } from './select-part.nx';
+
+// Column identity belongs to the declaration. The result decoder continues
+// to use the selected SQL value type, including nullable and array columns.
+class PgDescriptors {
+  constructor(private rows: RowTypes) {}
+
+  marker(table: string, name: string, tables: List<string>): string {
+    let lower = "abcdefghijklmnopqrstuvwxyz";
+    let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    // Escaped symbols have a unique table/field separator. Table names
+    // cannot contain it. Never overwrite a table's own Column declaration.
+    let escaped = table + "_" + name + "Column";
+    let first = lower.indexOf(name.substring(0, 1));
+    if (first < 0) { return escaped; }
+    for (let i = 1; i < name.length(); i = i + 1) {
+      if (upper.contains(name.substring(i, i + 1))) { return escaped; }
+      if (name.substring(i, i + 1) == "_") { return escaped; }
+    }
+    let base = table + upper.substring(first, first + 1) + name.substring(1, name.length());
+    for (let i = 0; i < tables.length(); i = i + 1) {
+      if (tables[i] == base) { return escaped; }
+    }
+    return base + "Column";
+  }
+
+  include(name: string): string {
+    return "import { " + name + " } from './" + this.rows.stem(name) + ".nx';|";
+  }
+
+  write(directory: string, table: string, fields: List<SchemaColumn>, tables: List<string>): void {
+    let stem = this.rows.stem(table);
+    let path = directory + "/" + stem;
+    let column = table + "Column";
+    let record = table + "Table";
+    let header = "import { " + column + " } from './" + stem + "-column.nx';|";
+    this.rows.source(path + "-column.nx",
+      "struct " + column + "<Name, Value> {|  key: string;|  position: int;|}|");
+    this.rows.source(path + "-table.nx", header +
+      "struct " + record + "<Name, Row> {|  sqlIdentifier: Name;|  ...Row: " + column + "<Name, _>;|}|");
+    let imports = "";
+    let properties = "";
+    let methods = "";
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let field = fields[i];
+      let symbol = this.marker(table, field.name, tables);
+      imports = imports + this.include(symbol);
+      // A phantom type never stores the value or owns a database resource.
+      this.rows.source(directory + "/" + this.rows.stem(symbol) + ".nx",
+        "struct " + symbol + " {|  position: int;|}|");
+      properties = properties + "  " + field.name + ": " + symbol + ";|";
+      let def = "ColumnDef<" + symbol + ">";
+      methods = methods + "  field_" + field.name + "(): " + def + " { return new " + def +
+        ' { sqlType: "' + field.sql + '" }; }|';
+    }
+    this.rows.source(path + "-fields.nx", imports + "struct " + table + "Fields {|" + properties + "}|");
+    this.rows.source(path + "-schema.nx", header + imports +
+      "import { ColumnDef } from '@naxus/orm/column-def';|" +
+      "import { " + record + " } from './" + stem + "-table.nx';|" +
+      "import { ColumnDefs } from '@naxus/orm/column-defs';||" +
+      "namespace " + table + "Schema {|" + methods +
+      "  table<Name, Row>(name: Name, columns: ColumnDefs<Row>): " + record + "<Name, Row> {|" +
+      "    return new " + record + "<Name, Row> {|" +
+      "      sqlIdentifier: name,|" +
+      "      ...columns.mapFields((key, _column, index) =>|" +
+      "        new " + column + "<Name, _> { key: key, position: index }|" +
+      "      ),|    };|  }|}|");
+  }
+
+  position(columns: List<SchemaColumn>, table: string, name: string): int {
+    let n = 0;
+    for (let j = 0; j < columns.length(); j = j + 1) {
+      if (columns[j].table == table) {
+        if (columns[j].name == name) { return n; }
+        n = n + 1;
+      }
+    }
+    return -1;
+  }
+
+  // Only direct, unaliased projections have the same public field names
+  // as their source. More complex plans still use their generated operations.
+  selection(directory: string, name: string, table: string, columns: List<SchemaColumn>,
+            tables: List<string>, parts: List<SelectPart>): boolean {
+    let sql = new PgSql { args: new List<string> {} };
+    let imports = this.include(table + "Column");
+    let params = "";
+    let checks = "";
+    let n = 0;
+    for (let i = 0; i < parts.length(); i = i + 1) {
+      let part = parts[i];
+      if (part.kind == "field") {
+        if (part.name != part.value) { return true; }
+        let key = this.marker(table, part.name, tables);
+        imports = imports + this.include(key);
+        let position = this.position(columns, table, part.name);
+        if (position < 0) { return false; }
+        let arg = "p" + sql.integer(n);
+        if (n > 0) { params = params + ", "; }
+        params = params + arg + ": " + table + "Column<string, " + key + ">";
+        let error = ' { throw new PgIndexError { phase: "projection", offset: ' + sql.integer(n) + ' }; }|';
+        checks = checks + '    if (' + arg + '.key != "' + part.name + '")' + error;
+        checks = checks + "    if (" + arg + ".position != " + sql.integer(position) + ")" + error;
+        n = n + 1;
+      } else { if (part.kind != "order") { return true; } }
+    }
+    if (n == 0) { return false; }
+    let child = name + "Selection";
+    this.rows.source(directory + "/" + this.rows.stem(child) + ".nx",
+      imports + this.include(name + "Operations") + this.include(name + "Row") +
+      "import { PgIndexError } from '@naxus/orm/pg-index-error';||" +
+      "class " + child + " {|" +
+      "  constructor(private selected: " + name + "Operations) {}||" +
+      "  check(" + params + "): " + child + " {|" + checks + "    return this;|  }||" +
+      "  many(): List<" + name + "Row> { return this.selected.many(); }|}|");
+    return true;
+  }
+}

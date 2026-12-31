@@ -5,12 +5,13 @@ import { RowTypes } from '@naxus/schema/row-types';
 import { PgShape } from './pg-shape.nx';
 import { PgSql } from '@naxus/orm/pg-sql';
 import { PgRelations } from './pg-relations.nx';
+import { PgDescriptors } from './pg-descriptors.nx';
 import { SelectPart } from './select-part.nx';
 import { SelectSource } from './select-source.nx';
 
 class PgSelect {
   constructor(private checks: SchemaChecks, private rows: RowTypes, private shape: PgShape,
-    private relations: PgRelations) {}
+    private relations: PgRelations, private descriptors: PgDescriptors) {}
 
   field(source: string, column: string, alias: string): SelectPart {
     return new SelectPart { kind: "field", source: source, name: column, value: alias };
@@ -293,6 +294,7 @@ class PgSelect {
       let op = this.shape.operation(name, name + "Row", "index: 0",
         "many(" + parameters + ")", "bind(d" + values + ")");
       this.shape.operations(directory, name, name + "Row", "", op);
+      return this.descriptors.selection(directory, name, table, columns, tables, parts);
     }
     return true;
   }

@@ -1,0 +1,14 @@
+import { UserSchema } from './generated/user-schema.nx';
+import { BookSchema } from './generated/book-schema.nx';
+
+namespace Tables {
+  const users = UserSchema.table("User", {
+    id: UserSchema.field_id(),
+    name: UserSchema.field_name(),
+    city: UserSchema.field_city(),
+  });
+  const books = BookSchema.table("Book", {
+    id: BookSchema.field_id(),
+    label: BookSchema.field_label(),
+  });
+}

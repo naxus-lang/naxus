@@ -1,0 +1,20 @@
+import { Scoped } from '@naxus/di/scoped';
+import { PgTransaction } from '@naxus/orm/pg-transaction';
+import { Pg } from './pg.nx';
+import { UserRow } from './generated/user-row.nx';
+import { CityRow } from './generated/city-row.nx';
+import { Tables } from './tables.nx';
+
+@Scoped(PgTransaction)
+class Operations {
+  constructor(private pg: Pg) {}
+
+  read(): string {
+    let users = Tables.users;
+    let names = this.pg.from(users).select(users.id, users.name).many();
+    let cities = this.pg.from(users).select(users.id, users.city).many();
+    let typed: List<UserRow> = this.pg.from(users).select(users.id, users.name).many();
+    let explicit: List<CityRow> = this.pg.from(users).select(users.id, users.city).many();
+    return names[0].name + " " + cities[0].city + " " + typed[0].name + " " + explicit[0].city;
+  }
+}

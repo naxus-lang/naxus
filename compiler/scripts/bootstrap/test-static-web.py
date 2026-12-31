@@ -80,12 +80,12 @@ def free_port():
 
 
 @contextmanager
-def listening(binary, cwd, default=None, *, api=None):
+def listening(binary, cwd, default=None, *, api=None, config=None):
     port = default or free_port()
     args = [] if default else ["--port", str(port)]
     if api is not None:
         args += ["--api-port", str(api)]
-    p = subprocess.Popen([binary, *args], cwd=cwd, env={"PATH": ""})
+    p = subprocess.Popen([binary, *args], cwd=cwd, env={"PATH": "", **(config or {})})
     try:
         for _ in range(150):
             assert p.poll() is None, p.returncode

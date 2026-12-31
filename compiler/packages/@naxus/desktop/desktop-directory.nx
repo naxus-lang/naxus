@@ -1,0 +1,10 @@
+import { Available, ApplicationKind } from '@naxus/platform';
+
+// Internal development SDK connection. The OS enumerates a directory on
+// a serial worker. Its snapshot is readable during the owning callback.
+@Available(ApplicationKind.Desktop)
+class DesktopDirectory {
+  private notifications = new Subject<int>();
+  watch(folder: string): Observable<int> { return this.notifications; }
+  name(index: int): string { return ""; }
+}

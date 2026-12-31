@@ -251,4 +251,43 @@ class Editor {
     }
     return text;
   }
+
+  // View-local cursor positions are scalar boundaries. An edit strictly
+  // before a boundary shifts it. A covered boundary follows the new text.
+  shifted(position: int, start: int, removed: int, added: int): int {
+    if (position <= start) { return position; }
+    if (position < start + removed) { return start + added; }
+    return position - removed + added;
+  }
+
+  // A peer consumes a committed splice exactly once. It does not append
+  // another change, copy another pane's selection or reveal its caret.
+  follow(pane: List<Selection>, changes: List<Change>, past: int, scroll: double): boolean {
+    let s = pane[0];
+    if (s.mark >= 0) { return false; }
+    if (past < 0) { return false; }
+    let index = past + 1;
+    let undo = past == s.past - 1;
+    if (undo) { index = s.past + 1; }
+    else { if (past != s.past + 1) { return false; } }
+    if (index >= changes.length()) { return false; }
+    let change = changes[index];
+    if (change.start < 0) { return false; }
+    let deleted = change.deleted;
+    let inserted = change.inserted;
+    if (undo) { deleted = change.inserted; inserted = change.deleted; }
+    if (change.start + deleted > s.length) { return false; }
+    pane[0] = new Selection {
+      anchor: this.shifted(s.anchor, change.start, deleted, inserted),
+      cursor: this.shifted(s.cursor, change.start, deleted, inserted),
+      length: s.length - deleted + inserted, mark: -1, marked: 0, past: past, scroll: scroll };
+    return true;
+  }
+
+  join(past: int, length: int): List<Selection> {
+    let pane = new List<Selection> {};
+    pane.add(new Selection { anchor: 0, cursor: 0, length: length, mark: -1, marked: 0,
+      past: past, scroll: 0.0 });
+    return pane;
+  }
 }

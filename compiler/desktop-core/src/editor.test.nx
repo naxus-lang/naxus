@@ -85,4 +85,34 @@ class EditorTest {
     Expect.equal(this.editor.target(pane, changes, 1), 0);
     Expect.equal(this.editor.text(pane, changes), "a別c");
   }
+
+  @Test("two panes share one journal and retain directional selections")
+  panes() {
+    let changes = this.editor.open("日本語");
+    let a = this.editor.join(0, 3);
+    let b = this.editor.join(0, 3);
+    this.editor.move(b, 3, false, 24.0);
+    this.editor.move(b, 1, true, 24.0);
+    Expect.equal(this.editor.insert(a, changes, "𠮷", 0.0), 0);
+    Expect.equal(this.editor.follow(b, changes, 1, 24.0), true);
+    Expect.equal(this.editor.follow(b, changes, 1, 24.0), false);
+    Expect.equal(b[0].anchor, 4);
+    Expect.equal(b[0].cursor, 2);
+    Expect.equal(b[0].scroll, 24.0);
+    Expect.equal(this.editor.text(b, changes), "𠮷日本語");
+    Expect.equal(this.editor.restore(a, changes, -1, 0.0), true);
+    Expect.equal(this.editor.follow(b, changes, 0, 24.0), true);
+    Expect.equal(b[0].anchor, 3);
+    Expect.equal(b[0].cursor, 1);
+    Expect.equal(this.editor.future(b, changes), 1);
+    Expect.equal(this.editor.replace(b, changes, 1, 3, "本語", "に", true, 1, 1, 24.0), false);
+    Expect.equal(this.editor.text(a, changes), "日本語");
+    Expect.equal(this.editor.restore(b, changes, 0, 0.0), true);
+    Expect.equal(this.editor.future(a, changes), 1);
+    Expect.equal(this.editor.replace(b, changes, 1, 3, "本語", "文", false, 0, 0, 24.0), true);
+    Expect.equal(this.editor.follow(a, changes, 1, 0.0), true);
+    Expect.equal(this.editor.future(a, changes), 0);
+    Expect.equal(this.editor.text(a, changes), "日文");
+    Expect.equal(a[0].cursor, 0);
+  }
 }

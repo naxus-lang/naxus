@@ -80,6 +80,8 @@
       [_watches removeObjectAtIndex:i - 1];
     }
   }
+  if (_stopDirectories)
+    _stopDirectories(self, owner);
   if (_registration) {
     NX_UI_CALL(unlisten, _registration, owner);
     for (NSUInteger i = _subscriptions.count; i > 0; --i)

@@ -121,7 +121,22 @@ enum { NXInlineUnits = 256 };
 }
 @end
 
+// Native history belongs to the value binding. A view borrows the list
+// from this owner and keeps its own UTF-16 display projection and cursor.
+@class NXEditBuffer;
+@interface NXEditJournal : NSObject
+@property void *changes;
+@property int32_t past;
+@property BOOL shared;
+@property(copy) NSString *committed, *identity;
+@property(weak) NXEditBuffer *composition;
+@end
+@implementation NXEditJournal
+- (void)dealloc { naxus_list_ptr_free(_changes, nxReleaseChange); }
+@end
+
 @interface NXEditBuffer : NSObject
+@property(readonly) NXEditJournal *document;
 @property(readonly) NSString *text;
 @property(readonly) NSUInteger displayLength;
 - (NSString *)substring:(NSRange)range;
@@ -144,7 +159,8 @@ enum { NXInlineUnits = 256 };
 }
 - (void)dealloc {
   naxus_list_ptr_free(pane, NULL);
-  naxus_list_ptr_free(journal, nxReleaseChange);
+  if (!_document)
+    naxus_list_ptr_free(journal, nxReleaseChange);
 }
 - (void)reset:(NSString *)text {
   NaxusString seed = nxUTF8(text);
@@ -159,7 +175,9 @@ enum { NXInlineUnits = 256 };
     @throw;
   }
   naxus_list_ptr_free(pane, NULL);
-  naxus_list_ptr_free(journal, nxReleaseChange);
+  if (!_document)
+    naxus_list_ptr_free(journal, nxReleaseChange);
+  _document = nil;
   pane = selection;
   journal = next;
   pairs = index;
@@ -169,6 +187,33 @@ enum { NXInlineUnits = 256 };
 }
 - (NXSelectionRow)state {
   return *(NXSelectionRow *)naxus_list_ptr_get(pane, 0);
+}
+- (void)connect:(NXEditJournal *)document {
+  if (_document == document)
+    return;
+  NSString *text = document.committed;
+  NSMutableIndexSet *index = [NSMutableIndexSet new];
+  nxIndexPairs(index, text, 0);
+  void *selection = NX_UI_CALL(join, document.past, text.length - index.count);
+  naxus_list_ptr_free(pane, NULL);
+  if (!_document)
+    naxus_list_ptr_free(journal, nxReleaseChange);
+  _document = document;
+  journal = document.changes;
+  pane = selection;
+  pairs = index;
+  projection = [text mutableCopy];
+  snapshot = text;
+  _scroll = 0;
+}
+- (void)followCommit {
+  if (!NX_UI_CALL(follow, pane, journal, _document.past, _scroll))
+    [NSException raise:NSInternalInconsistencyException format:@"Out of sequence edit"];
+  NSString *text = _document.committed;
+  pairs = [NSMutableIndexSet new];
+  nxIndexPairs(pairs, text, 0);
+  projection = [text mutableCopy];
+  snapshot = text;
 }
 - (NSString *)text {
   if (!snapshot) {
@@ -239,6 +284,8 @@ enum { NXInlineUnits = 256 };
   snapshot = nil;
 }
 - (BOOL)applyHistory:(int)direction {
+  if (_document.composition && _document.composition != self)
+    return NO;
   int64_t index = NX_UI_CALL(target, pane, journal, direction);
   if (!index)
     return NO;
@@ -250,7 +297,12 @@ enum { NXInlineUnits = 256 };
                                            encoding:NSUTF8StringEncoding];
   NSUInteger length = redo ? entry->deleted : entry->inserted;
   NSRange range = nxUnits(pairs, entry->start, entry->start + length);
-  if (!NX_UI_CALL(restore, pane, journal, direction, _scroll))
+  if (_document.shared && direction) {
+    // A patch in a shared journal is not a selection snapshot of this
+    // pane. Project its inverse (or forward splice) on the local cursor.
+    if (!NX_UI_CALL(follow, pane, journal, _document.past + direction, _scroll))
+      return NO;
+  } else if (!NX_UI_CALL(restore, pane, journal, direction, _scroll))
     return NO;
   [self project:range value:value];
   _scroll = self.state.scroll;
@@ -263,6 +315,8 @@ enum { NXInlineUnits = 256 };
            with:(NSString *)value
            mark:(BOOL)mark
       selection:(NSRange)relative {
+  if (_document.composition && _document.composition != self)
+    return NO;
   UInt8 bytes[96];
   NaxusString added = nxEventText(value, bytes, sizeof bytes);
   if (!mark && range.location == NSNotFound) {

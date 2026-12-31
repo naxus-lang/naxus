@@ -121,7 +121,7 @@ static void applyLayout(NXElement *parent, NSView *content) {
         scroll.documentView.frame = NSMakeRect(0, 0, box.documentSize.width, box.documentSize.height);
         projectPanel(part, NSMinY(scroll.contentView.bounds));
       }
-    } else if (part.control) {
+    } else if (part.control && !part.auxiliary) {
       if (parent.kind == 7 && ((NXPart *)parent).viewport) {
         NXBox local = box.documentFrame;
         part.control.frame = NSMakeRect(local.x, local.y, local.width, local.height);

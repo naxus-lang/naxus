@@ -155,6 +155,7 @@ class NativeSelection {
       if (op == "native:nx_path_canonical") { usage.require(NativeFeature.Path); }
       if (op.startsWith("native:nx_llvm_")) { usage.require(NativeFeature.Llvm); }
       if (op == "file field") { usage.require(NativeFeature.Io); }
+      if (op == "invoke:.directory") { usage.require(NativeFeature.Io); }
       if (op.startsWith("c:call:nx_desktop_")) { usage.require(NativeFeature.Desktop); }
       if (op.startsWith("native:nx_io_")) {
         usage.require(NativeFeature.Io);

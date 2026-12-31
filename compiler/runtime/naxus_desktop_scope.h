@@ -27,7 +27,7 @@ enum {
 - (NSNumber *)objectForKeyedSubscript:(NSNumber *)index;
 @end
 
-@class NXScope, NXRequest;
+@class NXScope, NXRequest, NXDirectoryWatch;
 typedef void (*NXSink)(void *, int64_t, void *);
 typedef void *(*NXObserve)(void *, void *, void *, NXSink, int64_t, int64_t);
 @interface NXWatch : NSObject
@@ -43,6 +43,9 @@ typedef void *(*NXObserve)(void *, void *, void *, NXSink, int64_t, int64_t);
 @interface NXScope : NSObject
 @property(strong) NSMutableDictionary<NSNumber *, NXRequest *> *requests;
 @property(strong) NXRequest *reply;
+@property(strong) NSMutableArray<NXDirectoryWatch *> *directories;
+@property(strong) NXDirectoryWatch *directoryReply;
+@property void (*stopDirectories)(NXScope *, int);
 @property void *deliveries;
 @property void (*cancelRequests)(NXScope *, int);
 @property int issued;

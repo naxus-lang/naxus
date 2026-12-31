@@ -1,16 +1,13 @@
 """Guard integration tests using the compiled Naxus app and browser history."""
-from base64 import b64encode
 from pathlib import Path
-import shutil
 
-from fixtures_support import prepare_nested_routing
+from nested_server import prepare_registered_routing
 from js_browser import cli, PROFILES
 
 
 def prepare(app):
-    prepare_nested_routing(app)
     fixtures = Path(__file__).resolve().parent / "fixtures/route-guards"
-    shutil.copytree(fixtures, app, dirs_exist_ok=True)
+    prepare_registered_routing(app, fixtures)
     (app / "team.nx").write_text("struct Team { id: int; }\n")
     layout = app / "settings-layout.nx"
     layout.write_text("import { Team } from './team.nx';\n" + layout.read_text().replace(
@@ -26,7 +23,7 @@ def prepare(app):
                         'canActivate: [SettingsGuard] }'))
 
 
-def browser(work, url, module, instances, denied=False, legacy=False):
+def browser(work, url, instances, denied=False, legacy=False):
     events, errors = [], []
     until = instances["until"]
 
@@ -36,8 +33,8 @@ def browser(work, url, module, instances, denied=False, legacy=False):
         if message["method"] == "Runtime.exceptionThrown":
             errors.append(message["params"]["exceptionDetails"])
 
-    initial = "/settings/security"
-    copy = "/settings/copy"
+    initial = "/api/settings/security"
+    copy = "/api/settings/copy"
     suffix = "?tab=denied" if denied else "?tab=one#edit"
     relative = initial + suffix
     with instances["DEV"]["tab"](instances["CHROME"], work, url + suffix,
@@ -56,8 +53,7 @@ def browser(work, url, module, instances, denied=False, legacy=False):
             ev("Object.defineProperty(window,'navigation',{value:undefined});0")
             assert ev("typeof navigation === 'undefined'")
             ev("history.replaceState({screen:'dashboard'}, '', location.href)")
-        script = "data:text/javascript;base64," + b64encode(module).decode()
-        reply = send("Runtime.evaluate", expression=f'import("{script}")', awaitPromise=True)
+        reply = send("Runtime.evaluate", expression='import("/main.mjs")', awaitPromise=True)
         assert "exceptionDetails" not in reply["result"], str(reply)[:400]
         if denied:
             assert ev("seed.every(n=>!n.isConnected) && !document.querySelector('section,h1')")
@@ -118,9 +114,9 @@ def browser(work, url, module, instances, denied=False, legacy=False):
         right(3)
         ev("sections[0].querySelector(':scope > router-outlet > a').click()")
         unchanged(state)
-        assert events[-3:] == ["enter", "/settings/closed", "/settings/closed"]
+        assert events[-3:] == ["enter", "/api/settings/closed", "/api/settings/closed"]
         click(2)
-        assert ev("location.pathname") == copy
+        until(lambda: ev("location.pathname") == copy)
         assert ev("seed.every(n=>!n.isConnected) && document.querySelectorAll('h1').length===2")
         assert ev("[history.length,created,destroyed]") == [state[1]+1, state[2]+2, state[3]+2]
         right(0)
@@ -138,15 +134,15 @@ def browser(work, url, module, instances, denied=False, legacy=False):
         ev("history.forward()")
         until(lambda: ev("location.pathname") == copy)
         click(0)
-        assert ev("document.querySelectorAll('app-search').length===4")
+        until(lambda: ev("document.querySelectorAll('app-search').length===4"))
         point = len(events)
         click(1)
-        assert events[point:point+6] == ["leave", "/settings", "/settings"] * 2, events[point:]
+        assert events[point:point+6] == ["leave", "/api/settings", "/api/settings"] * 2, events[point:]
         assert ev("sections.every(n=>n.isConnected) && menus.every(n=>n.isConnected)")
         assert events.count("+layout") == events.count("+menu") == 2
         point = len(events)
         ev("sections[0].querySelectorAll('button')[2].click()")
-        assert ev("location.pathname") == "/teams/5"
+        until(lambda: ev("location.pathname") == "/teams/5")
         assert events[point:point+2] == ["match", "/teams/:id"], events[point:]
         assert events[point+8:point+11] == ["enter", "/teams/:id", "/teams/5"], events[point:]
         assert not errors, errors[:1]
@@ -185,8 +181,8 @@ def diagnostics(sdk, app, work, check_cases, ui):
     bad = good.replace("canMatch: [SettingsGuard]", "canMatch: []")
     overlay = work / "overlay"
     overlay.write_text(bad)
-    expected = [str(routes), "13", "11", "ambiguous route /settings/copy",
-                str(routes), "12", "11", "previous route /settings/copy"]
+    expected = [str(routes), "13", "11", "ambiguous route /api/settings/copy",
+                str(routes), "12", "11", "previous route /api/settings/copy"]
     try:
         assert ui["invoke"](sdk, app, "editor", routes, "diagnostics", 0, routes, overlay,
                             editor=True, bad=True) == expected
@@ -216,9 +212,8 @@ def run(sdk, work, server, instances, check_cases, ui):
         root = work / ("guards-" + profile)
         root.mkdir()
         cli(sdk, app, "build", *flags)
-        output = app / "out" / profile / "main.mjs"
-        with server(sdk, root, profile, flags, source) as url:
-            browser(root / "allowed", url, output.read_bytes(), instances)
-            browser(root / "legacy", url, output.read_bytes(), instances, legacy=True)
-            browser(root / "denied", url, output.read_bytes(), instances, denied=True)
+        with server(sdk, root, profile, flags, source, app / "out" / profile) as url:
+            browser(root / "allowed", url, instances)
+            browser(root / "legacy", url, instances, legacy=True)
+            browser(root / "denied", url, instances, denied=True)
             print(profile, "guards: snapshot, fallback, two hosts, denied link, replace, back/forward with and without Navigation API passed", flush=True)

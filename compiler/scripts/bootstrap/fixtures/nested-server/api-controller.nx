@@ -1,0 +1,15 @@
+import { Controller, Get, HttpResponse } from '@naxus/http';
+import { Feed } from './feed.nx';
+
+// The upstream runs in a separate Native process. Count actual requests,
+// including any fetch that would otherwise be hidden by a second render.
+@Controller("/settings")
+class ApiController {
+  constructor(private feed: Feed) {}
+
+  @Get("/data")
+  data() {
+    let body = this.feed.read();
+    return new HttpResponse { status: 200.0, body: body, contentType: "application/json" };
+  }
+}

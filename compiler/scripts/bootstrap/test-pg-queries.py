@@ -529,6 +529,7 @@ def scoped(sdk, flags, root, env, sql):
     print('scoped projections, typed operations, ownership, empty mismatches and rollback OK')
     transaction('console.log(t.resolve<Operations>().read());')
     typed_projections(sdk, flags, work, generator, execute)
+    declared_projections(sdk, flags, work/'declared', generator, execute)
     request_batches(sdk, flags, root, env, sql, out)
 
 
@@ -551,14 +552,57 @@ def typed_projections(sdk, flags, work, generator, execute):
         'SELECT "u"."id" AS "id", "u"."city" AS "city" FROM "Order"."User" AS "u"',
     ] * 2, selects
     city = work/'generated/city-selection.nx'
-    for file, old, new, diagnostic in [
+    reject_projections(sdk, work, generator, [
         (service, 'List<CityRow>', 'List<UserRow>', 'expected List:UserRow, got List:CityRow'),
         (service, 'cities[0].city', 'cities[0].name', 'unknown field'),
         (service, 'users.id, users.city', 'users.city, users.id', 'mapped field type mismatch'),
         (service, 'users.id, users.city', 'users.id, Tables.books.label', 'descriptor type mismatch'),
         (tables, 'city: UserSchema.field_city()', 'city: UserSchema.field_name()', 'descriptor layout mismatch'),
         (city, 'many():', 'removed():', 'unresolved method'),
-    ]:
+    ])
+    print('distinct mapped columns, inferred and explicit rows in one transaction OK')
+
+
+def declared_projections(sdk, flags, work, transaction, execute):
+    """Build the user's Pg and Tables in Naxus without copying the two hand-written examples."""
+    out = work/'generated'
+    out.mkdir(parents=True)
+    main = work/'main.nx'
+    main.write_text((SOURCE/'declared-generator.nx').read_text())
+    plans = compile_app(sdk, flags, work, main, 'plans')
+    subprocess.run([plans], cwd=work, check=True, timeout=15, stdout=subprocess.DEVNULL)
+    assert 'PQconnect' not in (work/'plans/main.ll').read_text()
+    assert (out/'pg.nx').read_text().count('  select(') == 6
+    assert {p.stem for p in out.glob('*-selection.nx')} == {
+        name + '-selection' for name in ('user', 'city', 'place', 'forward', 'reverse', 'detail')}
+    service = work/'operations.nx'
+    service.write_text((SOURCE/'declared-operations.nx').read_text())
+    main.write_text(transaction.read_text())
+    app = compile_app(sdk, flags, work, main, 'client')
+    ir = (work/'client/main.ll').read_text()
+    assert '@nx_resource_take(' in ir and '@nx_resource_store(' in ir
+    assert all(name not in ir for name in ('@nx_app_select', '@nxpq_', '@nx_app_begin'))
+    result, trace = execute(app, 0)
+    assert result == ['Ada Nara Nara Ada/Nara Nara/Ada Nara/Ada', 'committed'], result
+    for statement in ('BEGIN;', 'COMMIT', 'DISCARD ALL'):
+        assert sum(statement in line for line in trace) == 1, trace
+    prefix = 'execute <unnamed>: SELECT '
+    selects = [line.split(prefix)[1] for line in trace if prefix in line]
+    assert selects == [
+        ', '.join(f'"u"."{col}" AS "{col}"' for col in order.split()) + ' FROM "Order"."User" AS "u"'
+        for order in ('id name', 'id city', 'city', 'name city', 'city name', 'city id name')
+    ], selects
+    reject_projections(sdk, work, main, [
+        (service, 'List<ReverseRow>', 'List<ForwardRow>', 'expected List:ForwardRow, got List:ReverseRow'),
+        (service, 'users.city, users.id, users.name', 'users.id, users.name, users.city', 'mapped field type mismatch'),
+        (service, 'users.id, users.name', 'users.name, users.name', 'mapped field type mismatch'),
+        (service, 'single[0].city', 'single[0].name', 'unknown field'),
+    ])
+    print('generated Pg and Tables, six projections and exact SQL order in one transaction OK')
+
+
+def reject_projections(sdk, work, generator, changes):
+    for file, old, new, diagnostic in changes:
         before = file.read_text()
         assert old in before
         file.write_text(before.replace(old, new))
@@ -567,7 +611,6 @@ def typed_projections(sdk, flags, work, generator, execute):
         assert bad.returncode == 1 and diagnostic in bad.stdout + bad.stderr, (diagnostic, bad)
         assert not (work/'typed-bad.ll').exists()
         file.write_text(before)
-    print('distinct mapped columns, inferred and explicit rows in one transaction OK')
 
 
 def verify(sdk, flags, root):

@@ -178,9 +178,16 @@ def observe(sdk, label, run, *, route="", expected=(), stop="Validate", passes=1
 def fixtures(work):
     for name in ("web", "route", "html", "desktop"):
         root, page = UI["prepare"](work, name)
-        error = {"desktop": "unsupported desktop binding: attribute", "html": "repeated child", "web": "expected string",
+        if name == "html":
+            # A second instance is valid. Preserve it across edits while
+            # testing rollback and recovery with an unsupported HTML element.
+            page.write_text(page.read_text() + "<app-comments></app-comments>")
+        error = {"desktop": "unsupported desktop binding: attribute", "html": "unsupported element pre",
+                 "web": "expected string",
                  "route": "expected fixed router-outlet"}[name]
-        bad, token, reason = next(row for row in UI["cases"](name, page.read_text()) if error in row[2])
+        matches = [row for row in UI["cases"](name, page.read_text()) if error in row[2]]
+        assert len(matches) == 1, (name, error, matches)
+        bad, token, reason = matches[0]
         outputs = {"web": ["js", "text", "text", "text", "scalar", "scalar", "views", "publish"], "desktop": ["desktop", "native", "body", "llvm"],
                    "route": ["js", "views", "publish"], "html": ["html", "js", "views", "publish"]}[name]
         product = root / "out/debug" / ("store-search" if name == "desktop" else "main.mjs")

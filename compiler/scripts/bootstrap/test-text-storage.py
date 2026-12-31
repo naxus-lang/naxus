@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 
 from list_member import CC, ROOT, SOURCE as MEMORY, bridge, lowering
 from text_member import EQUAL, VIEWS
+from text_readers import READERS, bind_readers, bind_words
+from count_member import LENGTH
 from llvm_object import ir_object, native_ir
 from search_member import INDEX, POSITIONS, SUFFIX, runtime_flags
 
@@ -44,45 +46,6 @@ CURSORS = {
     "text_index": ("wpppw", "index"),
     "text_point": ("wpppw", "point"),
 }
-
-READERS = {
-    "nx_view_count": ("StringPositions.length$.string", "i64", 0, ""),
-    "nx_view_index": ("StringPositions.resume$.string.i64.i64.i64.boolean", "i64", 3, ", i1 true"),
-    "nx_view_offset": ("StringPositions.resume$.string.i64.i64.i64.boolean", "i64", 3, ", i1 false"),
-    "nx_view_measure": ("StringPositions.slicePlan$.string.i64.i64", "i64", 2, ""),
-    "nx_view_seek": ("StringPositions.seek$.string.i64.boolean", "i64", 1, ", i1 false"),
-    "nx_view_scalar": ("StringScalar.read$.string.i64", "i32", 1, ""),
-}
-
-
-def bind_readers(ir):
-    # Adapt only the view and the hidden parameters. Each destination
-    # below is checked for a closed graph of non-owning readers.
-    for symbol, (method, ty, count, extra) in READERS.items():
-        declaration = f"declare {ty} @{symbol}(i64" + ", i64" * count + ")"
-        assert ir.count(declaration) == 1, declaration
-        args = "".join(f", i64 %arg{i}" for i in range(count))
-        adapter = f"""define {ty} @{symbol}(i64 %address{args}) alwaysinline {{
-  %view = inttoptr i64 %address to ptr
-  %error = alloca {{ i1, ptr, i64, i32, i1 }}
-  store i1 false, ptr %error
-  %r = call {ty} @{method}(ptr null, ptr %view{args}{extra}, ptr %error)
-  ret {ty} %r
-}}"""
-        ir = ir.replace(declaration, adapter)
-    return ir
-
-
-def bind_word(ir):
-    declaration = "declare i32 @nx_word_clz(i64)"
-    assert ir.count(declaration) == 1
-    return ir.replace(declaration, """declare i64 @llvm.ctlz.i64(i64, i1 immarg)
-define i32 @nx_word_clz(i64 %word) alwaysinline {
-  %count = call i64 @llvm.ctlz.i64(i64 %word, i1 false)
-  %result = trunc i64 %count to i32
-  ret i32 %result
-}""")
-
 
 def bind_owners(ir):
     for name, signature, operation in (("naxus_string_dup", "pp", "duplicate"),
@@ -152,6 +115,11 @@ def build(sdk, work, *, tracked=True):
         assert body.count("call ") == len(calls) and "invoke " not in body
         if name.startswith("StringCursor."):
             assert not {"naxus_string_dup", "nx_alloc_bytes", "nx_release_bytes"} & set(calls)
+            if name.startswith("StringCursor.countUncached$"):
+                assert {"StringCursor.asciiRun$.u64.u64", "nx_view_scalar", "nx_view_count"} <= set(calls)
+            if name.startswith("StringCursor.asciiRun$"):
+                assert "nx_word_first_bit" in calls
+                calls = [c for c in calls if c != "nx_word_first_bit"]
             graph[name] = {READERS[c][0] if c in READERS else c for c in calls} - allowed
         elif name.startswith("BorrowedSlice.cut"):
             assert calls.count("StringStorage.asciiPrefix$.u64.u64") == 1
@@ -179,8 +147,10 @@ def build(sdk, work, *, tracked=True):
         "StringStorage.bin", "StringStorage.reserve", "StringStorage.shortCopy", "StringStorage.retire",
         "StringStorage.bins", "StringStorage.small", "StringStorage.metadata", "StringStorage.ascii",
         "OwnedSlice.cut", "BorrowedSlice.cut", "BorrowedSlice.mixed", "StringPositions.advance", "StringPositions.sliceSize",
-        "StringCursor.count", "StringCursor.offset", "StringCursor.index", "StringCursor.point", "StringCursor.find",
-        "StringPositions.resume", "StringPositions.length",
+        "StringCursor.count", "StringCursor.countUncached", "StringCursor.asciiRun",
+        "StringCursor.offset", "StringCursor.index",
+        "StringCursor.point", "StringCursor.find",
+        "StringPositions.resume", "StringPositions.length", "StringPositions.countTail",
         "StringPositions.seek", "StringPositions.asciiWidth", "StringPositions.slicePlan",
         "StringScalar.read", "StringScalar.decode",
         "StringStorage.asciiPrefix", "StringStorage.asciiBlocks", "StringStorage.asciiGroup",
@@ -200,7 +170,8 @@ def build(sdk, work, *, tracked=True):
                     MEMORY / "raw-memory.c", "-o", raw], check=True)
     target = [line for line in raw.read_text().splitlines() if line.startswith("target ")]
     assert len(target) == 2 and "target datalayout" not in ir and "target triple" not in ir
-    module.write_text("\n".join([*target, bind_word(bind_readers(bind_owners(ir))), *wrappers, SLICE]))
+    module.write_text("\n".join([*target, bind_words(bind_readers(bind_owners(ir)), target, storage=True),
+                                 *wrappers, SLICE]))
     subprocess.run(["llvm-link", raw, module, "-o", linked], check=True)
     public = set(EXPORTS) | set(CURSORS) | {"text_cut", "text_borrowed_cut"}
     subprocess.run(["opt", *lowering(public), "-S", linked, "-o", result], check=True)
@@ -210,6 +181,7 @@ def build(sdk, work, *, tracked=True):
     # or calls into the runtime may survive, including calls to these names.
     assert sorted(re.findall(r"@naxus_\w+", code)) == ["@naxus_string_bytes", "@naxus_string_eq"]
     assert "@nx_word_clz(" not in code and re.search(r"\bcall [^@\n]*@llvm\.ctlz\.i64\(", code)
+    assert "@nx_word_first_bit(" not in code and re.search(r"\bcall [^@\n]*@llvm\.ct[lt]z\.i64\(", code)
     assert set(re.findall(r"^define [^@]*@((?:text_|naxus_)\w+)\(", code, re.M)) == public
     assert not re.search(r"call [^ ]+ @text_", code)
     if tracked:
@@ -230,14 +202,16 @@ def checked_search(sdk, work, opt):
     # Rename only the definitions in the baseline. Do not let a preprocessor
     # alias redirect both calls in the client to the same implementation.
     run(work, *flags, "-Dnaxus_string_ends_with=reference_ends_with",
-        "-Dnaxus_string_index_of=reference_index_of", "-Dnaxus_string_eq=reference_equal", "-c",
+        "-Dnaxus_string_index_of=reference_index_of", "-Dnaxus_string_eq=reference_equal",
+        "-Dnaxus_string_length=reference_length", "-c",
         sdk / "runtime/naxus_rt.c", "-o", "reference.o")
     run(work, *flags, "-c", ROOT / "scripts/bootstrap/text-search.c", "-o", "client.o")
     imports = run(work, "nm", "-uj", "client.o").splitlines()
     assert {"_reference_ends_with", "_reference_index_of", "_reference_equal",
-            "_" + SUFFIX, "_" + INDEX, "_" + EQUAL} <= set(imports)
+            "_reference_length", "_" + LENGTH, "_" + SUFFIX, "_" + INDEX, "_" + EQUAL} <= set(imports)
     run(work, *flags, ROOT / "scripts/track-alloc.c", ROOT / "scripts/bootstrap/text-readers.c",
-        "client.o", "reference.o", SUFFIX + ".o", INDEX + ".o", EQUAL + ".o", "-o", "search-check")
+        "client.o", "reference.o", SUFFIX + ".o", INDEX + ".o", EQUAL + ".o", LENGTH + ".o",
+        "-o", "search-check")
     output = run(work, work / "search-check")
     assert output == "allocations=0 bytes=0 peak=0 remaining=0 live=0\n", output
 
@@ -251,6 +225,7 @@ def checked_views(sdk, work, *, development=False, packaged=False, reference=Fal
         return run(work, "nm", flags, obj).splitlines()
 
     calls = {
+        "length": ("args[0].length() == 2", LENGTH),
         "bytes": ("args[0].byteLength() == 7", "naxus_string_bytes"),
         "suffix": ("args[0].endsWith(args[1])", "naxus_string_ends_with"),
         "index": ("args[0].indexOf(args[1]) == 1", "naxus_string_index_of"),
@@ -284,13 +259,13 @@ def checked_views(sdk, work, *, development=False, packaged=False, reference=Fal
         assert development and not packaged
     search = development and not reference
     if search:
-        selected_names.update((SUFFIX, INDEX, EQUAL))
+        selected_names.update((SUFFIX, INDEX, EQUAL, LENGTH))
     for mode, opt, flags in MODES:
         suffix = "_debug" if mode == "debug" else ""
         archive = sdk / "lib" / f"libnaxus_core{suffix}.a"
         table = run(work, "/usr/bin/ar", "t", archive).splitlines()
         if packaged:
-            assert all(name + ".o" not in table for name in (*VIEWS, SUFFIX, INDEX))
+            assert all(name + ".o" not in table for name in (*VIEWS, SUFFIX, INDEX, LENGTH))
         elif not any(name + ".o" in table for name in selected_names):
             assert not development
             continue
@@ -298,7 +273,7 @@ def checked_views(sdk, work, *, development=False, packaged=False, reference=Fal
         assert all(table.count(name + ".o") == 1 for name in selected_names)
         run(work, "/usr/bin/ar", "x", archive, "rt_native.o", *(name + ".o" for name in selected_names))
         if packaged:
-            for name in (*VIEWS, SUFFIX, INDEX):
+            for name in (*VIEWS, SUFFIX, INDEX, LENGTH):
                 assert symbols("rt_native.o").count("_" + name) == 1
                 assert symbols(archive).count("_" + name) == 1
         for name in selected_names:
@@ -324,7 +299,7 @@ def checked_views(sdk, work, *, development=False, packaged=False, reference=Fal
                 assert "_nx_text_scratch" in symbols("text_positions.o", "-uj")
                 assert symbols(archive).count("_nx_text_scratch") == 1
         else:
-            for name in (SUFFIX, INDEX):
+            for name in (SUFFIX, INDEX, LENGTH):
                 assert name + ".o" not in table
                 assert symbols("rt_native.o").count("_" + name) == 1
                 assert symbols(archive).count("_" + name) == 1
@@ -341,7 +316,7 @@ def checked_views(sdk, work, *, development=False, packaged=False, reference=Fal
             if not selected:
                 assert "@naxus_string_" not in ir, label
                 assert not any(s.startswith("_naxus_string_") for s in names), label
-            for name in (*VIEWS, SUFFIX, INDEX):
+            for name in (*VIEWS, SUFFIX, INDEX, LENGTH):
                 assert ("@" + name + "(" in ir) == (name in selected), (label, name)
                 if name in selected_names or name in selected or not selected:
                     assert names.count("_" + name) == int(name in selected), (label, name)
@@ -361,7 +336,7 @@ def checked_views(sdk, work, *, development=False, packaged=False, reference=Fal
             exe = client(label, DYNAMIC.replace("args[0].startsWith(args[1])", expression), symbol)
             for a, b in (("", ""), ("日𐐀", "日𐐀"), ("日𐐀", "日𐐁"), ("é", "é"),
                          ("𐐀日", "日"), ("𐐀日x", "日")):
-                expected = {"bytes": len(a.encode()) == 7, "same": a == b, "different": a != b,
+                expected = {"length": len(a) == 2, "bytes": len(a.encode()) == 7, "same": a == b, "different": a != b,
                             "suffix": a.endswith(b), "index": a.find(b) == 1, "contains": b in a}
                 assert not run(work, exe, a, b, status=int(not expected[label]))
         # A suffix match need not be the first occurrence. Both archive
@@ -405,7 +380,7 @@ class App {
             dest = work / (mode + "-positions")
             run(work, compiler, "build", main, sdk, dest, *flags)
             names = symbols(dest / "naxus")
-            for name in (*POSITIONS, "naxus_string_eq", SUFFIX, INDEX):
+            for name in (*POSITIONS, LENGTH, "naxus_string_eq", SUFFIX, INDEX):
                 assert names.count("_" + name) == 1, name
             assert run(work, dest / "naxus", "𐐀日A日", "日") == "4\n4\n1\n26085\n日\n1\n"
         for method, key, symbol in (("endsWith", "本", "naxus_string_ends_with"),
@@ -417,12 +392,12 @@ class App {
 
 
 def reference_sdk(sdk, work):
-    """Recheck callers with equality, suffix and index restored to C."""
+    """Recheck callers with equality, length, suffix and index restored to C."""
     baseline = shutil.copytree(sdk, work / "sdk")
     for suffix, opt in (("_debug", "-O0"), ("", "-O2")):
         archive = baseline / "lib" / f"libnaxus_core{suffix}.a"
         table = subprocess.check_output(["/usr/bin/ar", "t", archive], text=True).splitlines()
-        remove = [SUFFIX + ".o", INDEX + ".o", EQUAL + ".o"]
+        remove = [SUFFIX + ".o", INDEX + ".o", EQUAL + ".o", LENGTH + ".o"]
         if suffix:
             remove.append("text_positions.o")
         assert all(table.count(name) == 1 for name in remove)
@@ -435,7 +410,19 @@ def reference_sdk(sdk, work):
     return baseline
 
 
+def check_word_order():
+    declarations = "declare i32 @nx_word_first_bit(i64)\ndeclare i32 @nx_word_clz(i64)"
+    for order, op in (("e", "cttz"), ("E", "ctlz")):
+        ir = bind_words(declarations, [f'target datalayout = "{order}-i64:64"'], storage=True)
+        first, leading = ir.split("define i32 @nx_word_clz")
+        assert f"call i64 @llvm.{op}.i64(i64 %word, i1 false)" in first
+        assert "call i64 @llvm.ctlz.i64(i64 %word, i1 false)" in leading
+        assert ir.count("declare i64 @llvm.ctlz.i64") == 1
+        assert ir.count("declare i64 @llvm.cttz.i64") == int(order == "e")
+
+
 def check(sdk, work, *, development=False, from_package=False):
+    check_word_order()
     if from_package:
         # CI starts with the exact distribution candidate. Check that
         # archive first, then build checked members only in a private copy.
@@ -518,7 +505,7 @@ def storage_sdk(sdk, work):
         flags = ["-DNX_SPLIT_DECIMAL"] if "decimal.o" in table else []
         if SUFFIX + ".o" in table:
             assert INDEX + ".o" in table
-            flags.extend(runtime_flags(work, trial / "runtime/naxus_rt_native.c"))
+            flags.extend(runtime_flags(work, trial / "runtime/naxus_rt_native.c", length=LENGTH + ".o" in table))
         runtime = work / "rt_native.o"
         storage = work / "text-storage.o"
         subprocess.run([CC, opt, "-DNX_SPLIT_TEXT", *flags, "-c", trial / "runtime/naxus_rt_native.c",

@@ -6,10 +6,11 @@ import subprocess
 from list_member import lowering
 from text_readers import borrowed_readers
 from text_member import EQUAL
+from count_member import LENGTH
 
 SUFFIX = "naxus_string_ends_with"
 INDEX = "naxus_string_index_of"
-POSITIONS = ("naxus_string_length", "naxus_string_byte_offset", "naxus_string_scalar_index",
+POSITIONS = ("naxus_string_byte_offset", "naxus_string_scalar_index",
              "naxus_string_code_point_at", "naxus_string_char_at", "naxus_string_substring")
 TAIL = "StringSearch.nonempty$.string.string"
 PRESENT = "StringSearch.present$.string.string.i64"
@@ -120,7 +121,7 @@ def search_members(compiler, work, standard):
             read_only_member(work, ir, INDEX, "index", -1, (PRESENT, WINDOW)))
 
 
-def runtime_flags(work, source):
+def runtime_flags(work, source, *, length=True):
     # Give unused C definitions internal linkage in older snapshots that
     # cannot disable them yet. Do not edit the input SDK.
     runtime = source.with_name("naxus_rt.c").read_text()
@@ -135,11 +136,16 @@ def runtime_flags(work, source):
         flags.append("-DNX_STANDARD_EQUAL")
     else:
         private.append(("double", EQUAL))
-    if private:
+    declarations = [f"static {result} {name}(const NaxusString *, const NaxusString *);\n"
+                    for result, name in private]
+    if length:
+        if "NX_STANDARD_LENGTH" in runtime:
+            flags.append("-DNX_STANDARD_LENGTH")
+        else:
+            declarations.append(f"static long long {LENGTH}(const NaxusString *, size_t *);\n")
+    if declarations:
         local = work / "private-views.h"
-        local.write_text('#include "naxus_string.h"\n' + "".join(
-            f"static {result} {name}(const NaxusString *, const NaxusString *);\n"
-            for result, name in private))
+        local.write_text('#include "naxus_string.h"\n' + "".join(declarations))
         flags.extend(["-I", source.parent, "-include", local])
     return flags
 
@@ -161,7 +167,7 @@ def debug_runtime(work, source, flags):
     public = set(re.findall(r"^define (?!internal |private )[^@\n]+@([^ (]+)\(", ir, re.M))
     cursor = (*POSITIONS, "nx_text_matches_at", "nx_text_next_scalar", "seek_boundary")
     assert set(POSITIONS) <= public
-    assert not {SUFFIX, INDEX, EQUAL}.intersection(public)
+    assert not {SUFFIX, INDEX, EQUAL, LENGTH}.intersection(public)
     assert ir.count("@nx_text_scratch = internal thread_local global ") == 1
     result = []
     for name in ("rt_native", "text_positions"):

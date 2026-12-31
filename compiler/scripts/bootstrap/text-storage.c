@@ -28,6 +28,40 @@ static void positions(void) {
     assert(text_offset(NULL, &zero, empty, 0) == 0);
     assert(text_index(NULL, &zero, empty, 1) == -1);
     assert(text_point(NULL, &zero, empty, 0) == -1);
+    // Resume after ASCII blocks, including an unaligned view and a NUL.
+    // The last scalar is either complete or truncated at the view boundary.
+    char prefix[1 + 257 + 4];
+    for (size_t n = 1; n <= 257; ++n) {
+        memset(prefix + 1, 'a', n);
+        prefix[1] = 0;
+        memcpy(prefix + 1 + n, "𐐀", 4);
+        for (size_t tail = 0; tail <= 4; ++tail) {
+            NaxusString part = {prefix + 1, n + tail};
+            int64_t count = (int64_t)n + (tail == 4 ? 1 : (int64_t)tail);
+            size_t cache[3] = {0, 1, 1};
+            assert(text_count(&part, NULL) == count);
+            assert(text_count(&part, cache) == count);
+            assert(text_count(&part, cache) == count);
+            assert(cache[0] == (size_t)count + 1 && cache[1] == 1 && cache[2] == 1);
+        }
+    }
+    // A word scan must resume after a valid scalar. The stray continuation
+    // after the ASCII run and every byte of a truncated final scalar count.
+    char resumed[1 + 4 + 257 + 1 + 3];
+    memcpy(resumed + 1, "𐐀", 4);
+    for (size_t n = 0; n <= 257; ++n) {
+        memset(resumed + 5, 'x', n);
+        memcpy(resumed + 5 + n, "\x80日", 4);
+        for (size_t tail = 0; tail <= 3; ++tail) {
+            NaxusString part = {resumed + 1, 5 + n + tail};
+            int64_t count = 2 + (int64_t)n + (tail == 3 ? 1 : (int64_t)tail);
+            size_t cache[3] = {0, 1, 4};
+            assert(text_count(&part, NULL) == count);
+            assert(text_count(&part, cache) == count);
+            assert(text_count(&part, cache) == count);
+            assert(cache[0] == (size_t)count + 1 && cache[1] == 1 && cache[2] == 4);
+        }
+    }
     const char data[] = "A\0日𐐀\xff�";
     NaxusString s = {data, sizeof data - 1};
     const int64_t offsets[] = {0, 1, 2, 5, 9, 10, 13};

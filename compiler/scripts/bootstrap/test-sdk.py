@@ -59,8 +59,9 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
             from llvm_object import ir_object
             from search_member import INDEX, SUFFIX, debug_runtime, runtime_flags
             from text_member import EQUAL
+            from count_member import LENGTH
             text_units = ("naxus_string_bytes.ll", EQUAL + ".ll", "naxus_string_starts_with.ll",
-                          SUFFIX + ".ll", INDEX + ".ll")
+                          SUFFIX + ".ll", INDEX + ".ll", LENGTH + ".ll")
             builder = Path(__file__).with_name("text_member.py").resolve()
             subprocess.run([sys.executable, "-B", builder, sdk, Path(d) / "text", compiler, standard], check=True)
             groups["core"] = tuple(unit for unit in groups["core"] if unit != "legacy_prefix.c") + text_units
@@ -100,6 +101,8 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
                             continue
                     if unit in text_units:
                         source = Path(d) / "text" / unit
+                        if level == 0 and unit == LENGTH + ".ll":
+                            flags.extend(("-fno-experimental-isel", "-mllvm", "-optimize-regalloc=1"))
                         if level == 0 and unit == EQUAL + ".ll":
                             # Keep the two views and their length in registers
                             # through the null checks. This Debug member has one

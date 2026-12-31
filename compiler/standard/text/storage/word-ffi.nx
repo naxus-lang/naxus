@@ -1,3 +1,6 @@
 // Unsigned count of leading zero bits. The isolated Native unit binds
 // this to llvm.ctlz.i64 with a defined result of 64 for zero.
 extern "C" function nx_word_clz(word: u64): i32;
+
+// Count zero bits from the first byte in memory. A zero word returns 64.
+extern "C" function nx_word_first_bit(word: u64): i32;

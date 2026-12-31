@@ -95,8 +95,10 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable assertions")
     from search_member import search_members
+    from count_member import count_member
 
     sdk, work, compiler, standard = (Path(arg).resolve() for arg in sys.argv[1:])
     read_only(sdk, work, compiler, standard)
+    count_member(compiler, work, standard)
     development_prefix(compiler, work, standard)
     search_members(compiler, work, standard)

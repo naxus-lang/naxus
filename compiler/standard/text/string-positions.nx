@@ -31,14 +31,21 @@ class StringPositions {
   }
 
   length(text: string): i64 {
+    return this.countTail(text, 0);
+  }
+
+  // Count the scalars after a checked byte boundary. Use the same decoder
+  // as search for malformed input.
+  countTail(text: string, start: i64): i64 {
     let size = nx_text_size(text);
     let count: i64 = 0;
-    let pos: i64 = 0;
+    let pos = start;
     for (; pos < size; ) {
-      let width = this.advance(text, pos, size - pos);
-      pos = pos + i64(width);
-      if (width >= 8) { count = count + i64(width); }
-      else { count = count + 1; }
+      let first = nx_text_byte_at(text, pos);
+      count = count + 1;
+      // ASCII and invalid leading bytes both consume a single byte.
+      if (first < 194) { pos = pos + 1; }
+      else { pos = pos + i64(this.scalar.decode(text, pos, first) & 7); }
     }
     return count;
   }

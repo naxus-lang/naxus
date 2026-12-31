@@ -3,6 +3,8 @@
 #include <assert.h>
 
 typedef const NaxusString *View;
+extern long long reference_length(View, size_t *);
+extern long long naxus_string_length(View, size_t *);
 extern double reference_equal(View, View);
 extern double naxus_string_eq(View, View);
 extern long long reference_index_of(View, View);
@@ -11,6 +13,11 @@ extern long long reference_ends_with(View, View);
 extern long long naxus_string_ends_with(View, View);
 
 int verify_views(View text, View key) {
+    size_t ref[3] = {0, 1, 1}, saved[3] = {0, 1, 1};
+    long long expected = reference_length(text, ref);
+    if (naxus_string_length(text, NULL) != expected) return 4;
+    if (naxus_string_length(text, saved) != expected || saved[0] != ref[0]) return 5;
+    if (naxus_string_length(text, saved) != expected || saved[1] != 1 || saved[2] != 1) return 6;
     if (reference_ends_with(text, key) != naxus_string_ends_with(text, key)) return 1;
     if (reference_index_of(text, key) != naxus_string_index_of(text, key)) return 2;
     if (reference_equal(text, key) != naxus_string_eq(text, key)) return 3;

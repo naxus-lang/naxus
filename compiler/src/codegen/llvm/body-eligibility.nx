@@ -98,6 +98,7 @@ class BodyEligibility {
     if (op == "text:ends_with") { return true; }
     if (op == "text:index_of") { return true; }
     if (op == "text:bytes") { return true; }
+    if (op == "text:length") { return true; }
     return this.textComparison(op);
   }
 

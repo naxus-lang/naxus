@@ -154,6 +154,12 @@ def query_parameters(execute, cli, work, target):
   suffix(a: string, b: string): boolean { return a.endsWith(b); }
   has(a: string, b: string): boolean { return a.contains(b); }
   size(a: string): int { return a.byteLength(); }
+  count(a: string): int { return a.length(); }
+  recount(a: string, b: string): int {
+    let before = a.length();
+    a = b;
+    return before + a.length();
+  }
   same(a: string, b: string): boolean { if (a == b) { return true; } return false; }
   different(a: string, b: string): boolean { if (a != b) { return true; } return false; }
   replace(a: string, b: string): boolean {
@@ -173,6 +179,8 @@ def query_parameters(execute, cli, work, target):
     if (this.suffix(s, "日")) { console.log(3); }
     if (this.has(s, "")) { console.log(4); }
     console.log(this.size(s));
+    console.log(this.count(s));
+    console.log(this.recount(s, "日"));
     if (this.same(s, "𐐀日A日")) { console.log(5); }
     if (this.different(s, "𐐀日A月")) { console.log(6); }
     if (this.same(s, "𐐀日A月")) { return 1.0; }
@@ -183,7 +191,7 @@ def query_parameters(execute, cli, work, target):
     console.log(s);
     return 0.0;
   }
-}""", "1\n2\n3\n4\n11\n5\n6\n𐐀日A日\n7\n4\n𐐀日A日\n")
+}""", "1\n2\n3\n4\n11\n4\n5\n5\n6\n𐐀日A日\n7\n4\n𐐀日A日\n")
     if target == "native":
         path = work / "queries.ll"
         run(work, cli, "compile", "main.nx", "-o", path)
@@ -191,12 +199,13 @@ def query_parameters(execute, cli, work, target):
         for method, symbol in (("first", "index_of"), ("prefix", "starts_with"),
                                ("suffix", "ends_with"), ("has", "index_of"),
                                ("size", "bytes"), ("change", "index_of"),
+                               ("count", "length"), ("recount", "length"),
                                ("same", "eq"), ("different", "eq"), ("replace", "eq")):
             body = ir.split(" @App." + method + "$", 1)[1].split("}", 1)[0]
             kind = "double" if symbol == "eq" else "i64"
             assert f"call {kind} @naxus_string_{symbol}(" in body, method
             for name in ("naxus_string_dup", "naxus_string_free", "nx.text.replace"):
-                assert ("@" + name + "(" in body) == (method in ("change", "replace")), (method, name)
+                assert ("@" + name + "(" in body) == (method in ("change", "replace", "recount")), (method, name)
 
 
 def run(work, *args, status=0, env=None):
@@ -277,6 +286,15 @@ def verify(cli, work, target):
                 assert "unhandled error" in error and "OutOfMemoryError" not in error, error
     view_checks(execute)
     query_parameters(execute, cli, work, target)
+
+    execute('class App { size(s: string): int { return s.byteLength(); } '
+            'run() { console.log(this.size("日")); return 0.0; } }', "3\n")
+    if target == "native":
+        ir = work / "bytes.ll"
+        run(work, cli, "compile", "main.nx", "-o", ir)
+        code = ir.read_text()
+        assert "call i64 @naxus_string_bytes(" in code
+        assert "@naxus_string_length(" not in code
 
     execute('class App { size(s: string): int { return s.length(); } '
             'run() { console.log(this.size("日")); return 0.0; } }', "1\n")

@@ -20,6 +20,9 @@ class BodyEligibilityTest {
     Expect.equal(this.eligibility.borrowedText(values, 1), false);
     values.add(new CheckedValue { op: "finish", typeName: "int", left: 0, right: -1, binary: BinaryOp.None });
     Expect.equal(this.eligibility.borrowedText(values, 1), true);
+    values[6] = new CheckedValue { op: "text:length", typeName: "int", left: 2, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), true);
+    values[6] = new CheckedValue { op: "text:index_of", typeName: "int", left: 2, right: 2, binary: BinaryOp.None };
     values[7] = new CheckedValue { op: "return", typeName: "string", left: 2, right: -1, binary: BinaryOp.None };
     values[8] = new CheckedValue { op: "finish", typeName: "string", left: 0, right: -1, binary: BinaryOp.None };
     Expect.equal(this.eligibility.borrowedText(values, 1), false);

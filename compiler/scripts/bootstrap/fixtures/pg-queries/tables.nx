@@ -1,9 +1,15 @@
 import { Schema } from '@naxus/orm/schema.nx';
+import { UserSchema } from './generated/user-schema.nx';
+import { BookSchema } from './generated/book-schema.nx';
 
 namespace Tables {
-  const users = Schema.table("User", {
+  const users = UserSchema.table("User", {
     id: Schema.integer(),
     name: Schema.text(),
     city: Schema.text(),
+  });
+  const books = BookSchema.table("Book", {
+    id: Schema.integer(),
+    label: Schema.text(),
   });
 }

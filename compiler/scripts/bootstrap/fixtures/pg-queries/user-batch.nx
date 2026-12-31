@@ -1,0 +1,52 @@
+import { Scoped } from '@naxus/di/scoped';
+import { PgTransaction } from '@naxus/orm/pg-transaction';
+import { PgAsync } from '@naxus/orm/async/pg-async';
+import { PgData } from '@naxus/orm/pg-data';
+import { PgColumn } from '@naxus/orm/pg-column';
+import { PgCell } from '@naxus/orm/pg-cell';
+import { PgStatement } from '@naxus/orm/pg-statement';
+import { User } from './generated/user.nx';
+import { UserQuery } from './generated/user-query.nx';
+
+// A predeclared HTTP batch. It may publish results only after commit.
+@Scoped(PgTransaction)
+class UserBatch {
+  private calls: int;
+
+  run(value: string): string {
+    this.calls = this.calls + 1;
+    if (this.calls != 1) { return "shared"; }
+    let d = new PgData {
+      steps: new List<PgStatement> {}, columns: new List<PgColumn> {},
+      cells: new List<PgCell> {}, elements: new List<PgCell> {},
+      state: "", constraintName: "", outcome: ""
+    };
+    let names = new User { index: 0 };
+    let users = new UserQuery { returning: 1 };
+    let patch = users.setUpdate_name(users.createUpdate(), value);
+    names.bind(d);
+    users.update_id(d, patch, 1);
+    let timeout = 3000;
+    if (value == "fail") { d.single("SELECT 1 / $1::integer", "0"); }
+    if (value == "cancel") {
+      timeout = 250;
+      d.single("SELECT pg_sleep($1::integer)", "10");
+    }
+    names.bind(d);
+    let driver = new PgAsync { info: "host=/private/naxus-test-socket dbname=postgres user=postgres application_name=scoped_batch" };
+    let rollback = false;
+    if (value == "undo") { rollback = true; }
+    let status = driver.run(d, "", rollback, 1, 2, 2000, timeout);
+    if (status != "committed") {
+      if (d.result(0)) { return "uncommitted"; }
+      return status;
+    }
+    if (d.result(0) == false) { return "first"; }
+    let before = names.readAll(d);
+    if (d.result(1) == false) { return "second"; }
+    let changed = users.readAll(d);
+    if (d.result(2) == false) { return "third"; }
+    let after = names.readAll(d);
+    return before[0].name + "/" + changed[0].city + "/" + after[0].name;
+  }
+}

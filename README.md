@@ -345,11 +345,12 @@ proposed merge. Both check preview links, compare the dependency list with
 use `python3 -B compiler/scripts/check-preview.py` from the repository root.
 Run the relevant tests for your changes before opening a pull request.
 
-Pushes to `main` and manual runs use the full macOS
+Automatic Developer Preview runs on pushes to `main` are temporarily paused.
+Manual runs still use the full macOS
 [SDK verification pipeline](.github/actions/verify-sdk/action.yml).
 The [regression runner](.github/actions/verify-sdk/regression.py) starts
 source checks and the legacy Release parser test during the build.
-A push to `main` builds stage 1 and then Release stage 2 before starting
+The paused main-push workflow builds stage 1 and then Release stage 2 before starting
 any Debug compiler builds. Once Release stage 2 is ready the builder
 assembles the SDK candidate and collects the Rust and stage 1 results
 for the compatibility survey in parallel. JS fixtures use the packaged SDK.
@@ -380,9 +381,9 @@ The SDK build runs the Rust tools alongside the self-hosted compiler.
 Manual and release runs complete both bootstrap comparisons before
 assembling the package with the Release stage 3 compiler.
 
-Pushes to `main` can reuse the LLVM backend and pinned Naxus predecessors
-when the toolchain fingerprint and file digests match. They still build the
-Rust reference compiler and check both generations, the SDK and the LSP.
+The paused main-push workflow can reuse the LLVM backend and pinned Naxus predecessors
+when the toolchain fingerprint and file digests match. It still builds the
+Rust reference compiler and checks both generations, the SDK and the LSP.
 Manual runs and releases build from scratch and also run the
 [standalone Rust tests](.github/actions/verify-sdk/standalone-rust.sh).
 Run the Rust suite locally with `mise exec -- cargo test --manifest-path compiler/Cargo.toml --workspace --locked`.

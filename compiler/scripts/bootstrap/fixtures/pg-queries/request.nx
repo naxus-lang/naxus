@@ -1,0 +1,15 @@
+import { AppScope } from '@naxus/di/app-scope';
+import { PgTransaction } from '@naxus/orm/pg-transaction';
+import { UserBatch } from './user-batch.nx';
+
+class Queries {
+  constructor(private scopes: AppScope) {}
+
+  check(value: string): string {
+    let result = "";
+    this.scopes.withScope<PgTransaction>(tx => {
+      result = tx.resolve<UserBatch>().run(value);
+    });
+    return result;
+  }
+}

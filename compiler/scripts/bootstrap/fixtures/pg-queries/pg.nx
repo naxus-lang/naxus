@@ -2,13 +2,13 @@ import { Factory } from '@naxus/di/factory';
 import { Scoped } from '@naxus/di/scoped';
 import { PgTransaction } from '@naxus/orm/pg-transaction';
 import { PgQuery } from './pg-query.nx';
-import { PgTable } from '@naxus/orm/pg-table';
+import { UserTable } from './generated/user-table.nx';
 import { UserRead } from './generated/user-read.nx';
 
 @Scoped(PgTransaction)
 class Pg {
   constructor(private query: Factory<PgQuery>) {}
-  from(table: PgTable<string, UserRead>): PgQuery {
+  from(table: UserTable<string, UserRead>): PgQuery {
     return this.query.create().from(table.sqlIdentifier);
   }
 }

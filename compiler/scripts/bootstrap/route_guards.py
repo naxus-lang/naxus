@@ -1,13 +1,17 @@
 """Guard integration tests using the compiled Naxus app and browser history."""
 from pathlib import Path
+import shutil
 
-from nested_server import prepare_registered_routing
+from fixtures_support import prepare_nested_routing
+from nested_server import register_loopback_hosts
 from js_browser import cli, PROFILES
 
 
 def prepare(app):
+    # The production assembly also uses these guards at their original paths.
+    prepare_nested_routing(app)
     fixtures = Path(__file__).resolve().parent / "fixtures/route-guards"
-    prepare_registered_routing(app, fixtures)
+    shutil.copytree(fixtures, app, dirs_exist_ok=True)
     (app / "team.nx").write_text("struct Team { id: int; }\n")
     layout = app / "settings-layout.nx"
     layout.write_text("import { Team } from './team.nx';\n" + layout.read_text().replace(
@@ -206,6 +210,7 @@ def diagnostics(sdk, app, work, check_cases, ui):
 def run(sdk, work, server, instances, check_cases, ui):
     app = work / "guards"
     prepare(app)
+    register_loopback_hosts(app)
     diagnostics(sdk, app, work, check_cases, ui)
     source = cli(sdk, app, "check", "--ssr-source")
     for profile, flags in PROFILES:

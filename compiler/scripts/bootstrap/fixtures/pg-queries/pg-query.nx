@@ -1,0 +1,23 @@
+import { UserOperations } from './generated/user-operations.nx';
+import { UserRow } from './generated/user-row.nx';
+import { PgIndexError } from '@naxus/orm/pg-index-error';
+import { Column } from '@naxus/orm/column';
+
+// The fixture exposes one declared projection. The generator owns the SQL,
+// bindings and result type; the expression child never owns the transaction.
+class PgQuery {
+  constructor(private selected: UserOperations) {}
+
+  from(table: string): PgQuery {
+    if (table != "User") { throw new PgIndexError { phase: "table", offset: 0 }; }
+    return this;
+  }
+
+  select(id: Column<string, int>, name: Column<string, string>): PgQuery {
+    if (id._brand != 0) { throw new PgIndexError { phase: "projection", offset: 0 }; }
+    if (name._brand != 1) { throw new PgIndexError { phase: "projection", offset: 1 }; }
+    return this;
+  }
+
+  many(): List<UserRow> { return this.selected.many(); }
+}

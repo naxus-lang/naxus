@@ -115,6 +115,11 @@ class PgSelect {
   // only needs the generated class, its row type and the driver.
   emit(space: string, columns: List<SchemaColumn>, keys: List<SchemaKey>, table: string, root: string,
        name: string, parts: List<SelectPart>, directory: string): boolean {
+    return this.emit(space, columns, keys, table, root, name, parts, directory, false);
+  }
+
+  emit(space: string, columns: List<SchemaColumn>, keys: List<SchemaKey>, table: string, root: string,
+       name: string, parts: List<SelectPart>, directory: string, scoped: boolean): boolean {
     let sql = new PgSql { args: new List<string> {} };
     let tables = new List<string> {};
     if (this.checks.validate(space, columns, keys, tables) != "") { return false; }
@@ -264,10 +269,12 @@ class PgSelect {
     if (parents != "") { query = query + " ORDER BY " + parents; }
     if (inputs.length() > 10) { return false; }
     let args = "";
+    let values = "";
     let body = "    let sql = new PgSql { args: new List<string> {} };|";
     for (let i = 0; i < inputs.length(); i = i + 1) {
       let arg = "p" + sql.integer(i + 1);
       args = args + ", " + arg + ": " + this.shape.native(inputs[i]);
+      values = values + ", " + arg;
       body = body + "    " + this.shape.bind(inputs[i], arg, "false") + ";|";
     }
     let method = "  schema(): string { return '" + space + "'; }|" + "  bind(d: PgData" + args + "): string {|" + body + "    let query = '" + query + "';|" +
@@ -280,6 +287,13 @@ class PgSelect {
       }
     }
     this.shape.write(directory, name, fields, method);
+    if (scoped) {
+      let parameters = "";
+      if (args != "") { parameters = args.substring(2, args.length()); }
+      let op = this.shape.operation(name, name + "Row", "index: 0",
+        "many(" + parameters + ")", "bind(d" + values + ")");
+      this.shape.operations(directory, name, name + "Row", "", op);
+    }
     return true;
   }
 }

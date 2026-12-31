@@ -1,0 +1,91 @@
+import { Scoped } from '@naxus/di/scoped';
+import { PgTransaction } from '@naxus/orm/pg-transaction';
+import { BookWrites } from './generated/book-writes.nx';
+import { BookRead } from './generated/book-read.nx';
+import { BookQueryOperations } from './generated/book-query-operations.nx';
+import { FindBookOperations } from './generated/find-book-operations.nx';
+import { FindBookRow } from './generated/find-book-row.nx';
+import { ShelvesOperations } from './generated/shelves-operations.nx';
+import { StatsOperations } from './generated/stats-operations.nx';
+import { OccupiedOperations } from './generated/occupied-operations.nx';
+import { Tables } from './tables.nx';
+import { Pg } from './pg.nx';
+import { UserRow } from './generated/user-row.nx';
+import { UserWrites } from './generated/user-writes.nx';
+import { UserQueryOperations } from './generated/user-query-operations.nx';
+
+@Scoped(PgTransaction)
+class Operations {
+  constructor(private writes: BookWrites, private books: BookQueryOperations,
+    private find: FindBookOperations, private shelves: ShelvesOperations,
+    private stats: StatsOperations, private count: OccupiedOperations,
+    private pg: Pg, private users: UserQueryOperations, private values: UserWrites) {}
+
+  names(): void {
+    let users = Tables.users;
+    let before = this.pg.from(users).select(users.id, users.name).many();
+    let patch = this.values.setUpdate_name(this.values.createUpdate(), "Lin");
+    let changed = this.users.update_id(patch, 1);
+    let after: List<UserRow> = this.pg.from(users).select(users.id, users.name).many();
+    console.log(before[0].name + " " + changed[0].city + " " + after[0].name);
+  }
+
+  read(): string {
+    let page = this.shelves.many(2, 1);
+    if (page.length() != 3) { return "page"; }
+    if (page[0].title != "a") { return "order"; }
+    if (page[1].title != "b") { return "order"; }
+    if (page[2].title__null == false) { return "left"; }
+    if (page[2].bookId__null == false) { return "left"; }
+    let groups = this.stats.many(1);
+    if (groups.length() != 1) { return "having"; }
+    if (groups[0].copies != 2) { return "count"; }
+    if (groups[0].total__null) { return "sum"; }
+    if (groups[0].total != 3) { return "sum"; }
+    let joined: List<FindBookRow> = this.find.many(1, "b");
+    return joined[0].title + joined[0].location + joined[0].parent;
+  }
+
+  write(label: string): List<BookRead> {
+    let empty = this.find.many(1, label);
+    console.log(empty.length());
+    let before = this.count.many(0);
+    let tags = new List<string> {};
+    tags.add("a,b");
+    tags.add("NULL");
+    let row = this.writes.createInsert(label, 2);
+    let values = this.writes.setInsert_keywords(row, tags);
+    let blank = this.writes.createUpdate();
+    let patch = this.writes.setUpdate_notes(blank, "revised");
+    let first = this.books.upsert_shelf__label(values, patch);
+    let ignored = this.books.ignore_shelf__label(row);
+    let second = this.books.upsert_shelf__label(row, patch);
+    let after = this.count.many(0);
+    let found = this.find.many(1, label);
+    let key = first[0].id;
+    let saved = this.books.select_id(key);
+    let clear = this.writes.clearUpdate_notes(blank);
+    let noTags = new List<string> {};
+    let change = this.writes.setUpdate_keywords(clear, noTags);
+    let updated = this.books.update_shelf__label(change, 2, label);
+    let removed = this.books.delete_id(key);
+    let missing = this.books.select_shelf__label(2, label);
+    let last: List<BookRead> = this.books.insert(values);
+    console.log(before[0].occupied);
+    console.log(after[0].occupied);
+    console.log(ignored.length());
+    console.log(found[0].location);
+    console.log(second[0].notes);
+    console.log(saved[0].notes);
+    console.log(first[0].keywords[0]);
+    console.log(first[0].keywords[1]);
+    if (first[0].notes__null == false) { console.log("not null"); }
+    if (first[0].added == "") { console.log("missing default"); }
+    if (updated[0].notes__null == false) { console.log("not cleared"); }
+    if (removed[0].keywords__null) { console.log("empty array became NULL"); }
+    console.log(removed[0].keywords.length());
+    console.log(missing.length());
+    if (last[0].label != label) { console.log("bad bind"); }
+    return last;
+  }
+}

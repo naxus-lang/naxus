@@ -22,6 +22,8 @@ CREATE TABLE "Order"."Book"(id serial PRIMARY KEY, label text NOT NULL,
 CREATE UNIQUE INDEX book_code ON "Order"."Book"(shelf,label);
 CREATE INDEX labels ON "Order"."Book"(label);
 CREATE TABLE "Order"."Credit"(owner int, book int, PRIMARY KEY(owner,book));
+CREATE TABLE "Order"."User"(id int PRIMARY KEY, name text NOT NULL, city text NOT NULL);
+INSERT INTO "Order"."User" VALUES(1, 'Ada', 'Nara');
 CREATE TABLE widths(result text PRIMARY KEY);
 CREATE ROLE reader LOGIN;
 ALTER ROLE reader SET log_statement = 'all';
@@ -262,12 +264,156 @@ def http(app, root, env, sql, port):
         server.wait(timeout=5)
 
 
+def scoped(sdk, flags, root, env, sql):
+    """Exercise the generated transaction services without the application SQL path."""
+    work = root/'scoped'
+    out = work/'generated'
+    out.mkdir(parents=True)
+    source = (SOURCE/'main.nx').read_text().splitlines()
+    # Use the exact schema and query declarations from the standalone batch suite.
+    generator = work/'main.nx'
+    generator.write_text('\n'.join(
+        line.replace('"generated")', '"generated", true)')
+        if 'this.queries.emit(' in line or 'this.select.emit(' in line else line for line in source))
+    program = compile_app(sdk, flags, work, generator, 'plans')
+    subprocess.run([program], cwd=work, check=True, timeout=15, stdout=subprocess.DEVNULL)
+    assert 'PQconnect' not in (work/'plans/main.ll').read_text()
+    assert len(list(out.glob('*-operations.nx'))) == 9
+    main = (SOURCE/'transaction.nx').read_text().replace('host=/private/naxus-test-socket ', '')
+    generator.write_text(main)
+
+    def transaction(calls, *, reader=False, rollback=False):
+        prefix = main[:main.index('        console.log(t.resolve<Operations>().read());')]
+        if reader:
+            prefix = prefix.replace('user=postgres application_name=generated37", ""',
+                                    'user=reader application_name=generated37", "Order"')
+        undo = 'true' if rollback else 'false'
+        generator.write_text(prefix + '        ' + calls + '\n' +
+                             '        console.log(t.resolve<PgSession>().finish(lease, ' + undo + '));\n'
+                             '      }\n    });\n    return 0.0;\n  }\n}\n')
+
+    service = work/'operations.nx'
+    code = (SOURCE/'operations.nx').read_text()
+    service.write_text(code)
+    for file in ('tables.nx', 'pg.nx', 'pg-query.nx'):
+        (work/file).write_text((SOURCE/file).read_text())
+    app = compile_app(sdk, flags, work, generator, 'client')
+    ir = (work/'client/main.ll').read_text()
+    assert '@nx_resource_take(' in ir and '@nx_resource_store(' in ir
+    assert all(name not in ir for name in ('@nx_app_select', '@nxpq_', '@nx_app_begin'))
+    sql("ALTER SYSTEM SET log_line_prefix = '%p %x %a '")
+    sql('SELECT pg_reload_conf()')
+    PG['eventually'](lambda: sql('SHOW log_line_prefix') == '%p %x %a')
+    sql("ALTER ROLE postgres SET log_statement = 'all'")
+    log = Path(env['PGHOST'])/'server.log'
+
+    def execute(binary, expected):
+        offset = log.stat().st_size
+        p = subprocess.run([binary], cwd=work, env=env, timeout=15, text=True, capture_output=True)
+        assert p.returncode == expected, (p.returncode, p.stdout, p.stderr)
+        PG['eventually'](lambda: sql("SELECT count(*) FROM pg_stat_activity WHERE application_name='generated37'") == '0')
+        traces = [line for line in log.read_bytes()[offset:].decode().splitlines() if ' generated37 ' in line]
+        assert len({line.split()[0] for line in traces}) == 1, traces
+        return p.stdout.splitlines(), traces
+
+    lines, trace = execute(app, 0)
+    assert lines == ['bCD', 'Ada Nara Lin', '0', '2', '3', '0', 'B', 'revised', 'revised', 'a,b', 'NULL', '0', '0',
+                     'a,b', 'committed', 'NULL'], lines
+    commands = [line for line in trace if 'execute <unnamed>:' in line]
+    assert sum('BEGIN;' in line for line in trace) == 1, trace
+    assert sum('COMMIT' in line for line in trace) == 1, trace
+    assert sum('DISCARD ALL' in line for line in trace) == 1, trace
+    assert sum('ON CONFLICT' in line for line in commands) == 3, commands
+    assert all("a'b" not in line for line in commands)
+    writes = [line for line in commands if 'INSERT INTO' in line or 'UPDATE ' in line or 'DELETE FROM' in line]
+    assert len(writes) == 7, writes
+    assert sum('FROM "Order"."User"' in line for line in commands) == 2, commands
+    tx = {line.split()[1] for line in commands if line.split()[1] != '0'}
+    assert len(tx) == 1, commands
+    assert sql("""WITH deleted AS (DELETE FROM "Order"."Book" WHERE shelf=2 RETURNING label)
+                  SELECT label FROM deleted""") == "a'b 雨"
+
+    transaction('console.log(t.resolve<Operations>().read());', reader=True)
+    reader = compile_app(sdk, flags, work, generator, 'reader')
+    assert execute(reader, 0)[0] == ['bCD', 'committed']
+    sql('GRANT UPDATE(id) ON "Order"."Book" TO reader')
+    denied, traces = execute(reader, 0)
+    assert denied == ['denied'] and not any(CASES['read-page'] in line for line in traces)
+    sql('REVOKE UPDATE(id) ON "Order"."Book" FROM reader')
+    assert execute(reader, 0)[0] == ['bCD', 'committed']
+    # Keep the SQL valid while mismatching the operation's claimed schema.
+    page = out/'shelves.nx'
+    saved = page.read_text()
+    page.write_text(saved.replace("return 'Order';", "return 'other';"))
+    wrong = compile_app(sdk, flags, work, generator, 'schema')
+    assert not any(CASES['read-page'] in line for line in execute(wrong, 1)[1])
+    page.write_text(saved)
+
+    # Both the expression child and the generated service are normal methods.
+    child = work/'pg-query.nx'
+    original = child.read_text()
+    user = out/'user-operations.nx'
+    definition = user.read_text()
+    renamed = original.replace('many():', 'collect():').replace('this.selected.many()', 'this.selected.fetch()')
+    child.write_text(renamed)
+    user.write_text(definition.replace('many():', 'fetch():'))
+    call = 'select(users.id, users.name).many()'
+    caller = code.replace(call, 'select(users.id, users.name).collect()')
+    assert caller.count('.collect()') == 2
+    service.write_text(caller)
+    transaction('t.resolve<Operations>().names();', rollback=True)
+    sql("""UPDATE "Order"."User" SET name='Ada'""")
+    changed, trace = execute(compile_app(sdk, flags, work, generator, 'renamed'), 0)
+    assert changed == ['Ada Nara Lin', 'rolled-back'], changed
+    assert sql("""SELECT name FROM "Order"."User" WHERE id=1""") == 'Ada'
+    for file, replacement, reason in [
+        (user, definition[:definition.index('  many(')] + '}\n', 'unresolved method'),
+        (child, renamed[:renamed.index('  collect(')] + '}\n', 'unresolved method'),
+        (service, caller.replace('users.id, users.name', 'users.name, users.id'), 'mapped field type mismatch'),
+        (service, caller.replace('users.id, users.name', 'users.id, users.missing'), 'unknown mapped field'),
+        (service, caller.replace('before[0].name', 'before[0].city'), 'unknown field'),
+    ]:
+        current = file.read_text()
+        assert current != replacement
+        file.write_text(replacement)
+        invalid = subprocess.run([sdk/'bin/naxus-compiler', 'compile', generator, sdk/'packages', 'bad.ll'],
+                                 cwd=work, text=True, capture_output=True, timeout=30)
+        assert invalid.returncode == 1 and reason in invalid.stdout + invalid.stderr, (reason, invalid)
+        assert not (work/'bad.ll').exists()
+        file.write_text(current)
+    child.write_text(original)
+    user.write_text(definition)
+
+    # The SQL and its server-side result are valid. Only the generated decoder
+    # is wrong. Reject the empty projection and discard the earlier write.
+    transaction('let rows = t.resolve<Operations>().write("missing");')
+    service.write_text(code.replace('let empty = this.find.many(1, label);',
+        'let prior = this.books.insert(this.writes.createInsert("prior", 2));\n'
+        '    console.log(prior[0].label);\n    let empty = this.find.many(1, label);'))
+    decoder = out/'find-book.nx'
+    good = decoder.read_text()
+    check = "d.checkColumn(0, 'title', 25, false)"
+    assert check in good
+    for name, bad in [('order', "'location', 25, false"), ('oid', "'title', 23, false"),
+                      ('null', "'title', 25, true")]:
+        decoder.write_text(good.replace(check, 'd.checkColumn(0, ' + bad + ')'))
+        invalid = compile_app(sdk, flags, work, generator, 'bad-' + name)
+        failed, log_lines = execute(invalid, 1)
+        assert failed[:1] == ['prior'], (name, failed)
+        assert sum('execute <unnamed>: INSERT INTO' in line for line in log_lines) == 1, log_lines
+        assert any(CASES['read-empty'] in line for line in log_lines), log_lines
+        assert not any('COMMIT' in line for line in log_lines)
+        assert sql("""SELECT count(*) FROM "Order"."Book" WHERE shelf=2""") == '0'
+    decoder.write_text(good)
+    print('scoped projections, typed operations, ownership, empty mismatches and rollback OK')
+
+
 def verify(sdk, flags, root):
     generated = generate(sdk, flags, root)
     triple_page(sdk, flags, root)
     if not flags:
         invalid_plans(sdk, root)
-    with PG['cluster'](52544) as (env, sql):
+    with PG['cluster'](int(os.environ.get('NAXUS_TEST_PG_PORT', '52544'))) as (env, sql):
         sql(DDL)
         log = Path(env['PGHOST'])/'server.log'
         print('queries', sql('SHOW server_version'), flags, flush=True)
@@ -302,6 +448,7 @@ def verify(sdk, flags, root):
             reads = [v for k, v in CASES.items() if k.startswith('read-')]
             assert executed == reads + (reads + [CASES['read-count']]) * (expected - 1), executed
             print('workers', workers, len(CASES), 'query cases, one page SQL, two parents, three rows, release OK', flush=True)
+        scoped(sdk, flags, root, env, sql)
 
 
 if __name__ == '__main__':

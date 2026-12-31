@@ -6,7 +6,7 @@ import { PgData } from './pg-data.nx';
 
 @Scoped(PgTransaction)
 class PgSession {
-  private loan: PgLease = new PgLease { ticket: 0, info: "", phase: "new" };
+  private loan: PgLease = new PgLease { ticket: 0, info: "", phase: "new", readSchema: "" };
 
   begin(owner: NativeHandle<ResourceLease>, info: string, schema: string): string {
     return this.loan.begin(nx_resource_ticket(owner), info, schema);
@@ -15,6 +15,10 @@ class PgSession {
   execute(data: PgData): string {
     return this.loan.execute(data);
   }
+
+  batch(): PgData { return this.loan.batch(); }
+
+  require(data: PgData, schema: string): void { this.loan.require(data, schema); }
 
   finish(owner: NativeHandle<ResourceLease>, rollback: boolean): string {
     let ticket = nx_resource_ticket(owner);

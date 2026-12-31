@@ -675,8 +675,11 @@ class ListStorage {
   scalarFree(p: u64): void {
     if (p != u64(0)) {
       let region = this.region(p);
-      nx_release_bytes(region, nx_load_word(p));
-      nx_release_bytes(region, p);
+      if (region == u64(0)) {
+        let items = nx_load_word(p);
+        if (items != u64(0)) { nx_release_bytes(region, items); }
+        nx_release_bytes(region, p);
+      }
     }
   }
 

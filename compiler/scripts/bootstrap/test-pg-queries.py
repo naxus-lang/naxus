@@ -98,6 +98,8 @@ def generate(sdk, flags, root):
     app = compile_app(sdk, flags, root, SOURCE/'main.nx', 'generator')
     subprocess.run([app], cwd=root, check=True, stdout=subprocess.DEVNULL, timeout=15)
     assert 'PQconnect' not in (root/'generator/main.ll').read_text()
+    assert not list(out.glob('*-operations.nx'))
+    assert not list(out.glob('*-column.nx'))
     assert 'title__null: boolean' in (out/'shelves-row.nx').read_text()
     assert 'bookId__null: boolean' in (out/'shelves-row.nx').read_text()
     assert 'location__null' not in (out/'find-book-row.nx').read_text()
@@ -184,19 +186,23 @@ def check_types(sdk, root, entry, fixture, program):
     fixture.write_text(program)
 
 
+def web_source(src, workers, port):
+    copytree(ROOT/'examples/web', src)
+    (src/'api-controller.nx').write_text(CONTROLLER)
+    for file, old, new in [('main', 'listen(19084)', f'listen({port})'),
+                           ('http-config', 'limits(4,', f'limits({workers},')]:
+        path = src / (file + '.nx')
+        assert old in path.read_text()
+        path.write_text(path.read_text().replace(old, new))
+
+
 def build(sdk, flags, root, generated, workers, port):
     src = root/'src'
     code = (SOURCE/'queries.nx').read_text().replace('host=/private/naxus-test-socket ', '')
     if workers:
-        copytree(ROOT/'examples/web', src)
+        web_source(src, workers, port)
         code = code.replace('PgSync', 'PgAsync').replace('orm/pg-sync', 'orm/async/pg-async')
         code = code.replace('run(d, schema, rollback)', 'run(d, schema, rollback, 2, 2, 2000, 2000)')
-        (src/'api-controller.nx').write_text(CONTROLLER)
-        for file, old, new in [('main', 'listen(19084)', f'listen({port})'),
-                               ('http-config', 'limits(4,', f'limits({workers},')]:
-            path = src / (file + '.nx')
-            assert old in path.read_text()
-            path.write_text(path.read_text().replace(old, new))
     else:
         src.mkdir()
         (src/'main.nx').write_text("""import { Queries } from './queries.nx';
@@ -229,7 +235,7 @@ class App {
     return app
 
 
-def http(app, root, env, sql, port):
+def http(app, root, env, sql, port, scenario=None):
     server = subprocess.Popen([app], env=env, cwd=root)
     try:
         def send(key):
@@ -252,6 +258,9 @@ def http(app, root, env, sql, port):
                 return False
 
         PG['eventually'](ready)
+        if scenario:
+            scenario(send)
+            return
         for key, want in CASES.items():
             got = send(key)
             assert got == want, (key, got, want)
@@ -262,6 +271,66 @@ def http(app, root, env, sql, port):
     finally:
         server.terminate()
         server.wait(timeout=5)
+
+
+def request_batches(sdk, flags, root, env, sql, generated):
+    """One nonblocking batch per request, with two SELECTs around a write."""
+    log = Path(env['PGHOST'])/'server.log'
+    active = "SELECT count(*) FROM pg_stat_activity WHERE application_name='scoped_batch'"
+    current = """SELECT name FROM "Order"."User" WHERE id=1"""
+
+    def exercise(send):
+        previous = None
+        for key, want, saved in [('Lin', 'Ada/Nara/Lin', 'Lin'), ('undo', 'rolled-back', 'Lin'),
+                                 ('fail', 'failed', 'Lin'), ("o'h", "Lin/Nara/o'h", "o'h"),
+                                 ('cancel', 'cancelled', "o'h"), ('Ada', "o'h/Nara/Ada", 'Ada')]:
+            offset = log.stat().st_size
+            answer = send(key)
+            assert answer == want, (key, answer, want)
+            if key in ('fail', 'cancel'):
+                PG['eventually'](lambda: sql(active) == '0')
+            else:
+                assert sql(active) == '1'
+            assert sql(current) == saved
+            trace = [line for line in log.read_bytes()[offset:].decode().splitlines()
+                     if ' scoped_batch ' in line]
+            pids = {line.split()[0] for line in trace}
+            assert len(pids) == 1, trace
+            pid = pids.pop()
+            if previous is not None:
+                assert pid == previous, (previous, pid, trace)
+            assert sum('BEGIN;' in line for line in trace) == 1, trace
+            commands = [line.split('execute <unnamed>: ')[1] for line in trace
+                        if 'execute <unnamed>: ' in line and '"Order"."User"' in line]
+            assert commands[0].startswith('SELECT ') and commands[1].startswith('UPDATE '), trace
+            if key in ('fail', 'cancel'):
+                assert len(commands) == 2 and not any('COMMIT' in line for line in trace), trace
+                previous = None
+            else:
+                assert len(commands) == 3 and commands[2] == commands[0], trace
+                finish = 'ROLLBACK' if key == 'undo' else 'COMMIT'
+                assert sum(finish in line for line in trace) == 1, trace
+                assert sum('DISCARD ALL' in line for line in trace) == 1, trace
+                previous = pid
+
+    for workers in (1, 4):
+        work = root/f'batch-{workers}'
+        src = work/'src'
+        with socket.socket() as reserve:
+            reserve.bind(('127.0.0.1', 0))
+            port = reserve.getsockname()[1]
+            web_source(src, workers, port)
+            copytree(generated, src/'generated')
+            (src/'queries.nx').write_text((SOURCE/'request.nx').read_text())
+            batch = (SOURCE/'user-batch.nx').read_text()
+            (src/'user-batch.nx').write_text(batch.replace('host=/private/naxus-test-socket ', ''))
+            app = compile_app(sdk, flags, work, src/'main.nx', 'out')
+        ir = (work/'out/main.ll').read_text()
+        assert '@nx_web_wait_io(' in ir and '@PQsendQueryPrepared(' in ir
+        assert all(name not in ir for name in ('@nx_app_select', '@nxpq_', '@nx_app_begin'))
+        http(app, work, env, sql, port, exercise)
+        PG['eventually'](lambda: sql(active) == '0')
+        print('workers', workers, 'scoped HTTP batch, transaction, failure, cancellation and reuse OK', flush=True)
 
 
 def scoped(sdk, flags, root, env, sql):
@@ -279,6 +348,7 @@ def scoped(sdk, flags, root, env, sql):
     subprocess.run([program], cwd=work, check=True, timeout=15, stdout=subprocess.DEVNULL)
     assert 'PQconnect' not in (work/'plans/main.ll').read_text()
     assert len(list(out.glob('*-operations.nx'))) == 9
+    assert len(list(out.glob('*-column.nx'))) == 4
     main = (SOURCE/'transaction.nx').read_text().replace('host=/private/naxus-test-socket ', '')
     generator.write_text(main)
 
@@ -366,11 +436,15 @@ def scoped(sdk, flags, root, env, sql):
     changed, trace = execute(compile_app(sdk, flags, work, generator, 'renamed'), 0)
     assert changed == ['Ada Nara Lin', 'rolled-back'], changed
     assert sql("""SELECT name FROM "Order"."User" WHERE id=1""") == 'Ada'
+    # Same type and ordinal, different table. Reject before producing IR.
+    other = caller.replace('let users = Tables.users;', 'let users = Tables.users; let books = Tables.books;')
     for file, replacement, reason in [
         (user, definition[:definition.index('  many(')] + '}\n', 'unresolved method'),
         (child, renamed[:renamed.index('  collect(')] + '}\n', 'unresolved method'),
         (service, caller.replace('users.id, users.name', 'users.name, users.id'), 'mapped field type mismatch'),
         (service, caller.replace('users.id, users.name', 'users.id, users.missing'), 'unknown mapped field'),
+        (service, other.replace('users.id, users.name', 'users.id, books.label'), 'descriptor type mismatch'),
+        (service, other.replace('users.id, users.name', 'books.id, users.name'), 'descriptor type mismatch'),
         (service, caller.replace('before[0].name', 'before[0].city'), 'unknown field'),
     ]:
         current = file.read_text()
@@ -383,6 +457,12 @@ def scoped(sdk, flags, root, env, sql):
         file.write_text(current)
     child.write_text(original)
     user.write_text(definition)
+    # A different string column of this table still satisfies the parameter
+    # type. The declared projection must refuse it before sending a query.
+    service.write_text(code.replace('users.id, users.name', 'users.id, users.city'))
+    wrong = compile_app(sdk, flags, work, generator, 'wrong-projection')
+    _, traces = execute(wrong, 1)
+    assert not any('FROM "Order"."User"' in line for line in traces), traces
 
     # The SQL and its server-side result are valid. Only the generated decoder
     # is wrong. Reject the empty projection and discard the earlier write.
@@ -406,6 +486,7 @@ def scoped(sdk, flags, root, env, sql):
         assert sql("""SELECT count(*) FROM "Order"."Book" WHERE shelf=2""") == '0'
     decoder.write_text(good)
     print('scoped projections, typed operations, ownership, empty mismatches and rollback OK')
+    request_batches(sdk, flags, root, env, sql, out)
 
 
 def verify(sdk, flags, root):

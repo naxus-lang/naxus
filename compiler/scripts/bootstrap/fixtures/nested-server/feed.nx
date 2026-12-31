@@ -1,0 +1,19 @@
+import { Files } from '@naxus/io/files';
+import { StandardStreams } from '@naxus/io/standard-streams';
+
+class Feed {
+  constructor(private files: Files, private streams: StandardStreams) {}
+
+  read(): string {
+    if (this.streams.write("GET|", 1) != 0) { return ""; }
+    if (this.streams.flush(1) != 0) { return ""; }
+    let reader = this.files.openText("settings.json");
+    let body = "";
+    match (reader.readLine()) {
+      .Line(line) => { body = line; }
+      .Eof => { body = ""; }
+    }
+    reader.close();
+    return body;
+  }
+}

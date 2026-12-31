@@ -1,0 +1,17 @@
+import { ApiApplication } from '@naxus/app';
+import { HttpServer } from '@naxus/http';
+import { HttpConfig } from './http-config.nx';
+import { InstanceController } from './instance-controller.nx';
+import { SettingsController } from './settings-controller.nx';
+import { SettingsData } from './settings-data.nx';
+
+@ApiApplication()
+class App {
+  constructor(private server: HttpServer, private config: HttpConfig, private settings: SettingsData) {}
+
+  run() {
+    this.config.configure();
+    if (this.settings.configure(19085) == false) { return 1.0; }
+    return this.server.listen(19084);
+  }
+}

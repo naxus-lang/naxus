@@ -493,6 +493,21 @@ class ObjectMethods {
     return true;
   }
 
+  // The ordinary method's own imports determine which declarations are
+  // visible. A scope marker and a matching active scope are still required
+  // by ScopedService when it checks the actual receiver.
+  scopedTarget(graph: SourceGraph, id: int, nodes: List<Node>, i: int): string {
+    if (graph.wordAt(id, i) != "resolve") { return ""; }
+    let arg = nodes[nodes[i].right].right;
+    if (arg < 0) { return ""; }
+    if (nodes[arg].kind != NodeKind.Type) { return ""; }
+    let name = graph.wordAt(id, arg);
+    let file = graph.importedSymbol(id, name);
+    if (file < 0) { return ""; }
+    if (graph.nodeAt(file, graph.declarationRoot(file)).kind != NodeKind.Decorated) { return ""; }
+    return name;
+  }
+
   // The entry method is checked by the driver after its helpers are available.
   readMethods(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, id: int, owner: string, members: List<Member>, values: List<CheckedValue>, entryIndex: int, requested: boolean): boolean {
     return this.readBodies(graph, signatures, cache, id, owner, members, values, entryIndex, requested, "");
@@ -863,26 +878,31 @@ class ObjectMethods {
     // Many method parameters can refer to the same import. Resolve it
     // once, keeping the original reverse order of distinct dependencies.
     let resolved = new List<int> {};
+    let opensScope = false;
     for (let k = dependencies.length() - 1; k >= 0; k = k - 1) {
       let key = dependencies[k];
       for (; resolved.length() <= key; ) { resolved.add(0); }
       if (resolved[key] == 0) {
         resolved[key] = 1;
         let dependency = fields[key];
+        if (dependency.typeName == "Object:AppScope") { opensScope = true; }
         if (this.hasOwner(fields, dependency.typeName) == false) {
           if (this.read(graph, signatures, cache, dependency.position, dependency.typeName, fields, values) == false) { return false; }
         }
       }
     }
-    // App helpers have their own member table. A scoped service reached
-    // via resolve<T>() has no constructor dependency in that table. Reuse
-    // only the scoped receivers already collected for this entry file.
-    if (entryIndex >= 0) {
-      for (let i = 0; i < members.length(); i = i + 1) {
-        let field = members[i];
-        if (field.owner == "scope") {
-          if (this.hasOwner(fields, field.name) == false) {
-            if (this.read(graph, signatures, cache, field.position, field.name, fields, values) == false) { return false; }
+    // A receiver reached by resolve<T>() has no constructor edge. Include
+    // its signatures in this caller, even outside the application entry.
+    if (opensScope) {
+      for (let i = 0; i < root; i = i + 1) {
+        if (nodes[i].kind == NodeKind.GenericInvoke) {
+          let name = this.scopedTarget(graph, id, nodes, i);
+          if (name != "") {
+            let ty = "Object:" + name;
+            if (this.hasOwner(fields, ty) == false) {
+              let file = graph.importedSymbol(id, name);
+              if (this.read(graph, signatures, cache, file, ty, fields, values) == false) { return false; }
+            }
           }
         }
       }

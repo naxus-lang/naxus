@@ -1,20 +1,28 @@
 import { Controller, Get, HttpResponse } from '@naxus/http';
+import { SettingsTitle } from './settings-title.nx';
+import { SettingsData } from './settings-data.nx';
 import { ServerViews } from './server-views.nx';
 
-@Controller("/settings")
+@Controller("/api/settings")
 class SettingsController {
-  constructor(private views: ServerViews) {}
+  constructor(private views: ServerViews, private settings: SettingsData) {}
 
   @Get("/security")
   page() {
-    let first = this.views.renderPage2("公開情報", "左", "親左");
-    let second = this.views.renderPage2("公開情報", "右", "親右");
-    let html = "<!doctype html><meta charset=utf-8><div id=app>" + first + "</div><div id=other>" + second + "</div>";
+    let row = Json.decode<SettingsTitle>(this.settings.read());
+    if (Json.peekDecodeOk() == false) { return Http.badRequest("invalid settings"); }
+    if (row.title == "") { return Http.badRequest("missing title"); }
+    let first = this.views.renderPage2(row.title, "左", "親左");
+    let second = this.views.renderPage2(row.title, "右", "親右");
+    let html = "<!doctype html><meta charset=utf-8><app-root id=app>" + first + "</app-root><app-root id=other>" + second + "</app-root>";
     return new HttpResponse { status: 200.0, body: html, contentType: "text/html" };
   }
 
   @Get("/data")
   data() {
-    return Http.ok("公開情報");
+    let row = Json.decode<SettingsTitle>(this.settings.read());
+    if (Json.peekDecodeOk() == false) { return Http.badRequest("invalid settings"); }
+    if (row.title == "") { return Http.badRequest("missing title"); }
+    return Http.ok(row.title);
   }
 }

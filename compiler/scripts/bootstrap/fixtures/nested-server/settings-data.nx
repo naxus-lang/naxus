@@ -1,0 +1,19 @@
+import { PublicApi, PublicGet, PublicPath } from '@naxus/public-get';
+
+class SettingsData {
+  configure(port: int): boolean {
+    let paths = new List<PublicPath> {};
+    paths.add(new PublicPath { pattern: "/settings/data", queryKeys: "" });
+    let reserved = new List<string> {};
+    let api = new PublicApi {};
+    return api.loopback(port, paths, reserved);
+  }
+
+  read(): string {
+    let reads = new PublicGet {};
+    let reply = reads.get("/settings/data");
+    if (reply.error != "") { return ""; }
+    if (reply.status != 200) { return ""; }
+    return reply.body;
+  }
+}

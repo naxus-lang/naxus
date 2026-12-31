@@ -1,0 +1,13 @@
+import { WebApplication } from '@naxus/app';
+import { WebServer } from '@naxus/web';
+import { Shell } from './shell.nx';
+import { AppRoutes } from './app-routes.nx';
+
+@WebApplication({ root: Shell, routes: AppRoutes })
+class App {
+  constructor(private web: WebServer) {}
+
+  run() {
+    return this.web.listen(8080);
+  }
+}

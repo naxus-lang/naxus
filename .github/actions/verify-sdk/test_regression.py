@@ -1,6 +1,7 @@
 """Exercise scheduling and error propagation without building an SDK."""
 import contextlib
 import io
+from dataclasses import replace
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -16,7 +17,7 @@ class Scheduling(unittest.TestCase):
         sdk = Path("/candidate")
         early = list(regression.source_checks())
         later = list(regression.candidate_checks(sdk, self.work))
-        expected = {"parser-legacy-debug", "parser-legacy-release", "test-compat"}
+        expected = {"parser-legacy-release", "test-compat"}
         expected.update(suite + "-structure" for suite in (
             "analysis", "integer", "layout", "public-condition", "retired-requires",
             "navigation", "reference", "entry-navigation"))
@@ -35,7 +36,9 @@ class Scheduling(unittest.TestCase):
     def test_distributed_checks_are_complete_and_self_contained(self):
         sdk = Path("/candidate")
         assigned = []
-        for group in ("build", *regression.GROUPS):
+        self.assertEqual(len(regression.GROUPS), 5)
+        for group in regression.GROUPS:
+            self.assertEqual(regression.group_workers(group), 2 if group == "compiler" else 3)
             plan = regression.group_checks(sdk, self.work, group)
             self.assertTrue(plan)
             names = {c.name for c in plan}
@@ -45,12 +48,40 @@ class Scheduling(unittest.TestCase):
                 if group in ("web", "generation"):
                     self.assertNotEqual(check.command[0], "mise")
             assigned.extend(plan)
-        self.assertCountEqual(assigned, regression.candidate_checks(sdk, self.work))
-        # The producer must run all checks needing the original stage paths.
-        build = regression.group_checks(sdk, self.work, "build")
-        self.assertCountEqual([c.name for c in build], ["survey-compat", "check-examples", "check-architecture"])
+        original = list(regression.candidate_checks(sdk, self.work))
+        self.assertCountEqual([c.name for c in assigned], ["bootstrap-stages", *(c.name for c in original)])
+        survey, = (c for c in assigned if c.name == "survey-compat")
+        self.assertEqual(survey.dependencies(), ("bootstrap-stages",))
+        baseline = {c.name: c for c in original}
+        for check in assigned:
+            if check.name == "bootstrap-stages":
+                continue
+            expected = baseline[check.name]
+            if check.name.startswith("parser-workspace-"):
+                command = ("env", f"NAXUS_VERIFY_SDK={sdk}", "python3", "-B",
+                           "scripts/architecture/test-parser.py", *expected.command[4:])
+                expected = replace(expected, cwd="compiler", command=command)
+            elif check == survey:
+                expected = replace(expected, requires=("bootstrap-stages",))
+            self.assertEqual(check, expected)
+        compiler = regression.group_checks(sdk, self.work, "compiler")
+        self.assertTrue({"survey-compat", "check-examples", "check-architecture", "parser-legacy-debug"} <= {c.name for c in compiler})
         workflow = Path(__file__).resolve().parents[2] / "workflows/preview.yml"
         self.assertIn("group: [" + ", ".join(regression.GROUPS) + "]", workflow.read_text())
+
+    def test_failed_bootstrap_blocks_only_the_survey(self):
+        plan = regression.group_checks(Path("/candidate"), self.work, "compiler")
+        ran = []
+
+        def run(check, log):
+            log.touch()
+            ran.append(check.name)
+            return int(check.name == "bootstrap-stages"), 0
+
+        with patch.object(regression, "run", run), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(SystemExit, "bootstrap-stages.*blocked: .*survey-compat"):
+                regression.verify(plan, self.work, workers=2)
+        self.assertCountEqual(ran, [c.name for c in plan if c.name != "survey-compat"])
 
     def test_real_plan(self):
         # Require real overlap without relying on a timing threshold.

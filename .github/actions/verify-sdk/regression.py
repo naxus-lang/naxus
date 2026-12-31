@@ -1,7 +1,7 @@
 """Run the packaged SDK regression suite from the repository root."""
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 import subprocess
@@ -24,8 +24,8 @@ class Check:
         return (self.requires,) if self.requires else ()
 
 
-def parser_checks(fixture):
-    for profile in ("release", "debug"):
+def parser_checks(fixture, profiles=("release", "debug")):
+    for profile in profiles:
         name = f"parser-{fixture}-{profile}"
         command = ("mise", "run", "check-parser-project", "--", "--fixture", fixture, "--profile", profile)
         if (fixture, profile) == ("workspace", "release"):
@@ -38,7 +38,7 @@ def parser_checks(fixture):
 def source_checks():
     # Only these checks can run with the reference compiler and backend
     # before the current compiler or its package exists.
-    yield from parser_checks("legacy")
+    yield from parser_checks("legacy", ("release",))
     yield Check("test-compat", ("python3", "-B", "-m", "scripts.compatibility.test-compat"), "compiler")
     for suite in ("analysis", "integer", "layout", "public-condition", "retired-requires",
                   "navigation", "reference", "entry-navigation"):
@@ -70,6 +70,7 @@ def candidate_checks(sdk, work):
         command = (*python, scripts / "test-generation.py", sdk, "--part", part, "--work", work / "generation")
         yield Check("generation-" + part, command, requires=requires, compile_slots=1)
     yield from parser_checks("workspace")
+    yield from parser_checks("legacy", ("debug",))
     for part in ("driver", "tokens", "cases"):
         yield Check(f"check-self-hosting-{part}",
                     ("mise", "run", "check-self-hosting", "--", f"--{part}-only"), compile_slots=1)
@@ -127,12 +128,18 @@ GROUPS = ("compiler", "comparison", "generation", "runtime", "web")
 
 
 def group_for(check):
-    # These checks use the original stage binaries or Rust build tree.
+    # Only the compiler job receives the additional stage evidence.
     if check.name in ("survey-compat", "check-architecture", "check-examples"):
-        return "build"
+        return "compiler"
     if check.name == "build-comparison" or "build-comparison" in check.dependencies():
         return "comparison"
-    if check.name.startswith(("parser-workspace-", "check-self-hosting-")):
+    if check.name == "parser-workspace-release-unit":
+        return "generation"
+    if check.name == "parser-workspace-debug":
+        return "web"
+    if check.name.startswith("parser-workspace-release-"):
+        return "runtime"
+    if check.name.startswith(("parser-legacy-", "check-self-hosting-")):
         return "compiler"
     if check.name.startswith("generation-") or check.name in (
             "entry-navigation", "workspace-navigation", "overload-navigation",
@@ -145,10 +152,44 @@ def group_for(check):
     return "web"
 
 
+def group_workers(group):
+    # Leave CPU and memory for both isolated installations on the SDK Mac.
+    return 2 if group == "compiler" else 3
+
+
 def group_checks(sdk, work, group):
     # Partition the same plan used locally, including future checks. A
     # missing producer must fail rather than silently skipping its consumers.
-    return [check for check in candidate_checks(sdk, work) if group_for(check) == group]
+    plan = [check for check in candidate_checks(sdk, work) if group_for(check) == group]
+    if group != "compiler":
+        # Give the longest independent checks first pick of a free worker.
+        # Producer dependencies still take precedence in verify().
+        first = {
+            "comparison": ("build-comparison", "decimal", "map", "web-screens", "integer-literals",
+                           "strings", "retired-requires", "resolved-dependencies", "js-plan"),
+            "runtime": ("public-condition-probe", "parser-workspace-release-compiler-spec", "list-storage",
+                        "native-plan-probe", "text-storage"),
+            "web": ("http-responses", "parser-workspace-debug", "public-get"),
+            "generation": ("generation-prepare", "parser-workspace-release-unit", "generation-compiler"),
+        }[group]
+        plan.sort(key=lambda c: first.index(c.name) if c.name in first else len(first))
+        # The workspace fixture needs only the extracted SDK. Run the same
+        # script and arguments without rebuilding Cargo and LLVM on three Macs.
+        for index, check in enumerate(plan):
+            if check.name.startswith("parser-workspace-"):
+                assert check.command[:4] == ("mise", "run", "check-parser-project", "--")
+                command = ("env", f"NAXUS_VERIFY_SDK={sdk}", "python3", "-B",
+                           "scripts/architecture/test-parser.py", *check.command[4:])
+                plan[index] = replace(check, command=command, cwd="compiler")
+        return plan
+    # The other jobs can proceed with the Release stage 2 candidate.
+    # Only the survey consumes the two stage 3 compilers.
+    bootstrap = Check("bootstrap-stages", ("python3", "-B", "compiler/scripts/bootstrap/test-stages.py",
+                                           "--resume"), compile_slots=1)
+    for index, check in enumerate(plan):
+        if check.name == "survey-compat":
+            plan[index] = replace(check, requires=(*check.dependencies(), bootstrap.name))
+    return [bootstrap, *plan]
 
 
 def run(check, log):
@@ -218,7 +259,7 @@ if __name__ == "__main__":
     phase = parser.add_mutually_exclusive_group()
     phase.add_argument("--source-only", action="store_true")
     phase.add_argument("--candidate-only", action="store_true")
-    phase.add_argument("--group", choices=("build", *GROUPS))
+    phase.add_argument("--group", choices=GROUPS)
     parser.add_argument("sdk", nargs="?", type=Path)
     args = parser.parse_args()
     if args.source_only != (args.sdk is None):
@@ -228,7 +269,7 @@ if __name__ == "__main__":
         if args.source_only:
             verify(source_checks(), work, workers=2)
         elif args.group:
-            verify(group_checks(args.sdk, work, args.group), work, workers=4 if args.group == "build" else 2)
+            verify(group_checks(args.sdk, work, args.group), work, workers=group_workers(args.group))
         else:
             plan = candidate_checks if args.candidate_only else checks
             verify(plan(args.sdk, work), work)

@@ -314,6 +314,9 @@ def execute(ir, name, profile):
 
 
 def compiler(profile, stages=None):
+    # A distributed survey must use the producer's exact Rust executable.
+    if profile == "rust" and stages and (stages / "rust/bin/naxus").is_file():
+        return stages / "rust/bin/naxus"
     if profile == "stage1":
         return stages / "stage1/naxus"
     if stages and profile != "rust":
@@ -554,7 +557,7 @@ def survey_cases(entries, stages, jobs, *, prepare=False, references=None):
 
 def reference_inputs(entries, stages):
     return {
-        "stages": str(stages),
+        "stages": stages.name,  # Per-run random ID survives relocation to the SDK job.
         "binaries": {p: sha256(compiler(p, stages).read_bytes()).hexdigest() for p in ("rust", "stage1")},
         "entries": {name: sha256(entry.read_bytes()).hexdigest() for name, entry in entries},
     }
@@ -651,6 +654,8 @@ def main():
         json.dump(report, output, ensure_ascii=False, indent=2)
         output.write("\n")
     print(len(rows), counts)
+    # Compare split and serial surveys even after the temporary report expires.
+    print("Case results SHA-256:", sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest())
     if args.compare_cases:
         previous = json.loads(args.compare_cases.read_text())["cases"]
         changed = sorted(k for k in rows.keys() | previous.keys() if previous.get(k) != rows.get(k))

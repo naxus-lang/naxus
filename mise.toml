@@ -783,7 +783,7 @@ python3 -B ../.github/scripts/release/release.py
 """
 
 [tasks.check-source-regressions]
-description = "配布候補の完成を待たずに旧版パーサーと構造・互換性の単体試験を検査"
+description = "配布候補の完成を待たずに旧版パーサーの Release と構造・互換性の単体試験を検査"
 run = "python3 -B .github/actions/verify-sdk/regression.py --source-only"
 
 [tasks.check-sdk-regressions]
@@ -795,9 +795,7 @@ sdk="$(cat compiler/out/self-hosted/stages)/candidate"
 "$sdk/bin/naxus" doctor
 "$sdk/bin/naxus" check
 python3 -B .github/actions/verify-sdk/test_regression.py
-selection=--candidate-only
-if [ "${NAXUS_DISTRIBUTE_SDK:-}" = 1 ]; then selection=--group=build; fi
-python3 -B .github/actions/verify-sdk/regression.py "$selection" "$sdk"
+python3 -B .github/actions/verify-sdk/regression.py --candidate-only "$sdk"
 """
 
 [tasks.check-compiler-current]

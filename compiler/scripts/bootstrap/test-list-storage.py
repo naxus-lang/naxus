@@ -65,13 +65,12 @@ def read_unit(work, archive, mode):
     if "list-read.o" not in names:
         assert "--development" not in sys.argv
         return
-    assert names.count("list-read.o") == names.count("list.o") == 1
+    assert names.count("list-read.o") == 1 and "list.o" not in names
     objects = [key + ".o" for key in UNITS]
     assert all(names.count(name) == 1 for name in objects)
-    run(work, "/usr/bin/ar", "x", archive, *objects, "list.o")
-    remaining = run(work, "nm", "-gUj", "list.o").stdout.splitlines()
-    expected = ["_naxus_list_" + kind + "_remove" for kind in ("bool", "f64", "int")]
-    assert sorted(remaining) == expected
+    run(work, "/usr/bin/ar", "x", archive, *objects)
+    defined = run(work, "nm", "-gUj", archive).stdout.splitlines()
+    assert sorted(name[1:] for name in defined if name.startswith("_naxus_list_")) == sorted(UNITS.values())
     for key, symbol in UNITS.items():
         assert run(work, "nm", "-gUj", key + ".o").stdout.splitlines() == ["_" + symbol]
         imports = set(run(work, "nm", "-uj", key + ".o").stdout.splitlines())
@@ -111,6 +110,8 @@ def read_unit(work, archive, mode):
             assert required <= imports <= required | {"_memmove"}
         elif key == "list-string-remove":
             assert imports == {"_strlen", "_memcmp", "_free", "_memmove"}
+        elif key.endswith("-remove"):
+            assert imports == {"_memmove"}
         elif key == "list-string-clone":
             assert imports == {"_malloc", "_calloc", "_free", "_abort", "_memcpy", "_strlen"}
         elif key.endswith("-clone"):
@@ -119,7 +120,6 @@ def read_unit(work, archive, mode):
                                "_memcpy", "_memmove"}
         else:
             assert not imports
-        assert "_" + symbol not in remaining
     # With no dead stripping, referencing only the borrow must not pull
     # in List creation, destruction, string conversion or allocation.
     (work / "borrow.c").write_text(
@@ -146,6 +146,9 @@ def read_unit(work, archive, mode):
                            ("list-string-view", "int {}(void *, long long, void *)"),
                            ("list-string-push", "int {}(void *, const void *)"),
                            ("list-string-set", "int {}(void *, long long, const void *)"),
+                           ("list-int-remove", "int {}(void *, long long)"),
+                           ("list-bool-remove", "int {}(void *, char)"),
+                           ("list-f64-remove", "int {}(void *, double)"),
                            ("list-string-remove", "int {}(void *, const void *)"),
                            ("list-string-clone", "void *{}(void *, void *(*)(void *))")):
         symbol = UNITS[key]

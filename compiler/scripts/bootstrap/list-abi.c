@@ -731,9 +731,11 @@ static void byte_strings(int use_region) {
 // tail is visible to ASan. A second match distinguishes first from last.
 static void scan(void) {
     const Wide needle = LLONG_MIN + 7;
-    for (int n = 0; n <= 17; ++n) {
+    // Include duplicates spanning a 32-element boundary and short tails.
+    enum { limit = 33 };
+    for (int n = 0; n <= limit; ++n) {
         for (int first = 0; first <= n; ++first) {
-            Wide expected[17];
+            Wide expected[limit];
             void *xs = naxus_list_int_in(NULL, n, 0, 0);
             void *flags = naxus_list_bool_in(NULL, n, 0, 0);
             void *floats = naxus_list_f64_in(NULL, n, 0, 0);
@@ -759,6 +761,7 @@ static void scan(void) {
                 assert(naxus_list_int_get(xs, i) == item);
                 assert(naxus_list_bool_get(flags, i, &flag) && flag == (item == needle));
                 assert(naxus_list_f64_get(floats, i, &f) && f == (item == needle ? 0.0 : item + 1.0));
+                if (item == needle) assert(signbit(f));
             }
             naxus_list_int_free(xs);
             naxus_list_bool_free(flags);

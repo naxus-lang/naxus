@@ -68,7 +68,7 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
             storage = runpy.run_path(str(Path(__file__).with_name("list_member.py")))
             list_units = storage["development_units"](sdk, Path(d) / "list", compiler=compiler,
                                                      source=standard / "list")
-            groups["core"] += tuple(list_units)
+            groups["core"] = storage["archive_units"](groups["core"], list_units)
             builder = Path(__file__).with_name("decimal_storage.py").resolve()
             subprocess.run([sys.executable, "-B", builder, sdk, d, compiler, standard], check=True)
             groups["core"] += ("decimal.ll", "json_decimal.c")
@@ -91,8 +91,6 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
                     if unit == "json_decimal.c":
                         source = sdk / "runtime/naxus_json.c"
                         flags.append("-DNX_JSON_DECIMAL_ONLY")
-                    if compiler is not None and unit == "list.c":
-                        flags.append("-DNAXUS_STANDARD_LIST_ROWS")
                     if text_units and unit == "rt_native.c":
                         flags.append("-DNX_STANDARD_BYTES")
                         flags.extend(runtime_flags(Path(d) / "text", source))
@@ -111,6 +109,7 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
                                           "-mllvm", "-align-all-functions=5"))
                     if unit in list_units:
                         source = list_units[unit]
+                        flags.extend(storage["codegen_flags"](unit, level))
                     if unit == "decimal.ll":
                         source = Path(d) / "storage.ll"
                     if compiler is not None and unit == "map.c":

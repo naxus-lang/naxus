@@ -68,6 +68,29 @@ class PgShape {
       "object " + type + " {|  private " + state + ";|";
   }
 
+  // Only the class depends on the transaction. The generated object retains
+  // its existing job of binding values and decoding a validated projection.
+  operation(query: string, row: string, state: string, signature: string, call: string): string {
+    return "  " + signature + ": List<" + row + "> {|" +
+      "    let q = new " + query + " { " + state + " };|" +
+      "    let d = this.session.batch();|" +
+      "    q." + call + ";|" +
+      "    this.session.require(d, q.schema());|" +
+      "    return q.readAll(d);|  }|";
+  }
+
+  operations(directory: string, query: string, row: string, imports: string, methods: string): void {
+    let name = query + "Operations";
+    let code = "import { Scoped } from '@naxus/di/scoped';|" +
+      "import { PgSession } from '@naxus/orm/pg-session';|" +
+      "import { PgTransaction } from '@naxus/orm/pg-transaction';|" +
+      "import { " + query + " } from './" + this.rows.stem(query) + ".nx';|" +
+      "import { " + row + " } from './" + this.rows.stem(row) + ".nx';|" +
+      imports + "|@Scoped(PgTransaction)|class " + name + " {|" +
+      "  constructor(private session: PgSession) {}||" + methods + "}|";
+    this.rows.source(directory + "/" + this.rows.stem(name) + ".nx", code);
+  }
+
   native(c: SchemaColumn): string {
     if (c.sql == "bigint") { return "i64"; }
     if (c.sql == "boolean") { return "boolean"; }
@@ -98,9 +121,9 @@ class PgShape {
   reader(row: string, fields: List<SchemaColumn>): string {
     let sql = new PgSql { args: new List<string> {} };
     let expect = "  expect(d: PgData): void {|";
-    let read = "  read(d: PgData, index: int): " + row + " {|";
+    let read = "  check(d: PgData): void {|";
     read = read + "    d.checkWidth(" + sql.integer(fields.length()) + ");|";
-    let body = "    return new " + row + " {|";
+    let body = "new " + row + " {|";
     for (let i = 0; i < fields.length(); i = i + 1) {
       let c = fields[i];
       let col = sql.integer(i);
@@ -123,6 +146,12 @@ class PgShape {
       body = body + "      " + c.name + ": " + expr + ",|";
       if (c.nullable) { body = body + "      " + c.name + "__null: " + cell + ".missing,|"; }
     }
-    return expect + "  }|" + read + body + "    };|  }|";
+    // The decoder must match even when the projection returned no rows.
+    let one = "  read(d: PgData, index: int): " + row + " {|    this.check(d);|    return " + body + "    };|  }|";
+    let all = "  readAll(d: PgData): List<" + row + "> {|" +
+      "    this.check(d);|    let result = new List<" + row + "> {};|" +
+      "    for (let index = 0; index < d.rows(); index = index + 1) {|      result.add(" + body + "      });|    }|" +
+      "    return result;|  }|";
+    return expect + "  }|" + read + "  }|" + one + all;
   }
 }

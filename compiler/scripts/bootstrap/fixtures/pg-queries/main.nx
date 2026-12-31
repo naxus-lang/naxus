@@ -23,6 +23,10 @@ class App {
     columns.add(this.schema.column("Shelf", "parent", "integer", true, ""));
     columns.add(this.schema.column("Credit", "owner", "integer", false, ""));
     columns.add(this.schema.column("Credit", "book", "integer", false, ""));
+    columns.add(this.schema.column("User", "id", "integer", false, ""));
+    columns.add(this.schema.column("User", "name", "text", false, ""));
+    columns.add(this.schema.column("User", "city", "text", false, ""));
+    keys.add(this.schema.key("User", "user_pk", "primary", "id", ""));
     keys.add(this.schema.key("Book", "book_pk", "primary", "id", ""));
     keys.add(this.schema.key("Book", "book_code", "unique", "shelf", "label"));
     keys.add(this.schema.key("Book", "labels", "index", "label", ""));
@@ -74,6 +78,11 @@ class App {
     direct.add(this.schema.column("", "ok", "boolean", false, ""));
     direct.add(this.schema.column("", "tags", "text[]", true, ""));
     if (this.shape.direct("generated", "Offer", direct) == false) { return 7.0; }
+    let users = new List<SelectPart> {};
+    users.add(this.select.field("u", "id", "id"));
+    users.add(this.select.field("u", "name", "name"));
+    users.add(this.select.order("u", "id", false));
+    if (this.select.emit("Order", columns, keys, "User", "u", "User", users, "generated") == false) { return 8.0; }
     return 0.0;
   }
 }

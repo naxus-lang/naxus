@@ -52,7 +52,8 @@ class PgQueries {
       "    sql.send(d, statement);|    if (this.returning == 1) { this.expect(d); }|    return statement;|  }|";
   }
 
-  byKey(table: string, target: string, fields: List<SchemaColumn>, k: SchemaKey, columns: string): string {
+  byKey(table: string, target: string, fields: List<SchemaColumn>, k: SchemaKey, columns: string,
+        operations: List<string>, scoped: boolean): string {
     let key = k.first;
     let names = this.shape.quote(k.first);
     if (k.second != "") {
@@ -65,6 +66,7 @@ class PgQueries {
     }
     let condition = "";
     let params = "";
+    let values = "";
     for (let i = 0; i < 3; i = i + 1) {
       let column = k.first;
       let arg = "first";
@@ -74,12 +76,30 @@ class PgQueries {
         let c = fields[j];
         if (c.name == column) {
           params = params + ", " + arg + ": " + this.shape.native(c);
+          values = values + ", " + arg;
           if (condition != "") { condition = condition + " + ' AND ' + "; }
           condition = condition + this.shape.literal(this.shape.quote(column) + " = ") + " + " + this.shape.bind(c, arg, "false");
         }
       }
     }
     let conflict = " ON CONFLICT (" + names + ") DO ";
+    if (scoped) {
+      let query = table + "Query";
+      let result = table + "Read";
+      let args = params.substring(2, params.length());
+      let row = "row: " + table + "Insert";
+      let patch = "patch: " + table + "Update";
+      operations.add(this.shape.operation(query, result, "returning: 1",
+        "ignore_" + key + "(" + row + ")", "ignore_" + key + "(d, row)"));
+      operations.add(this.shape.operation(query, result, "returning: 1",
+        "upsert_" + key + "(" + row + ", " + patch + ")", "upsert_" + key + "(d, row, patch)"));
+      operations.add(this.shape.operation(query, result, "returning: 1",
+        "select_" + key + "(" + args + ")", "select_" + key + "(d" + values + ")"));
+      operations.add(this.shape.operation(query, result, "returning: 1",
+        "update_" + key + "(" + patch + params + ")", "update_" + key + "(d, patch" + values + ")"));
+      operations.add(this.shape.operation(query, result, "returning: 1",
+        "delete_" + key + "(" + args + ")", "delete_" + key + "(d" + values + ")"));
+    }
     let start = "): string {|    let sql = new PgSql { args: new List<string> {} };|";
     let finish = this.end(" RETURNING " + columns);
     let insert = "(d: PgData, row: " + table + "Insert";
@@ -98,11 +118,13 @@ class PgQueries {
     return code;
   }
 
-  write(directory: string, space: string, table: string, fields: List<SchemaColumn>, keys: List<SchemaKey>): void {
+  write(directory: string, space: string, table: string, fields: List<SchemaColumn>, keys: List<SchemaKey>, scoped: boolean): void {
     let stem = this.rows.stem(table);
     let target = this.shape.ref(space, table);
     let code = "import { " + table + "Insert } from './" + stem + "-insert.nx';|";
     code = code + "import { " + table + "Update } from './" + stem + "-update.nx';|";
+    let imports = code;
+    let operations = new List<string> {};
     code = code + "import { PgIndexError } from '@naxus/orm/pg-index-error';|";
     code = code + this.shape.header(table + "Query", table + "Read", "returning: int");
     code = code + "  schema(): string { return '" + space + "'; }|";
@@ -133,14 +155,24 @@ class PgQueries {
         }
         if (unique) {
           emitted.add(signature);
-          code = code + this.byKey(table, target, fields, k, columns);
+          code = code + this.byKey(table, target, fields, k, columns, operations, scoped);
         }
       }
     }
     this.rows.source(directory + "/" + stem + "-query.nx", code + "}|");
+    if (scoped) {
+      let methods = this.shape.operation(table + "Query", table + "Read", "returning: 1",
+        "insert(row: " + table + "Insert)", "insert(d, row)");
+      for (let i = 0; i < operations.length(); i = i + 1) { methods = methods + operations[i]; }
+      this.shape.operations(directory, table + "Query", table + "Read", imports, methods);
+    }
   }
 
   emit(space: string, columns: List<SchemaColumn>, keys: List<SchemaKey>, directory: string): boolean {
+    return this.emit(space, columns, keys, directory, false);
+  }
+
+  emit(space: string, columns: List<SchemaColumn>, keys: List<SchemaKey>, directory: string, scoped: boolean): boolean {
     let tables = new List<string> {};
     let error = this.checks.validate(space, columns, keys, tables);
     if (error != "") { console.log(error); return false; }
@@ -149,7 +181,7 @@ class PgQueries {
       for (let j = 0; j < columns.length(); j = j + 1) {
         if (columns[j].table == tables[i]) { fields.add(columns[j]); }
       }
-      this.write(directory, space, tables[i], fields, keys);
+      this.write(directory, space, tables[i], fields, keys, scoped);
     }
     return true;
   }

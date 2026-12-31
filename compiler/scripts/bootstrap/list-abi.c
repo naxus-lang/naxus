@@ -534,7 +534,14 @@ static void clone_boundaries(void) {
     for (size_t k = 0; k < 3; ++k) {
         for (size_t bytes = 2 * widths[k]; bytes <= MAX_CLONE_BYTES; bytes *= 2) {
             const size_t middle = bytes / widths[k];
-            for (size_t n = middle - 1; n <= middle + 1; ++n) {
+            // Check the same short copies at nonzero offsets, where using
+            // either original base instead of its cursor corrupts the result.
+            const size_t block = (widths[k] == 1 ? 8192 : 4096) / widths[k];
+            const size_t counts[] = {middle - 1, middle, middle + 1,
+                                     block + middle, 2 * block + middle};
+            const size_t cases = bytes <= 64 ? sizeof(counts) / sizeof(*counts) : 3;
+            for (size_t j = 0; j < cases; ++j) {
+                const size_t n = counts[j];
                 const size_t size = n * widths[k];
                 unsigned char *input = malloc(size);
                 assert(input);
@@ -544,6 +551,7 @@ static void clone_boundaries(void) {
                 Rows src = {.items = input, .length = n, .capacity = n};
                 void *dup = copy[k](&src, NULL);
                 assert(dup);
+                assert(src.items == input && src.length == n && src.capacity == n);
                 struct { void *items; size_t length, capacity; NxRegion *region; } dst;
                 memcpy(&dst, dup, sizeof(dst));
                 assert(dst.length == n && dst.capacity >= n && !dst.region);

@@ -127,12 +127,14 @@ def check_dynamic_responses(work, url, version):
             assert f"<!--nx-->{expected}<!--/nx-->" in leaf, leaf
 
 
-def prepare_registered_routing(app, overlay=None):
+def prepare_registered_routing(app):
     # The compatibility survey still needs its original manual entry.
     # Keep that fixture intact and register the two hosts for the current SDK.
     fixtures_support.prepare_nested_routing(app)
-    if overlay:
-        shutil.copytree(overlay, app, dirs_exist_ok=True)
+    register_loopback_hosts(app)
+
+
+def register_loopback_hosts(app):
     # WebServer serves the real split modules. Route the test page and its
     # requests through its loopback /api/ mount on the same origin.
     for name in ("menu.html", "shell.html", "settings-layout.nx", "security.nx",

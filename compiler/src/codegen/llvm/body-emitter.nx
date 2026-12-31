@@ -222,6 +222,7 @@ class BodyEmitter {
     let viewSize = false;
     let wordLoad = false;
     let textBytes = false;
+    let textLength = false;
     let textCharAt = false;
     let textFields = false;
     let logsInt = false;
@@ -795,6 +796,7 @@ class BodyEmitter {
         if (op.startsWith("text:")) {
           textRuntime = true;
           if (op == "text:bytes") { textBytes = true; }
+          if (op == "text:length") { textLength = true; }
           if (op == "text:char_at") { textCharAt = true; }
           if (value.typeName == "string") { producesText = true; }
         }
@@ -949,7 +951,7 @@ class BodyEmitter {
     }
     let ordered = new List<string> {};
     if (batchOutput.publish(pending, methods, ordered, workers, timed) == false) { return ""; }
-    if (textRuntime) { returnedText = true; header = header + this.runtime.textRuntime(textBytes, textCharAt); }
+    if (textRuntime) { returnedText = true; header = header + this.runtime.textRuntime(textBytes, textCharAt, textLength); }
     if (textPrefix) { header = header + "declare i64 @naxus_string_starts_with(ptr, ptr) "; }
     if (textSuffix) { header = header + "declare i64 @naxus_string_ends_with(ptr, ptr) "; }
     if (textIndex) { header = header + "declare i64 @naxus_string_index_of(ptr, ptr) "; }

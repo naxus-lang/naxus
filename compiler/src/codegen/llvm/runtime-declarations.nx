@@ -129,8 +129,9 @@ class RuntimeDeclarations {
     return s + "%byte = load i8, ptr %address %value = zext i8 %byte to i64 ret i64 %value end: ret i64 -1 } ";
   }
 
-  textRuntime(bytes: boolean, charAt: boolean): string {
-    let s = "declare i64 @naxus_string_length(ptr, ptr) declare i64 @naxus_string_code_point_at(ptr, i64, ptr) declare i64 @naxus_string_byte_offset(ptr, i64, ptr) declare i64 @naxus_string_scalar_index(ptr, i64, ptr) ";
+  textRuntime(bytes: boolean, charAt: boolean, length: boolean): string {
+    let s = "declare i64 @naxus_string_code_point_at(ptr, i64, ptr) declare i64 @naxus_string_byte_offset(ptr, i64, ptr) declare i64 @naxus_string_scalar_index(ptr, i64, ptr) ";
+    if (length) { s = s + "declare i64 @naxus_string_length(ptr, ptr) "; }
     if (bytes) { s = s + "declare i64 @naxus_string_bytes(ptr) "; }
     if (charAt) { s = s + "declare ptr @naxus_string_char_at(ptr, i64, ptr) "; }
     s = s + "declare ptr @naxus_string_substring(ptr, i64, i64, ptr) declare ptr @naxus_string_concat(ptr, ptr) ";

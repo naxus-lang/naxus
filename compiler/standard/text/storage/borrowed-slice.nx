@@ -1,12 +1,14 @@
+import { TextCursor } from './text-cursor.nx';
+import { StringCursor } from './string-cursor.nx';
 import { StringView } from './string-view.nx';
 import { StringStorage } from './string-storage.nx';
-import { nx_copy_bytes, nx_store_byte, nx_load_byte } from './memory-ffi.nx';
-import { nx_view_seek, nx_view_measure, nx_view_scalar } from './borrowed-ffi.nx';
+import { nx_store_word, nx_copy_bytes, nx_store_byte, nx_load_byte } from './memory-ffi.nx';
+import { nx_view_seek, nx_view_scalar } from './borrowed-ffi.nx';
 
 // The view belongs to the caller for the complete operation. The checked
 // Naxus readers determine scalar positions before the raw bytes are copied.
 class BorrowedSlice {
-  constructor(private view: StringView, private storage: StringStorage) {}
+  constructor(private view: StringView, private storage: StringStorage, private cursor: StringCursor) {}
 
   cut(view: u64, start: i64, end: i64): u64 {
     if (view == u64(0)) { return u64(0); }
@@ -47,18 +49,74 @@ class BorrowedSlice {
     // size calculation and the replacement scan.
     let skip: i64 = 0;
     if (prefix > u64(start)) { skip = i64(prefix) - start; }
-    let plan = nx_view_measure(view, first + skip, scalars - skip);
-    if (plan == -1) { return u64(0); }
-    if (plan >= 0) { return this.storage.copy(u64(0), src + u64(first), u64(plan + skip)); }
-    let length = -1 - plan + skip;
+    return this.copyRange(u64(0), view, u64(0), first, skip, start, end);
+  }
+
+  // A failed range leaves the verified starting boundary in the cursor.
+  range(arena: u64, view: u64, cursor: u64, start: i64, end: i64): u64 {
+    if (view == u64(0)) { return u64(0); }
+    if (start < 0) { return u64(0); }
+    if (end < start) { return u64(0); }
+    if (u64(end) > this.view.length(view)) { return u64(0); }
+    let first: i64 = 0;
+    let resolve = start != 0;
+    if (cursor != u64(0)) { resolve = true; }
+    if (resolve) {
+      first = this.cursor.offset(arena, view, cursor, start);
+      if (first < 0) { return u64(0); }
+    }
+    if (end == start) { return this.storage.create(arena, u64(0)); }
+    return this.copyRange(arena, view, cursor, first, 0, start, end);
+  }
+
+  character(arena: u64, view: u64, cursor: u64, index: i64): u64 {
+    let first = this.cursor.offset(arena, view, cursor, index);
+    if (first < 0) { return this.storage.create(arena, u64(0)); }
+    if (u64(first) == this.view.length(view)) { return this.storage.create(arena, u64(0)); }
+    // charAt keeps the saved position at the beginning of the character.
+    return this.copyRange(arena, view, u64(0), first, 0, 0, 1);
+  }
+
+  copyRange(arena: u64, view: u64, cursor: u64, first: i64, skip: i64, start: i64, end: i64): u64 {
+    let src = this.view.data(view);
+    let scalars = end - start;
+    let size = i64(this.view.length(view));
+    if (scalars > size - first) { return u64(0); }
+    let limit = first + skip;
+    let extra: i64 = 0;
+    let left = scalars - skip;
+    for (; left > 0; ) {
+      if (left > size - limit) { return u64(0); }
+      let at = src + u64(limit);
+      let step: i64 = 1;
+      if (nx_load_byte(at) < u64(128)) {
+        if (left >= 8) {
+          if (left >= 128) { step = i64(this.storage.asciiBlocks(at, u64(left))); }
+          else { step = 0; }
+          if (step == 0) { step = i64(this.cursor.asciiRun(at, u64(left))); }
+        }
+        limit = limit + step;
+      } else {
+        let item = nx_view_scalar(view, limit);
+        if (item == 65533 * 8 + 1) { extra = extra + 2; }
+        limit = limit + i64(item & 7);
+      }
+      left = left - step;
+    }
+    if (cursor != u64(0)) {
+      nx_store_word(cursor + u64(offsetOf<TextCursor>("index")), u64(end));
+      nx_store_word(cursor + u64(offsetOf<TextCursor>("offset")), u64(limit));
+    }
+    if (extra == 0) { return this.storage.copy(arena, src + u64(first), u64(limit - first)); }
+    let length = limit - first + extra;
     if (length < 0) { return u64(0); }
-    let result = this.storage.create(u64(0), u64(length));
+    let result = this.storage.create(arena, u64(length));
     if (result == u64(0)) { return result; }
     let output = this.view.data(result);
     let dest = output;
     let run = first;
     let pos = first + skip;
-    for (let index = start + skip; index < end; index = index + 1) {
+    for (let index = skip; index < scalars; index = index + 1) {
       let token = nx_view_scalar(view, pos);
       if (token == 65533 * 8 + 1) {
         if (run < pos) {
@@ -72,7 +130,7 @@ class BorrowedSlice {
         run = pos + 1;
         // The measured suffix is all ASCII when one byte remains per
         // scalar. Copy that run directly without decoding it again.
-        let remaining = end - index - 1;
+        let remaining = scalars - index - 1;
         if (u64(length) - (dest - output) == u64(remaining)) {
           if (remaining == 1) {
             nx_store_byte(dest, nx_load_byte(src + u64(run)));

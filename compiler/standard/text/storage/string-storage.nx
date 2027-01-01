@@ -175,9 +175,45 @@ class StringStorage {
   copy(arena: u64, bytes: u64, count: u64): u64 {
     let owner = this.create(arena, count);
     if (owner != u64(0)) {
-      if (count != u64(0)) { nx_copy_bytes(this.view.data(owner), bytes, count); }
+      if (count != u64(0)) {
+        let dest = this.view.data(owner);
+        // The owner is fresh, so overlapping writes at the two ends agree.
+        if (count >= u64(8)) {
+          if (count <= u64(16)) {
+            let tail = count - u64(8);
+            nx_store_word(dest, nx_load_word(bytes));
+            nx_store_word(dest + tail, nx_load_word(bytes + tail));
+            return owner;
+          }
+        }
+        nx_copy_bytes(dest, bytes, count);
+      }
     }
     return owner;
+  }
+
+  // A cache hit must compare every byte. For 8..31 bytes, overlapping
+  // words cover both ends and the middle without reading beyond either view.
+  sameShort(a: u64, b: u64, count: u64): boolean {
+    if (count >= u64(8)) {
+      let end = count - u64(8);
+      let diff = (nx_load_word(a) ^ nx_load_word(b)) | (nx_load_word(a + end) ^ nx_load_word(b + end));
+      if (count > u64(16)) {
+        let inner = count - u64(16);
+        diff = diff | (nx_load_word_at(a, u64(8)) ^ nx_load_word_at(b, u64(8)));
+        diff = diff | (nx_load_word(a + inner) ^ nx_load_word(b + inner));
+      }
+      return diff == u64(0);
+    }
+    if (count == u64(0)) { return true; }
+    if (count < u64(4)) {
+      if (nx_load_byte(a) != nx_load_byte(b)) { return false; }
+      if (count == u64(1)) { return true; }
+      return nx_equal_bytes(a + count - u64(2), b + count - u64(2), u64(2)) != 0;
+    }
+    let tail = count - u64(4);
+    if (nx_equal_bytes(a, b, u64(4)) == 0) { return false; }
+    return nx_equal_bytes(a + tail, b + tail, u64(4)) != 0;
   }
 
   shortCopy(arena: u64, data: u64, count: u64): u64 {
@@ -190,7 +226,7 @@ class StringStorage {
     let hit = nx_load_word(slot);
     if (hit != u64(0)) {
       if (this.view.length(hit) == count) {
-        if (nx_equal_bytes(this.view.data(hit), data, count) != 0) {
+        if (this.sameShort(this.view.data(hit), data, count)) {
           if (this.retain(hit - word)) { return hit; }
         }
       }
@@ -213,13 +249,13 @@ class StringStorage {
       if (this.shared(arena, view)) {
         if (this.retain(view - u64(sizeOf<u64>()))) { return view; }
       } else {
+        if (count <= u64(31)) { return this.shortCopy(arena, data, count); }
         if (count >= u64(262144)) {
           let slot = this.largeSlot(arena, view);
           if (slot != u64(0)) {
             if (this.retain(slot + u64(sizeOf<u64>()))) { return view; }
           }
         }
-        if (count <= u64(31)) { return this.shortCopy(arena, data, count); }
       }
     }
     return this.copy(arena, data, count);

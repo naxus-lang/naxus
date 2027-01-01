@@ -9,9 +9,6 @@ from prefix import MODES, ROOT, run
 
 READERS = {
     "nx_view_count": ("StringPositions.countTail$.string.i64", "i64", 1, ""),
-    "nx_view_index": ("StringPositions.resume$.string.i64.i64.i64.boolean", "i64", 3, ", i1 true"),
-    "nx_view_offset": ("StringPositions.resume$.string.i64.i64.i64.boolean", "i64", 3, ", i1 false"),
-    "nx_view_measure": ("StringPositions.slicePlan$.string.i64.i64", "i64", 2, ""),
     "nx_view_seek": ("StringPositions.seek$.string.i64.boolean", "i64", 1, ", i1 false"),
     "nx_view_scalar": ("StringScalar.read$.string.i64", "i32", 1, ""),
 }

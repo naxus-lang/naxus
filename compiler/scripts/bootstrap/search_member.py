@@ -165,7 +165,9 @@ def debug_runtime(work, source, flags):
                     *flags, *aliases, source, "-o", bundle], check=True)
     ir = bundle.read_text()
     public = set(re.findall(r"^define (?!internal |private )[^@\n]+@([^ (]+)\(", ir, re.M))
-    cursor = (*POSITIONS, "nx_text_matches_at", "nx_text_next_scalar", "seek_boundary")
+    cursor = (*POSITIONS, "nx_text_matches_at", "nx_text_next_scalar")
+    if "-DNX_STANDARD_CURSOR" not in flags:
+        cursor += ("seek_boundary",)
     assert set(POSITIONS) <= public
     assert not {SUFFIX, INDEX, EQUAL, LENGTH}.intersection(public)
     assert ir.count("@nx_text_scratch = internal thread_local global ") == 1

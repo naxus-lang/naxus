@@ -19,7 +19,7 @@ extern int nx_text_matches_at(const NaxusString *, size_t, const NaxusString *);
 #endif
 
 #ifdef NX_SPLIT_TEXT
-// Isolated development archive. The runtime owns only the thread-local
+// Development archive. The runtime owns only the thread-local
 // context slot. The checked storage unit chooses the layout and lifetimes.
 extern void *text_open(void);
 extern void text_close(void *);
@@ -27,7 +27,9 @@ extern NaxusString *text_create(void *, size_t);
 extern NaxusString *text_duplicate(void *, const NaxusString *);
 extern void text_release(void *, NaxusString *);
 extern NaxusString *text_join(void *, const NaxusString *, const NaxusString *);
+#ifndef NX_STANDARD_CURSOR
 extern uint64_t text_ascii(void *, const NaxusString *, size_t);
+#endif
 
 static _Thread_local void *scratch;
 void nx_text_scratch_open(void) {
@@ -322,6 +324,25 @@ unsigned nx_text_next_scalar(const NaxusString *s, size_t *offset) {
     return cp;
 }
 
+#ifdef NX_STANDARD_CURSOR
+extern NaxusString *text_range(void *, const NaxusString *, size_t *, long long, long long);
+extern NaxusString *text_char(void *, const NaxusString *, size_t *, long long);
+extern long long text_offset(void *, const NaxusString *, size_t *, long long);
+extern long long text_index(void *, const NaxusString *, size_t *, long long);
+extern long long text_point(void *, const NaxusString *, size_t *, long long);
+
+long long naxus_string_byte_offset(const NaxusString *s, long long index, size_t *cursor) {
+    return text_offset(cursor ? NULL : scratch, s, cursor, index);
+}
+
+long long naxus_string_scalar_index(const NaxusString *s, long long offset, size_t *cursor) {
+    return text_index(cursor ? NULL : scratch, s, cursor, offset);
+}
+
+long long naxus_string_code_point_at(const NaxusString *s, long long index, size_t *cursor) {
+    return text_point(cursor ? NULL : scratch, s, cursor, index);
+}
+#else
 // Seek a boundary (including the end) in one unit and return the other.
 // An unsuccessful lookup leaves the last valid cursor untouched.
 static long long seek_boundary(const NaxusString *s, long long target, int bytes, size_t *cursor) {
@@ -388,18 +409,27 @@ long long naxus_string_code_point_at(const NaxusString *s, long long index, size
     return nx_text_next_scalar(s, &off);
 }
 
+#endif
+
 NaxusString *naxus_string_char_at(const NaxusString *s, long long index, size_t *cursor) {
     NX_STRING_COUNT(char_at, 1);
+#ifdef NX_STANDARD_CURSOR
+    return text_char(scratch, s, cursor, index);
+#else
     long long pos = seek_boundary(s, index, 0, cursor);
     if (pos < 0 || (size_t)pos == s->len) return copy_string("", 0);
     const char *p = s->data + pos;
     size_t w = scalar_width((const unsigned char *)p, s->len - pos);
     return w ? copy_string(p, w) : copy_string("\xef\xbf\xbd", 3);
+#endif
 }
 
 // NULL means that no owned result was produced. The caller checks the
 // requested range on this cold path to distinguish allocation failure.
 NaxusString *naxus_string_substring(const NaxusString *s, long long start, long long end, size_t *cursor) {
+#ifdef NX_STANDARD_CURSOR
+    return text_range(scratch, s, cursor, start, end);
+#else
     if (!s || start < 0 || end < start || (size_t)end > s->len) return NULL;
     long long pos = seek_boundary(s, start, 0, cursor);
     if (pos < 0) return NULL;
@@ -432,6 +462,7 @@ NaxusString *naxus_string_substring(const NaxusString *s, long long start, long 
         else { memcpy(dst, "\xef\xbf\xbd", 3); dst += 3; i++; }
     }
     return out;
+#endif
 }
 
 // Legacy Rust and bootstrap compilers still link the original single file.

@@ -52,6 +52,7 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
               "tasks": ("tasks.c", "switch.S", "reactive.c", "observers.c")}
     with TemporaryDirectory(prefix="naxus-archives-") as d:
         text_units = ()
+        text_storage = {}
         list_units = {}
         # The development SDK supplies a checked compiler. The standalone
         # runtime and release assembly keep their single-source link.
@@ -65,6 +66,11 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
             builder = Path(__file__).with_name("text_member.py").resolve()
             subprocess.run([sys.executable, "-B", builder, sdk, Path(d) / "text", compiler, standard], check=True)
             groups["core"] = tuple(unit for unit in groups["core"] if unit != "legacy_prefix.c") + text_units
+            # Older SDK snapshots still need the runtime they shipped with.
+            if "NX_STANDARD_CURSOR" in (sdk / "runtime/naxus_rt.c").read_text():
+                import text_storage as utf8
+                text_storage = utf8.members(sdk, Path(d) / "utf8", compiler, standard)
+                groups["core"] += tuple(text_storage)
             storage = runpy.run_path(str(Path(__file__).with_name("list_member.py")))
             list_units = storage["development_units"](sdk, Path(d) / "list", compiler=compiler,
                                                      source=standard / "list")
@@ -92,6 +98,8 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
                         source = sdk / "runtime/naxus_json.c"
                         flags.append("-DNX_JSON_DECIMAL_ONLY")
                     if text_units and unit == "rt_native.c":
+                        if text_storage:
+                            flags.extend(("-DNX_SPLIT_TEXT", "-DNX_STANDARD_CURSOR"))
                         flags.append("-DNX_STANDARD_BYTES")
                         flags.extend(runtime_flags(Path(d) / "text", source))
                         if level == 0:
@@ -107,6 +115,9 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
                             # function, aligned like the scalar search entry.
                             flags.extend(("-mllvm", "-optimize-regalloc=1",
                                           "-mllvm", "-align-all-functions=5"))
+                    if unit in text_storage:
+                        source = text_storage[unit]
+                        flags.extend(utf8.codegen_flags(level))
                     if unit in list_units:
                         source = list_units[unit]
                         flags.extend(storage["codegen_flags"](unit, level))

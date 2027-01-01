@@ -2,195 +2,18 @@
 import argparse
 from pathlib import Path
 import os
-import re
 import runpy
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from list_member import CC, ROOT, SOURCE as MEMORY, bridge, lowering
+from list_member import CC, ROOT
 from text_member import EQUAL, VIEWS
-from text_readers import READERS, bind_readers, bind_words
+from text_readers import bind_words
 from count_member import LENGTH
-from llvm_object import ir_object, native_ir
-from search_member import INDEX, POSITIONS, SUFFIX, runtime_flags
-
-EXPORTS = {
-    **VIEWS,
-    "text_open": ("p", "open"),
-    "text_close": ("vp", "close"),
-    "text_create": ("ppw", "create"),
-    "text_ascii": ("wppw", "ascii"),
-    "text_duplicate": ("ppp", "duplicate"),
-    "text_join": ("pppp", "join"),
-    "text_take": ("pp", "take"),
-    "text_release": ("vpp", "release"),
-}
-
-# Adapt implicit parameter ownership to the same Naxus storage being tested.
-# The caller of cut owns only a non-null result. A failed copy returns null.
-SLICE = """define ptr @text_cut(ptr %view, i64 %start, i64 %end) {
-  %error = alloca { i1, ptr, i64, i32, i1 }
-  store i1 false, ptr %error
-  %r = call i64 @OwnedSlice.cut$.string.i64.i64(ptr null, ptr %view, i64 %start, i64 %end, ptr %error)
-  %failed = load i1, ptr %error
-  %result = inttoptr i64 %r to ptr
-  %owner = select i1 %failed, ptr null, ptr %result
-  ret ptr %owner
-}
-"""
-
-CURSORS = {
-    "text_count": ("wpp", "count"),
-    "text_offset": ("wpppw", "offset"),
-    "text_index": ("wpppw", "index"),
-    "text_point": ("wpppw", "point"),
-}
-
-def bind_owners(ir):
-    for name, signature, operation in (("naxus_string_dup", "pp", "duplicate"),
-                                        ("naxus_string_free", "vp", "release")):
-        result = "ptr" if signature[0] == "p" else "void"
-        declaration = f"declare {result} @{name}(ptr)"
-        assert ir.count(declaration) == 1
-        # Implicit parameter copies use the ordinary heap (null context).
-        body = bridge(name, signature, operation, 1, owner="StringStorage")
-        call = f"@StringStorage.{operation}$.u64(ptr null, "
-        assert body.count(call) == 1
-        body = body.replace(call, f"@StringStorage.{operation}$.u64.u64(ptr null, i64 0, ")
-        ir = ir.replace(declaration, body.replace(") {", ") alwaysinline {", 1))
-    return ir
-
-
-def build(sdk, work, *, tracked=True):
-    packages = work / "packages"
-    source = packages / "@naxus/text"
-    shutil.copytree(ROOT / "standard/text/storage", source)
-    shutil.copy2(ROOT / "standard/text/naxus.toml", source)
-    for module in ("text-ffi", "string-positions", "string-scalar"):
-        shutil.copy2(ROOT / f"standard/text/{module}.nx", source)
-    shutil.copy2(MEMORY / "memory-ffi.nx", source)
-    entry = work / "main.nx"
-    calls = []
-    wrappers = []
-    for name, (signature, method) in EXPORTS.items():
-        count = len(signature) - 1
-        owner, field = ("StringView", "view") if name in VIEWS else ("StringStorage", "storage")
-        calls.append(f"this.{field}.{method}({', '.join(['u64(0)'] * count)});")
-        wrappers.append(bridge(name, signature, method, count, owner=owner))
-    for name, (signature, method) in CURSORS.items():
-        count = len(signature) - 1
-        adapter = bridge(name, signature, method, count, owner="StringCursor")
-        if count == 4:
-            adapter = adapter.replace(".u64.u64.u64.u64(", ".u64.u64.u64.i64(")
-        wrappers.append(adapter)
-    wrappers.append(bridge("text_borrowed_cut", "ppww", "cut", 3, owner="BorrowedSlice")
-                    .replace("cut$.u64.u64.u64", "cut$.u64.i64.i64"))
-    entry.write_text("import { StringView } from '@naxus/text/string-view';\n"
-                     "import { StringStorage } from '@naxus/text/string-storage';\n"
-                     "import { OwnedSlice } from '@naxus/text/owned-slice';\n"
-                     "import { BorrowedSlice } from '@naxus/text/borrowed-slice';\n"
-                     "import { StringCursor } from '@naxus/text/string-cursor';\n"
-                     "import { StringPositions } from '@naxus/text/string-positions';\n"
-                     "class App { constructor(private positions: StringPositions, private state: StringCursor,"
-                     " private storage: StringStorage, private slices: OwnedSlice,"
-                     " private borrowed: BorrowedSlice, private view: StringView) {} run() {\n"
-                     'this.slices.cut("日", 0, 1);\n'
-                     'this.borrowed.cut(u64(0), 0, 1);\n'
-                     'this.positions.length("A"); this.state.count(u64(0), u64(0));\n'
-                     'this.state.index(u64(0), u64(0), u64(0), 0);\n'
-                     'this.state.offset(u64(0), u64(0), u64(0), 0);\n'
-                     'this.state.point(u64(0), u64(0), u64(0), 0);\n'
-                     + "\n".join(calls) + "\nreturn 0.0; } }\n")
-    checked = work / "checked.ll"
-    subprocess.run([sdk / "bin/naxus-compiler", "compile", entry, packages, checked], cwd=work, check=True)
-    ir = checked.read_text()
-    methods = re.findall(r"define internal \w+ @((?:StringCursor|BorrowedSlice|OwnedSlice|StringStorage|StringView|StringScalar|StringPositions)\.[^(]+)\((.*?)(?=define |$)", ir, re.S)
-    allowed = {"nx_load_word", "nx_load_word_at", "nx_store_word", "nx_store_byte", "nx_alloc_bytes",
-               "nx_release_bytes", "nx_copy_bytes", "nx_zero_bytes", "nx_equal_bytes",
-               "nx_load_byte", "nx_text_byte", "nx_text_size", "nx_text_word", "nx_word_clz", "llvm.trap"}
-    graph = {}
-    for name, body in methods:
-        calls = re.findall(r"call [^ ]+ @([^ (]+)\(", body)
-        assert body.count("call ") == len(calls) and "invoke " not in body
-        if name.startswith("StringCursor."):
-            assert not {"naxus_string_dup", "nx_alloc_bytes", "nx_release_bytes"} & set(calls)
-            if name.startswith("StringCursor.countUncached$"):
-                assert {"StringCursor.asciiRun$.u64.u64", "nx_view_scalar", "nx_view_count"} <= set(calls)
-            if name.startswith("StringCursor.asciiRun$"):
-                assert "nx_word_first_bit" in calls
-                calls = [c for c in calls if c != "nx_word_first_bit"]
-            graph[name] = {READERS[c][0] if c in READERS else c for c in calls} - allowed
-        elif name.startswith("BorrowedSlice.cut"):
-            assert calls.count("StringStorage.asciiPrefix$.u64.u64") == 1
-            assert calls.count("BorrowedSlice.mixed$.u64.u64.i64.i64.u64") == 2
-            graph[name] = set(calls) - allowed
-        elif name.startswith("BorrowedSlice.mixed"):
-            assert {"nx_view_seek", "nx_view_measure", "nx_view_scalar"} == set(READERS).intersection(calls) and "naxus_string_dup" not in calls
-            # Only seek to the beginning. Measuring the range determines
-            # whether a byte copy is safe, even for a literal U+FFFD.
-            assert calls.count("nx_view_seek") == calls.count("nx_view_measure") == 1
-            graph[name] = {READERS[c][0] if c in READERS else c for c in calls} - allowed
-        elif name.startswith("OwnedSlice."):
-            assert calls.count("naxus_string_dup") == 1
-            assert calls.index("naxus_string_dup") < calls.index("StringStorage.create$.u64.u64")
-            assert "naxus_string_free" in calls
-            graph[name] = (set(calls) - allowed - {"nx.text.replace", "naxus_string_dup", "naxus_string_free"}
-                           | {"StringStorage.duplicate$.u64.u64", "StringStorage.release$.u64.u64"})
-        else:
-            graph[name] = set(calls) - allowed
-    assert {name.split("$")[0] for name in graph} == {
-        "StringView.data", "StringView.length", "StringView.equal", "StringStorage.create", "StringStorage.copy",
-        "StringStorage.duplicate", "StringStorage.join", "StringStorage.take", "StringStorage.release",
-        "StringStorage.open", "StringStorage.close", "StringStorage.payload", "StringStorage.shared",
-        "StringStorage.largeSlot", "StringStorage.retain", "StringStorage.decrement",
-        "StringStorage.bin", "StringStorage.reserve", "StringStorage.shortCopy", "StringStorage.retire",
-        "StringStorage.bins", "StringStorage.small", "StringStorage.metadata", "StringStorage.ascii",
-        "OwnedSlice.cut", "BorrowedSlice.cut", "BorrowedSlice.mixed", "StringPositions.advance", "StringPositions.sliceSize",
-        "StringCursor.count", "StringCursor.countUncached", "StringCursor.asciiRun",
-        "StringCursor.offset", "StringCursor.index",
-        "StringCursor.point", "StringCursor.find",
-        "StringPositions.resume", "StringPositions.length", "StringPositions.countTail",
-        "StringPositions.seek", "StringPositions.asciiWidth", "StringPositions.slicePlan",
-        "StringScalar.read", "StringScalar.decode",
-        "StringStorage.asciiPrefix", "StringStorage.asciiBlocks", "StringStorage.asciiGroup",
-    }, graph
-    while graph:
-        leaves = {name for name, calls in graph.items() if not calls}
-        assert leaves, graph
-        graph = {name: calls - leaves for name, calls in graph.items() if name not in leaves}
-    raw = work / "raw.ll"
-    module = work / "module.ll"
-    linked = work / "linked.bc"
-    result = work / "text.ll"
-    sysroot = subprocess.check_output(["xcrun", "--show-sdk-path"], text=True).strip()
-    profile = ["-include", ROOT / "scripts/track-alloc.h"] if tracked else []
-    subprocess.run(["clang", "-isysroot", sysroot, "-I", sdk / "runtime", *profile,
-                    "-O0", "-mcpu=generic", "-Xclang", "-disable-O0-optnone", "-emit-llvm", "-S",
-                    MEMORY / "raw-memory.c", "-o", raw], check=True)
-    target = [line for line in raw.read_text().splitlines() if line.startswith("target ")]
-    assert len(target) == 2 and "target datalayout" not in ir and "target triple" not in ir
-    module.write_text("\n".join([*target, bind_words(bind_readers(bind_owners(ir)), target, storage=True),
-                                 *wrappers, SLICE]))
-    subprocess.run(["llvm-link", raw, module, "-o", linked], check=True)
-    public = set(EXPORTS) | set(CURSORS) | {"text_cut", "text_borrowed_cut"}
-    subprocess.run(["opt", *lowering(public), "-S", linked, "-o", result], check=True)
-    code = result.read_text()
-    assert "@main(" not in code and "@nx_view_" not in code
-    # Only these two public ABI definitions are permitted. No declarations
-    # or calls into the runtime may survive, including calls to these names.
-    assert sorted(re.findall(r"@naxus_\w+", code)) == ["@naxus_string_bytes", "@naxus_string_eq"]
-    assert "@nx_word_clz(" not in code and re.search(r"\bcall [^@\n]*@llvm\.ctlz\.i64\(", code)
-    assert "@nx_word_first_bit(" not in code and re.search(r"\bcall [^@\n]*@llvm\.ct[lt]z\.i64\(", code)
-    assert set(re.findall(r"^define [^@]*@((?:text_|naxus_)\w+)\(", code, re.M)) == public
-    assert not re.search(r"call [^ ]+ @text_", code)
-    if tracked:
-        code = re.sub(r"^(define [^\n]*?) \{$", r"\1 sanitize_address {", code, flags=re.M)
-        assert "sanitize_address" in code
-        result.write_text(code)
-    else:
-        assert "tracked_" not in code and "sanitize_address" not in code
-    return result
+from llvm_object import native_ir
+from search_member import INDEX, POSITIONS, SUFFIX
+from text_storage import OWNERS, SCAN, build
 
 
 def checked_search(sdk, work, opt):
@@ -288,6 +111,17 @@ def checked_views(sdk, work, *, development=False, packaged=False, reference=Fal
         if search:
             assert "text_equal.o" not in table
             checked_search(sdk, work, opt)
+            if "NX_STANDARD_CURSOR" in (sdk / "runtime/naxus_rt.c").read_text():
+                for unit, names in (("text-storage.o", OWNERS), ("text-scan.o", SCAN)):
+                    assert table.count(unit) == 1
+                    run(work, "/usr/bin/ar", "x", archive, unit)
+                    exports = set(symbols(unit))
+                    assert {"_" + symbol for symbol in names} <= exports
+                    assert not any(name.startswith("_StringStorage.ascii") for name in exports)
+                assert "_seek_boundary" not in run(work, "nm", "rt_native.o")
+                assert "_text_ascii" not in symbols(archive)
+                assert "_text_range" not in symbols("text-storage.o")
+                assert "_text_release" not in symbols("text-scan.o")
             if mode == "debug":
                 assert table.count("text_positions.o") == 1
                 run(work, "/usr/bin/ar", "x", archive, "text_positions.o")
@@ -321,7 +155,7 @@ def checked_views(sdk, work, *, development=False, packaged=False, reference=Fal
                 if name in selected_names or name in selected or not selected:
                     assert names.count("_" + name) == int(name in selected), (label, name)
             if search and mode == "debug":
-                assert not any("_" + name in names for name in POSITIONS)
+                assert not any("_" + name in names for name in (*POSITIONS, *SCAN))
                 assert names.count("_naxus_string_eq") == int("naxus_string_eq" in selected)
             return exe
 
@@ -398,6 +232,8 @@ def reference_sdk(sdk, work):
         archive = baseline / "lib" / f"libnaxus_core{suffix}.a"
         table = subprocess.check_output(["/usr/bin/ar", "t", archive], text=True).splitlines()
         remove = [SUFFIX + ".o", INDEX + ".o", EQUAL + ".o", LENGTH + ".o"]
+        if "text-storage.o" in table:
+            remove.extend(("text-storage.o", "text-scan.o"))
         if suffix:
             remove.append("text_positions.o")
         assert all(table.count(name) == 1 for name in remove)
@@ -463,59 +299,31 @@ def check(sdk, work, *, development=False, from_package=False):
             print(opt, count, "allocation failures unwound")
         # Repeat the public lifetime contract with the Naxus storage unit
         # backing the runtime's ordinary entries and thread-local context.
-        runtime = work / ("thread" + opt)
-        subprocess.run([CC, opt, "-Wno-override-module", "-fsanitize=address,undefined",
-                        "-fno-sanitize-recover=all", "-DNX_ALLOC_PROFILE", "-DNX_SPLIT_TEXT",
-                        "-include", "scripts/track-alloc.h", "scripts/track-alloc.c",
-                        "scripts/bootstrap/text-lifetime.c", ROOT / "runtime/naxus_rt.c", unit, "-o", runtime],
-                       cwd=ROOT, check=True)
-        for at in (0, 1):
-            trial = {**env, "NX_FAIL_AT": "1"} if at else env
-            p = subprocess.run([runtime], cwd=work, env=trial, capture_output=True, text=True, timeout=15)
-            assert p.returncode == 0 and not p.stdout and p.stderr.endswith("remaining=0 live=0\n"), p
-            if at:
-                assert "allocations=0 bytes=0 peak=0" in p.stderr
-            else:
-                print(opt, "thread-local Naxus storage", p.stderr.strip())
+        # Keep the original reader as an independent cursor oracle.
+        for label, flags in (("storage", []), ("storage-cursor", ["-DNX_STANDARD_CURSOR"])):
+            runtime = work / (label + opt)
+            subprocess.run([CC, opt, "-Wno-override-module", "-fsanitize=address,undefined",
+                            "-fno-sanitize-recover=all", "-DNX_ALLOC_PROFILE", "-DNX_SPLIT_TEXT", *flags,
+                            "-include", "scripts/track-alloc.h", "scripts/track-alloc.c",
+                            "scripts/bootstrap/text-lifetime.c", ROOT / "runtime/naxus_rt.c", unit, "-o", runtime],
+                           cwd=ROOT, check=True)
+            for at in (0, 1):
+                trial = {**env, "NX_FAIL_AT": "1"} if at else env
+                p = subprocess.run([runtime], cwd=work, env=trial, capture_output=True, text=True, timeout=15)
+                assert p.returncode == 0 and not p.stdout and p.stderr.endswith("remaining=0 live=0\n"), p
+                if at:
+                    assert "allocations=0 bytes=0 peak=0" in p.stderr
+                else:
+                    print(opt, label, p.stderr.strip())
 
 
 def storage_sdk(sdk, work):
-    """Replace only the runtime member in a fresh copy of the development SDK."""
+    """Test the same members and native compiler flags as the development build."""
     trial = work / "trial"
     shutil.copytree(sdk, trial)
-    unit = build(sdk, work, tracked=False)
-    # Remove the test-only slice entries and their readers before linking.
-    public = set(EXPORTS) - {"text_take"}
-    slim = work / "storage.ll"
-    subprocess.run(["opt", "-passes=internalize,globaldce,verify",
-                    "-internalize-public-api-list=" + ",".join(sorted(public)),
-                    "-S", unit, "-o", slim], check=True)
-    assert set(re.findall(r"^define [^@]*@((?:text_|naxus_)\w+)\(", slim.read_text(), re.M)) == public
-    for suffix, opt in (("_debug", "-O0"), ("", "-O2")):
-        archive = trial / "lib" / f"libnaxus_core{suffix}.a"
-        table = subprocess.check_output(["/usr/bin/ar", "t", archive], text=True).splitlines()
-        assert table.count("rt_native.o") == 1 and "text-storage.o" not in table
-        # The trial supplies both view definitions with the checked storage
-        # unit, even if the input is an older self-contained C archive.
-        # The replacement runtime also provides cursor operations.
-        for member in (*(symbol + ".o" for symbol in VIEWS), "text_positions.o", "text_equal.o"):
-            if member in table:
-                assert table.count(member) == 1
-                subprocess.run(["/usr/bin/ar", "d", archive, member], check=True)
-        flags = ["-DNX_SPLIT_DECIMAL"] if "decimal.o" in table else []
-        if SUFFIX + ".o" in table:
-            assert INDEX + ".o" in table
-            flags.extend(runtime_flags(work, trial / "runtime/naxus_rt_native.c", length=LENGTH + ".o" in table))
-        runtime = work / "rt_native.o"
-        storage = work / "text-storage.o"
-        subprocess.run([CC, opt, "-DNX_SPLIT_TEXT", *flags, "-c", trial / "runtime/naxus_rt_native.c",
-                        "-o", runtime], check=True)
-        ir_object(slim, storage, opt)
-        subprocess.run(["/usr/bin/ar", "rcs", archive, runtime, storage], check=True)
-        symbols = subprocess.check_output(["nm", "-g", archive], text=True)
-        for name in (*public, "naxus_string_dup", "naxus_string_free", "naxus_string_concat", SUFFIX, INDEX):
-            assert symbols.count(" T _" + name + "\n") == 1, name
-        assert "_text_borrowed_cut" not in symbols and "_text_cut\n" not in symbols
+    tools = runpy.run_path(str(Path(__file__).with_name("test-sdk.py")))
+    tools["build_archives"](trial, sdk / "bin/naxus-compiler")
+    tools["checksums"](trial)
     return trial
 
 
@@ -533,7 +341,11 @@ if __name__ == "__main__":
         sdk, work = args.sdk.resolve(), Path(tmp).resolve()
         if args.self_build:
             from prefix import generations
+            # Release discards the standalone create adapter: both character
+            # extraction and the empty slice call StringStorage directly.
+            # Check every archive entry above and only live compiler imports here.
             generations(sdk, storage_sdk(sdk, work), work, "Naxus text storage",
-                        ("text_create", "text_duplicate", "text_join", "text_release", "text_ascii"))
+                        ("text_duplicate", "text_join", "text_release",
+                         "text_offset", "text_index", "text_range"))
         else:
             check(sdk, work, development=args.development, from_package=args.from_package)

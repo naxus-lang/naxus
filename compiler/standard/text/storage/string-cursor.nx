@@ -3,7 +3,7 @@ import { StringStorage } from './string-storage.nx';
 import { StringView } from './string-view.nx';
 import { nx_load_byte, nx_load_word, nx_store_word } from './memory-ffi.nx';
 import { nx_word_first_bit } from './word-ffi.nx';
-import { nx_view_count, nx_view_offset, nx_view_index, nx_view_scalar } from './borrowed-ffi.nx';
+import { nx_view_count, nx_view_scalar } from './borrowed-ffi.nx';
 
 class StringCursor {
   constructor(private view: StringView, private storage: StringStorage) {}
@@ -80,7 +80,25 @@ class StringCursor {
   find(arena: u64, view: u64, cursor: u64, target: i64, bytes: boolean): i64 {
     if (view == u64(0)) { return -1; }
     if (target < 0) { return -1; }
+    if (target == 0) {
+      if (cursor != u64(0)) {
+        nx_store_word(cursor + u64(offsetOf<TextCursor>("index")), u64(0));
+        nx_store_word(cursor + u64(offsetOf<TextCursor>("offset")), u64(0));
+      }
+      return 0;
+    }
     if (u64(target) > this.view.length(view)) { return -1; }
+    // A single leading ASCII byte is a known boundary in either unit,
+    // even when a previous query saved a position much farther ahead.
+    if (target == 1) {
+      if (nx_load_byte(this.view.data(view)) < u64(128)) {
+        if (cursor != u64(0)) {
+          nx_store_word(cursor + u64(offsetOf<TextCursor>("index")), u64(1));
+          nx_store_word(cursor + u64(offsetOf<TextCursor>("offset")), u64(1));
+        }
+        return 1;
+      }
+    }
     let index: i64 = 0;
     let offset: i64 = 0;
     if (cursor == u64(0)) {
@@ -94,7 +112,13 @@ class StringCursor {
       let savedOffset = i64(nx_load_word(cursor + u64(offsetOf<TextCursor>("offset"))));
       let back = savedIndex - target;
       if (bytes) { back = savedOffset - target; }
-      if (back <= 0) {
+      // Repeated queries can use the stored counterpart without updating
+      // either word. The length cache belongs to the same immutable view.
+      if (back == 0) {
+        if (bytes) { return savedIndex; }
+        return savedOffset;
+      }
+      if (back < 0) {
         index = savedIndex;
         offset = savedOffset;
       } else {
@@ -103,7 +127,13 @@ class StringCursor {
         if (back <= 64) {
           if (back <= savedOffset) {
             let start = this.view.data(view) + u64(savedOffset - back);
-            if (this.storage.asciiPrefix(start, u64(back)) == u64(back)) {
+            let checked = u64(0);
+            if (back >= 8) { checked = this.asciiRun(start, u64(back)); }
+            for (; checked < u64(back); ) {
+              if (nx_load_byte(start + checked) >= u64(128)) { checked = u64(back) + u64(1); }
+              else { checked = checked + u64(1); }
+            }
+            if (checked == u64(back)) {
               index = savedIndex - back;
               offset = savedOffset - back;
             }
@@ -111,17 +141,42 @@ class StringCursor {
         }
       }
     }
-    let result: i64 = 0;
-    if (bytes) {
-      result = nx_view_index(view, target, index, offset);
-      index = result;
-      offset = target;
-    } else {
-      result = nx_view_offset(view, target, index, offset);
-      index = target;
-      offset = result;
+    // Limit each ASCII scan to both the remaining request and the view.
+    // Only the decoder may cross a byte target, in which case it lies
+    // inside a scalar and the saved boundary must remain untouched.
+    let data = this.view.data(view);
+    let size = i64(this.view.length(view));
+    let distance = target - index;
+    if (bytes) { distance = target - offset; }
+    for (; distance > 0; ) {
+      if (distance > size - offset) { return -1; }
+      let scan = data + u64(offset);
+      if (nx_load_byte(scan) < u64(128)) {
+        let run: i64 = 1;
+        if (distance >= 8) {
+          run = 0;
+          if (distance >= 128) {
+            let mask: i64 = -9187201950435737472;
+            if ((nx_load_word(scan) & u64(mask)) == u64(0)) {
+              run = i64(this.storage.asciiBlocks(scan, u64(distance)));
+            }
+          }
+          if (run == 0) { run = i64(this.asciiRun(scan, u64(distance))); }
+        }
+        index = index + run;
+        offset = offset + run;
+        distance = distance - run;
+      } else {
+        let width = i64(nx_view_scalar(view, offset) & 7);
+        index = index + 1;
+        offset = offset + width;
+        if (bytes) { distance = distance - width; }
+        else { distance = distance - 1; }
+      }
     }
-    if (result < 0) { return -1; }
+    if (distance < 0) { return -1; }
+    let result = offset;
+    if (bytes) { result = index; }
     if (cursor != u64(0)) {
       nx_store_word(cursor + u64(offsetOf<TextCursor>("index")), u64(index));
       nx_store_word(cursor + u64(offsetOf<TextCursor>("offset")), u64(offset));
@@ -134,6 +189,15 @@ class StringCursor {
   }
 
   index(arena: u64, view: u64, cursor: u64, target: i64): i64 {
+    // The saved byte boundary already has a checked scalar index.
+    if (view == u64(0)) { return -1; }
+    if (target < 0) { return -1; }
+    if (cursor != u64(0)) {
+      if (nx_load_word(cursor + u64(offsetOf<TextCursor>("offset"))) == u64(target)) {
+        if (u64(target) > this.view.length(view)) { return -1; }
+        return i64(nx_load_word(cursor + u64(offsetOf<TextCursor>("index"))));
+      }
+    }
     return this.find(arena, view, cursor, target, true);
   }
 

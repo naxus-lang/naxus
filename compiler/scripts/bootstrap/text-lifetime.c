@@ -120,6 +120,25 @@ static void bytes(const NaxusString *s, const char *expected, size_t n) {
     assert(s->data[n] == 0);
 }
 
+static void saved_slice(void) {
+    char input[] = "𐐀0123456789abcdef日\xff";
+    NaxusString view = {input, sizeof(input) - 1};
+    size_t cursor[3] = {0};
+    NaxusString *range = naxus_string_substring(&view, 1, 18, cursor);
+    bytes(range, "0123456789abcdef日", 19);
+    assert(cursor[1] == 18 && cursor[2] == 23);
+    naxus_string_free(range);
+    assert(!naxus_string_substring(&view, 17, 20, cursor));
+    assert(cursor[1] == 17 && cursor[2] == 20);
+    NaxusString *last = naxus_string_char_at(&view, 18, cursor);
+    bytes(last, "�", 3);
+    assert(cursor[1] == 18 && cursor[2] == 23);
+    naxus_string_free(last);
+    NaxusString *end = naxus_string_substring(&view, 19, 19, cursor);
+    bytes(end, "", 0);
+    naxus_string_free(end);
+}
+
 static void expire(void) {
     char data[] = "a\0日𐐀\xffz";
     NaxusString view = {data, sizeof(data) - 1};
@@ -218,6 +237,28 @@ static void *borrow_on_worker(void *ptr) {
     return NULL;
 }
 
+// Keep a short borrowed view unaligned and change one byte at a time.
+// Interior mutations collide in the spelling cache but must never alias.
+static void short_views(void) {
+    char raw[32];
+    char *data = raw + 1;
+    for (size_t len = 0; len <= 31; ++len) {
+        memset(data, 'a', len);
+        NaxusString view = {data, len};
+        NaxusString *original = naxus_string_dup(&view);
+        bytes(original, data, len);
+        for (size_t i = 0; i < len; ++i) {
+            data[i] = 0;
+            NaxusString *different = naxus_string_dup(&view);
+            bytes(different, data, len);
+            assert(original->data[i] == 'a');
+            naxus_string_free(different);
+            data[i] = 'a';
+        }
+        naxus_string_free(original);
+    }
+}
+
 static void cached_prefix(void) {
     char input[256];
     memset(input, 'a', sizeof input);
@@ -247,6 +288,7 @@ int main(void) {
         return 0;
     }
 #ifdef NX_SPLIT_TEXT
+    saved_slice();
     cursor_parity();
 #ifdef __APPLE__
     guarded_cursors();
@@ -257,6 +299,7 @@ int main(void) {
 #ifdef __APPLE__
     nx_text_scratch_open();
     cached_prefix();
+    short_views();
     exercise();
     exercise();
     nx_text_scratch_close();
